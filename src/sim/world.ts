@@ -1,0 +1,52 @@
+import { addWalker, stepPeople } from './people';
+import type { Terrain, TribeId, WorldState } from './types';
+
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const START_WALKERS = 4;
+export const MANA_PER_WALKER = 0.002;
+export const MANA_PER_HOUSE_LEVEL = 0.01;
+
+/** Create a world and spawn a few walkers per tribe on flat land (tribes far apart when possible). */
+export function createWorld(terrain: Terrain, seed = 1): WorldState {
+  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0] };
+  const rng = mulberry32(seed);
+  const flat: Array<[number, number]> = [];
+  for (let z = 0; z < terrain.size; z++)
+    for (let x = 0; x < terrain.size; x++) if (terrain.isFlat(x, z)) flat.push([x, z]);
+  if (flat.length === 0) return world;
+
+  const pick = () => flat[Math.floor(rng() * flat.length)]!;
+  const a = pick();
+  let b = pick();
+  for (let i = 0; i < 40; i++) { // best of several samples: farthest from tribe 0
+    const c = pick();
+    if ((c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2 > (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) b = c;
+  }
+  ([[0, a], [1, b]] as Array<[TribeId, [number, number]]>).forEach(([tribe, [cx, cz]]) => {
+    const near = flat.filter(([x, z]) => Math.abs(x - cx) <= 3 && Math.abs(z - cz) <= 3);
+    for (let i = 0; i < START_WALKERS; i++) {
+      const [x, z] = near[Math.floor(rng() * near.length)]!;
+      addWalker(world, tribe, x, z);
+    }
+  });
+  return world;
+}
+
+/** Advance one fixed tick. */
+export function tickWorld(world: WorldState, rng: () => number): void {
+  world.tick++;
+  stepPeople(world, rng);
+  // Mana regenerates from population and house levels.
+  for (const w of world.walkers) world.mana[w.tribe] += MANA_PER_WALKER * w.strength;
+  for (const h of world.houses) world.mana[h.tribe] += MANA_PER_HOUSE_LEVEL * h.level;
+}
