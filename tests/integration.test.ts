@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import {
+  GRID_SIZE, MIN_HOUSE_SPACING, WATER_LEVEL, createTerrain, createWorld, mulberry32, tickWorld,
+} from '../src/sim';
+import type { Terrain, WorldState } from '../src/sim';
+
+function run(terrainSeed: number, worldSeed: number, ticks: number, each?: (w: WorldState, t: number) => void) {
+  const terrain = createTerrain(GRID_SIZE, terrainSeed);
+  const world = createWorld(terrain, worldSeed);
+  const rng = mulberry32(worldSeed);
+  for (let i = 0; i < ticks; i++) {
+    tickWorld(world, rng);
+    each?.(world, i);
+  }
+  return world;
+}
+
+const snapshot = (w: WorldState) =>
+  JSON.stringify({ tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, heights: Array.from(w.terrain.heights) });
+
+function stepRuleHolds(t: Terrain): boolean {
+  const n = t.size + 1;
+  for (let z = 0; z < n; z++)
+    for (let x = 0; x < n; x++)
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
+          if (Math.abs(t.heights[z * n + x]! - t.heights[nz * n + nx]!) > 1) return false;
+        }
+  return true;
+}
+
+describe('integration (real terrain + world)', () => {
+  it('is deterministic after 2000 ticks', () => {
+    expect(snapshot(run(1, 1, 2000))).toBe(snapshot(run(1, 1, 2000)));
+    expect(snapshot(run(3, 5, 2000))).toBe(snapshot(run(3, 5, 2000)));
+    expect(snapshot(run(1, 1, 500))).not.toBe(snapshot(run(2, 1, 500)));
+  });
+
+  for (const [ts, ws] of [[1, 1], [2, 7], [42, 3]] as const) {
+    it(`holds invariants over 3000 ticks (terrain ${ts}, world ${ws})`, () => {
+      let prevMana: [number, number] = [0, 0];
+      const bad: string[] = [];
+      const chk = (c: boolean, m: string) => { if (!c && bad.length < 5) bad.push(m); };
+      const final = run(ts, ws, 3000, (w) => {
+        const ids = new Set<number>();
+        const n = w.terrain.size;
+        for (const k of w.walkers) {
+          const tx = Math.floor(k.x), tz = Math.floor(k.z);
+          chk(Number.isFinite(k.x) && Number.isFinite(k.z) && Number.isFinite(k.strength), `walker NaN @${w.tick}`);
+          const inb = tx >= 0 && tz >= 0 && tx < n && tz < n;
+          chk(inb, `walker ${k.id} off grid @${w.tick}`);
+          chk(inb && w.terrain.heightAt(tx, tz) > WATER_LEVEL, `walker ${k.id} on water @${w.tick}`);
+          chk(!ids.has(k.id), `dup id ${k.id} @${w.tick}`);
+          ids.add(k.id);
+        }
+        for (const h of w.houses) {
+          const tx = Math.floor(h.x), tz = Math.floor(h.z);
+          chk(tx >= 0 && tz >= 0 && tx < n && tz < n, `house ${h.id} off grid @${w.tick}`);
+          chk(w.terrain.isFlat(tx, tz), `house ${h.id} not on flat land @${w.tick}`);
+          chk(Number.isFinite(h.level), `house level NaN @${w.tick}`);
+          chk(!ids.has(h.id), `dup id ${h.id} @${w.tick}`);
+          ids.add(h.id);
+        }
+        for (let i = 0; i < w.houses.length; i++)
+          for (let j = i + 1; j < w.houses.length; j++) {
+            const a = w.houses[i]!, b = w.houses[j]!;
+            const d = Math.max(Math.abs(Math.floor(a.x) - Math.floor(b.x)), Math.abs(Math.floor(a.z) - Math.floor(b.z)));
+            chk(d >= MIN_HOUSE_SPACING, `houses ${a.id}/${b.id} too close (${d}) @${w.tick}`);
+          }
+        for (const t of [0, 1] as const) {
+          chk(!Number.isNaN(w.mana[t]), `mana NaN @${w.tick}`);
+          chk(w.mana[t] >= prevMana[t], `mana decreased tribe ${t} @${w.tick}`);
+        }
+        prevMana = [w.mana[0], w.mana[1]];
+      });
+      expect(bad).toEqual([]);
+      expect(final.tick).toBe(3000);
+    });
+  }
+
+  it('both tribes build at least one house', () => {
+    for (const [ts, ws] of [[1, 1], [2, 7], [42, 3]] as const) {
+      const w = run(ts, ws, 3000);
+      for (const t of [0, 1]) expect(w.houses.filter((h) => h.tribe === t).length, `tribe ${t} (seeds ${ts},${ws})`).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps neighbor-step rule and stays NaN-free while the player raises/lowers terrain mid-run', () => {
+    const rngEdit = mulberry32(99);
+    const w = run(1, 1, 2000, (world, i) => {
+      if (i % 5 === 0) {
+        const x = Math.floor(rngEdit() * (GRID_SIZE + 1)), z = Math.floor(rngEdit() * (GRID_SIZE + 1));
+        if (rngEdit() < 0.5) world.terrain.raise(x, z); else world.terrain.lower(x, z);
+        if (i % 100 === 0) expect(stepRuleHolds(world.terrain)).toBe(true);
+      }
+    });
+    expect(stepRuleHolds(w.terrain)).toBe(true);
+    for (const k of w.walkers) expect(Number.isFinite(k.x + k.z)).toBe(true);
+    expect(Number.isNaN(w.mana[0] + w.mana[1])).toBe(false);
+  });
+
+  it('terrain edits at bounds / invalid input are safe', () => {
+    const t = createTerrain(GRID_SIZE, 1);
+    t.raise(-5, 3); t.lower(1000, 1000); t.raise(NaN, 2); t.lower(Infinity, 0);
+    for (let i = 0; i < 40; i++) t.raise(32, 32);
+    for (let i = 0; i < 60; i++) t.lower(0, 0);
+    expect(stepRuleHolds(t)).toBe(true);
+  });
+
+  it('perf: 2000 ticks finish within a generous budget', () => {
+    const t0 = performance.now();
+    run(1, 1, 2000);
+    expect(performance.now() - t0).toBeLessThan(10000);
+  });
+});
