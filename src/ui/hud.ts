@@ -47,12 +47,13 @@ export function createHud(container: HTMLElement): Hud {
     box.append(h);
     const mana = mk('Mana');
     const pop = mk('Population');
+    const houses = mk('Houses');
     root.append(box);
-    return { mana, pop };
+    return { mana, pop, houses };
   });
   container.append(style, root);
 
-  const last: string[] = ['', '', '', ''];
+  const last: string[] = new Array<string>(cells.length * 3).fill('');
   const set = (i: number, el: HTMLElement, v: string): void => {
     if (last[i] !== v) { last[i] = v; el.textContent = v; }
   };
@@ -60,10 +61,13 @@ export function createHud(container: HTMLElement): Hud {
   return {
     update(world: WorldState): void {
       const pop = [0, 0];
+      const houses = [0, 0];
       for (const w of world.walkers) pop[w.tribe]++;
+      for (const h of world.houses) houses[h.tribe]++;
       cells.forEach((c, i) => {
-        set(i * 2, c.mana, String(Math.floor(world.mana[i])));
-        set(i * 2 + 1, c.pop, String(pop[i]));
+        set(i * 3, c.mana, String(Math.floor(world.mana[i])));
+        set(i * 3 + 1, c.pop, String(pop[i]));
+        set(i * 3 + 2, c.houses, String(houses[i]));
       });
     },
     dispose(): void {

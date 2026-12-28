@@ -1,0 +1,51 @@
+// Pure input decisions. No DOM or three.js, so it runs in Vitest.
+import type { PlayerAction, PowerId, TribeId } from '../sim/types';
+import type { PickResult } from './picking';
+
+export const PLAYER_TRIBE: TribeId = 0;
+
+export type InputMode =
+  | { kind: 'raise' }
+  | { kind: 'lower' }
+  | { kind: 'power'; power: PowerId };
+
+export interface ButtonState { button: number; shiftKey: boolean; ctrlKey: boolean }
+
+/**
+ * What a pointerdown does. Left button only (middle/right belong to the camera).
+ * A selected power wins over terrain editing; otherwise Shift/Ctrl+left lowers and plain left raises.
+ */
+export function decideInputMode(e: ButtonState, selected: PowerId | null): InputMode | null {
+  if (e.button !== 0) return null;
+  if (selected) return { kind: 'power', power: selected };
+  return e.shiftKey || e.ctrlKey ? { kind: 'lower' } : { kind: 'raise' };
+}
+
+/** Raise/lower target the nearest vertex; powers target the tile under the cursor. */
+export function actionFor(mode: InputMode, pick: PickResult, tribe: TribeId = PLAYER_TRIBE): PlayerAction {
+  if (mode.kind === 'power') {
+    return { kind: 'power', tribe, power: mode.power, x: pick.tile.x, z: pick.tile.z };
+  }
+  return { kind: mode.kind, tribe, x: pick.vertex.x, z: pick.vertex.z };
+}
+
+export function canAfford(mana: number, cost: number): boolean {
+  return mana >= cost;
+}
+
+/** Clicking the selected power again deselects it. */
+export function toggleSelection(current: PowerId | null, id: PowerId): PowerId | null {
+  return current === id ? null : id;
+}
+
+export interface KeyState { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }
+
+export type HotkeyResult = { kind: 'select'; id: PowerId } | { kind: 'clear' } | null;
+
+/** Map a keydown to a power-bar command. Modified keys are ignored so browser shortcuts still work. */
+export function matchHotkey(e: KeyState, powers: readonly { id: PowerId; key: string }[]): HotkeyResult {
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (e.key === 'Escape') return { kind: 'clear' };
+  const p = powers.find((q) => q.key === e.key);
+  return p ? { kind: 'select', id: p.id } : null;
+}
