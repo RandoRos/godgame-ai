@@ -12,6 +12,8 @@ export interface CameraOptions {
   rotateSpeed?: number; // radians per pixel
   damping?: number;
   bounds?: { min: number; max: number };
+  /** Terrain size in tiles; pass `terrain.size`. Sets default bounds and start position. Default GRID_SIZE. */
+  size?: number;
 }
 
 export interface CameraController {
@@ -37,9 +39,10 @@ export function createCameraController(
   const rotateSpeed = opts.rotateSpeed ?? 0.006;
   const lambda = opts.damping ?? 10;
   const bMin = opts.bounds?.min ?? 0;
-  const bMax = opts.bounds?.max ?? GRID_SIZE;
+  const size = opts.size ?? GRID_SIZE;
+  const bMax = opts.bounds?.max ?? size;
 
-  const mid = GRID_SIZE / 2;
+  const mid = size / 2;
   const target: CamState = { x: mid, z: mid, yaw: Math.PI / 4, dist: 60 };
   const cur: CamState = { ...target };
   const held = new Set<string>();
