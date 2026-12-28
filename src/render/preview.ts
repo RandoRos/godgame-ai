@@ -14,7 +14,9 @@ class FakeTerrain implements Terrain {
         const sea = -6 * Math.exp(-(Math.hypot(x - 52, z - 12) ** 2) / 150);
         const edge = Math.min(x, z, 64 - x, 64 - z);
         const falloff = Math.min(1, edge / 8);
-        this.heights[z * 65 + x] = (1.2 + hill + hill2 + sea + Math.sin(x * 0.5) * Math.cos(z * 0.4) * 0.2) * falloff - (1 - falloff) * 3;
+        const h = (1.2 + hill + hill2 + sea + Math.sin(x * 0.5) * Math.cos(z * 0.4) * 0.2) * falloff - (1 - falloff) * 3;
+        // Integer levels like the real sim, so the preview shows the same stepped coast.
+        this.heights[z * 65 + x] = Math.max(-4, Math.min(12, Math.round(h)));
       }
     }
   }
@@ -38,9 +40,10 @@ export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
   const terrain = new FakeTerrain();
   const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
-  const spots: [number, number, 0 | 1][] = [[20, 20, 0], [22, 24, 0], [18, 26, 0], [45, 40, 1], [48, 44, 1], [43, 46, 1], [30, 30, 0]];
-  spots.forEach(([x, z, tribe], i) => world.houses.push({ id: i, tribe, x, z, level: i % 3 }));
-  for (let i = 0; i < 24; i++) world.walkers.push({ id: i, tribe: (i % 2) as 0 | 1, x: 0, z: 0, strength: 10 });
+  const spots: [number, number, 0 | 1][] = [[17, 19, 0], [21, 16, 0], [14, 23, 0], [46, 41, 1], [49, 45, 1], [43, 47, 1], [12, 44, 0], [17, 49, 0], [50, 38, 1]];
+  spots.forEach(([x, z, tribe], i) => world.houses.push({ id: i, tribe, x: x + 0.5, z: z + 0.5, level: (i % 3) + 1 }));
+  for (let i = 0; i < 30; i++) world.walkers.push({ id: 100 + i, tribe: spots[i % spots.length][2], x: 0, z: 0, strength: 10 });
+  for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 26 + dx, z: 46 + dz, tribe: 1 });
 
   let raf = 0;
   let hq = true;
@@ -54,22 +57,35 @@ export function startPreview(container: HTMLElement): () => void {
   const onResize = (): void => view.resize();
   window.addEventListener('resize', onResize);
 
+  // Optional fixed camera for screenshots, e.g. preview.html?angle=0.8&dist=14&height=9&x=18&z=20
+  const q = new URLSearchParams(location.search);
+  const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d);
+  const cam = {
+    angle: q.has('angle') ? Number(q.get('angle')) : undefined,
+    dist: num('dist', 56),
+    height: num('height', 30),
+    x: num('x', 32),
+    z: num('z', 32),
+    lookY: num('lookY', 7),
+  };
   const t0 = performance.now();
   const loop = (): void => {
     const t = (performance.now() - t0) / 1000;
     // slow sun arc
     const a = 0.5 + 0.35 * Math.sin(t * 0.15);
     view.sun.position.set(32 + Math.cos(t * 0.1) * 70, 20 + a * 70, 32 + Math.sin(t * 0.1) * 70);
+    // Walkers move in 100 ms steps like the sim tick; some stand still.
+    const tick = Math.floor(t * 10);
     world.walkers.forEach((w, i) => {
       const home = spots[i % spots.length];
-      const ang = t * 0.4 + i;
-      w.x = home[0] + Math.cos(ang) * (2 + (i % 3));
-      w.z = home[1] + Math.sin(ang) * (2 + (i % 3));
+      const ang = (i % 4 === 0 ? 0 : tick * 0.04) + i;
+      w.x = home[0] + 0.5 + Math.cos(ang) * (2 + (i % 3));
+      w.z = home[1] + 0.5 + Math.sin(ang) * (2 + (i % 3));
     });
     // orbiting camera
-    const ca = t * 0.08;
-    view.camera.position.set(32 + Math.cos(ca) * 55, 38, 32 + Math.sin(ca) * 55);
-    view.camera.lookAt(32, 2, 32);
+    const ca = cam.angle ?? t * 0.08;
+    view.camera.position.set(cam.x + Math.cos(ca) * cam.dist, cam.height, cam.z + Math.sin(ca) * cam.dist);
+    view.camera.lookAt(cam.x, cam.lookY, cam.z);
     view.update(world);
     view.render();
     raf = requestAnimationFrame(loop);
