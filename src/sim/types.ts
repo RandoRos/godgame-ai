@@ -31,10 +31,28 @@ export interface House {
   level: number;
 }
 
+export type PowerId = 'earthquake' | 'swamp' | 'flood';
+
+/** Player or AI intent. Queued in WorldState.actions and applied only inside tickWorld. */
+export type PlayerAction =
+  | { kind: 'raise'; tribe: TribeId; x: number; z: number }
+  | { kind: 'lower'; tribe: TribeId; x: number; z: number }
+  | { kind: 'power'; tribe: TribeId; power: PowerId; x: number; z: number };
+
+/** A swamp tile: walkers of other tribes that step on it die. */
+export interface Swamp {
+  x: number;
+  z: number;
+  tribe: TribeId;
+}
+
 export interface WorldState {
   tick: number;
   terrain: Terrain;
   walkers: Walker[];
   houses: House[];
   mana: [number, number];
+  /** FIFO queue drained at the start of each tick. */
+  actions: PlayerAction[];
+  swamps: Swamp[];
 }

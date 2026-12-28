@@ -8,7 +8,7 @@ export const MANA_PER_HOUSE_LEVEL = 0.01;
 
 /** Create a world and spawn a few walkers per tribe on flat land (tribes far apart when possible). */
 export function createWorld(terrain: Terrain, seed = 1): WorldState {
-  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0] };
+  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
   const rng = mulberry32(seed);
   const flat: Array<[number, number]> = [];
   for (let z = 0; z < terrain.size; z++)

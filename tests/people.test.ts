@@ -30,7 +30,7 @@ describe('people', () => {
 
   it('walkers on water drown', () => {
     const t = fakeTerrain(16, (x) => (x < 8 ? -1 : 1));
-    const w: WorldState = { tick: 0, terrain: t, walkers: [], houses: [], mana: [0, 0] };
+    const w: WorldState = { tick: 0, terrain: t, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
     addWalker(w, 0, 2, 2);
     addWalker(w, 1, 4, 9);
     run(w, 1);

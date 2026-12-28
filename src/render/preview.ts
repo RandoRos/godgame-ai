@@ -37,7 +37,7 @@ class FakeTerrain implements Terrain {
 export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
   const terrain = new FakeTerrain();
-  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0] };
+  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
   const spots: [number, number, 0 | 1][] = [[20, 20, 0], [22, 24, 0], [18, 26, 0], [45, 40, 1], [48, 44, 1], [43, 46, 1], [30, 30, 0]];
   spots.forEach(([x, z, tribe], i) => world.houses.push({ id: i, tribe, x, z, level: i % 3 }));
   for (let i = 0; i < 24; i++) world.walkers.push({ id: i, tribe: (i % 2) as 0 | 1, x: 0, z: 0, strength: 10 });
