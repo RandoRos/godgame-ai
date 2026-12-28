@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GRID_SIZE, MIN_HOUSE_SPACING, WATER_LEVEL, createTerrain, createWorld, mulberry32, tickWorld,
+  GRID_SIZE, MIN_HOUSE_SPACING, POWER_COST, createTerrain, createWorld, isWaterTile, mulberry32, tickWorld,
 } from '../src/sim';
 import type { Terrain, WorldState } from '../src/sim';
 
@@ -16,7 +16,7 @@ function run(terrainSeed: number, worldSeed: number, ticks: number, each?: (w: W
 }
 
 const snapshot = (w: WorldState) =>
-  JSON.stringify({ tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, heights: Array.from(w.terrain.heights) });
+  JSON.stringify({ tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, swamps: w.swamps, actions: w.actions, heights: Array.from(w.terrain.heights) });
 
 function stepRuleHolds(t: Terrain): boolean {
   const n = t.size + 1;
@@ -41,6 +41,8 @@ describe('integration (real terrain + world)', () => {
   for (const [ts, ws] of [[1, 1], [2, 7], [42, 3]] as const) {
     it(`holds invariants over 3000 ticks (terrain ${ts}, world ${ws})`, () => {
       let prevMana: [number, number] = [0, 0];
+      // Mana may only drop by the cost of power actions pending (queued before) the tick.
+      let pendingSpend: [number, number] = [0, 0];
       const bad: string[] = [];
       const chk = (c: boolean, m: string) => { if (!c && bad.length < 5) bad.push(m); };
       const final = run(ts, ws, 3000, (w) => {
@@ -51,7 +53,7 @@ describe('integration (real terrain + world)', () => {
           chk(Number.isFinite(k.x) && Number.isFinite(k.z) && Number.isFinite(k.strength), `walker NaN @${w.tick}`);
           const inb = tx >= 0 && tz >= 0 && tx < n && tz < n;
           chk(inb, `walker ${k.id} off grid @${w.tick}`);
-          chk(inb && w.terrain.heightAt(tx, tz) > WATER_LEVEL, `walker ${k.id} on water @${w.tick}`);
+          chk(inb && !isWaterTile(w.terrain, tx, tz), `walker ${k.id} on water @${w.tick}`);
           chk(!ids.has(k.id), `dup id ${k.id} @${w.tick}`);
           ids.add(k.id);
         }
@@ -71,9 +73,12 @@ describe('integration (real terrain + world)', () => {
           }
         for (const t of [0, 1] as const) {
           chk(!Number.isNaN(w.mana[t]), `mana NaN @${w.tick}`);
-          chk(w.mana[t] >= prevMana[t], `mana decreased tribe ${t} @${w.tick}`);
+          chk(w.mana[t] >= 0, `mana negative tribe ${t} @${w.tick}`);
+          chk(w.mana[t] >= prevMana[t] - pendingSpend[t] - 1e-9, `mana decreased beyond power spend tribe ${t} @${w.tick}`);
         }
         prevMana = [w.mana[0], w.mana[1]];
+        pendingSpend = [0, 0];
+        for (const a of w.actions) if (a.kind === 'power') pendingSpend[a.tribe] += POWER_COST[a.power];
       });
       expect(bad).toEqual([]);
       expect(final.tick).toBe(3000);

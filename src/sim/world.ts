@@ -1,3 +1,5 @@
+import { applyQueuedActions } from './actions';
+import { AI_PERIOD, AI_TRIBE, stepAI } from './ai';
 import { addWalker, stepPeople } from './people';
 import { mulberry32 } from './terrain';
 import type { Terrain, TribeId, WorldState } from './types';
@@ -32,11 +34,19 @@ export function createWorld(terrain: Terrain, seed = 1): WorldState {
   return world;
 }
 
-/** Advance one fixed tick. */
+/**
+ * Advance one fixed tick:
+ * 1. drain world.actions FIFO (terrain edits, powers; power casts are the only mana spending),
+ * 2. people (destroy houses on unflat land, drown, swamps, build, move, merge, spawn),
+ * 3. mana regeneration (never negative),
+ * 4. every AI_PERIOD ticks the rival AI queues actions for the next tick.
+ */
 export function tickWorld(world: WorldState, rng: () => number): void {
   world.tick++;
+  applyQueuedActions(world, rng);
   stepPeople(world, rng);
   // Mana regenerates from population and house levels.
   for (const w of world.walkers) world.mana[w.tribe] += MANA_PER_WALKER * w.strength;
   for (const h of world.houses) world.mana[h.tribe] += MANA_PER_HOUSE_LEVEL * h.level;
+  if (world.tick % AI_PERIOD === 0) stepAI(world, AI_TRIBE, rng);
 }
