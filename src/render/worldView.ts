@@ -1,15 +1,14 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState, TribeId } from '../sim/types';
 import { createHeightField, HF_RES } from './heightField';
 import { colorTerrain, makeTerrainMaterial } from './terrainLook';
 import type { TerrainUniforms } from './terrainLook';
-import { makeWaterMaterial } from './water';
-import type { WaterUniforms } from './water';
+import { createOcean } from './water';
+import { createSkyEnvironment } from './envSky';
+import { createSunRig } from './envLight';
+import { createPostPipeline } from './postPipeline';
+import type { PostPipeline } from './postPipeline';
 import { makeHouseModels, makeWalkerModel } from './models';
 import type { Model } from './models';
 
@@ -41,10 +40,15 @@ export interface WorldView {
   render(): void;
   resize(): void;
   dispose(): void;
-  /** Directional sun; move/rotate it to change time of day. */
+  /** Directional sun; move it (relative to `sun.target`) to change time of day. Sky, IBL and fog follow. */
   sun: THREE.DirectionalLight;
-  /** 'high' enables bloom post-processing, 'low' renders directly. */
+  /**
+   * 'high': planar water reflections, 4096 soft shadows, AO + cloud shadows + bloom + grade + SMAA.
+   * 'low': direct render, sky-only water reflection, 2048 shadows.
+   */
   setQuality(q: 'low' | 'high'): void;
+  /** Convenience: place the sun by azimuth (radians, 0 = +x, towards +z) and elevation above the horizon. */
+  setSunAngles?(azimuth: number, elevation: number): void;
 }
 
 const TRIBE_COLORS: Record<TribeId, THREE.Color> = {
@@ -62,10 +66,12 @@ const MAX_SWAMPS = 4096;
  */
 const WATER_Y = WATER_LEVEL + 0.2;
 
-const FOG_COLOR = new THREE.Color('#a9cdee');
-/** Linear fog that only starts well past the island, so it reads crisply and the horizon fades out. */
-const FOG_NEAR = 140;
-const FOG_FAR = 700;
+/** Exp2 aerial perspective: ~2% at the island, gone by the horizon. Colour follows the sky. */
+const FOG_DENSITY = 0.0016;
+/** Default sun: late afternoon, low and warm, from the right of the default camera (side light). */
+const SUN_AZIMUTH = -0.6;
+const SUN_ELEVATION = THREE.MathUtils.degToRad(27);
+const SUN_DISTANCE = 120;
 
 interface WalkerVis {
   x: number;
@@ -80,74 +86,35 @@ export function createWorldView(container: HTMLElement): WorldView {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.1;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
+  scene.fog = new THREE.FogExp2(new THREE.Color(0.62, 0.7, 0.78), FOG_DENSITY);
+  scene.environmentIntensity = 0.75;
 
-  const sunDirUniform = new THREE.Vector3(0.5, 0.7, 0.3).normalize();
+  // Physically based sky, PMREM environment (IBL) and fog colour.
+  const env = createSkyEnvironment(renderer, scene);
 
-  // Sky gradient dome with a soft sun glow.
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      uTop: { value: new THREE.Color('#2a6fd0') },
-      uMid: { value: new THREE.Color('#7fb6ea') },
-      uHorizon: { value: FOG_COLOR },
-      uSunDir: { value: sunDirUniform },
-    },
-    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; varying vec3 vDir;
-      void main(){
-        vec3 d = normalize(vDir);
-        vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.18, d.y));
-        c = mix(c, uTop, smoothstep(0.18, 0.75, d.y));
-        float s = max(dot(d, normalize(uSunDir)), 0.0);
-        c += vec3(1.0, 0.8, 0.55) * (pow(s, 12.0) * 0.25 + pow(s, 400.0) * 2.0);
-        gl_FragColor = vec4(c, 1.0);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-      }`,
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), skyMat);
-  sky.frustumCulled = false;
-  sky.renderOrder = -1;
-  scene.add(sky);
-
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 1500);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 3500);
   camera.position.set(32, 45, 80);
   camera.lookAt(32, 0, 32);
 
-  // Lights: warm key sun, cool low-intensity sky fill so shadows keep contrast.
-  const hemi = new THREE.HemisphereLight('#a9cdf5', '#5b4a30', 0.75);
-  scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#ffd6a0', 3.4);
-  sun.position.set(60, 70, 30);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.04;
-  sun.shadow.radius = 2;
-  scene.add(sun);
-  scene.add(sun.target);
-
-  function fitShadow(size: number): void {
-    const half = size * 0.75;
-    const c = sun.shadow.camera;
-    c.left = -half;
-    c.right = half;
-    c.top = half;
-    c.bottom = -half;
-    c.near = 1;
-    c.far = size * 4;
-    c.updateProjectionMatrix();
+  // Sun, sky bounce, shadow fitting, cloud shadows.
+  const rig = createSunRig(scene);
+  const sun = rig.sun;
+  function setSunAngles(azimuth: number, elevation: number): void {
+    const c = Math.cos(elevation);
+    sun.position
+      .set(Math.cos(azimuth) * c, Math.sin(elevation), Math.sin(azimuth) * c)
+      .multiplyScalar(SUN_DISTANCE)
+      .add(sun.target.position);
   }
+  sun.target.position.set(32, 0, 32);
+  setSunAngles(SUN_AZIMUTH, SUN_ELEVATION);
 
   // Shared smoothed height field (render-only) for shoreline and water depth.
   const heightField = createHeightField();
@@ -167,19 +134,10 @@ export function createWorldView(container: HTMLElement): WorldView {
   terrainMesh.castShadow = true;
   scene.add(terrainMesh);
 
-  // Water
-  const waterUniforms: WaterUniforms = {
-    ...hfUniforms,
-    uTime: { value: 0 },
-    uSunDir: { value: sunDirUniform },
-    uSize: { value: 64 },
-    uSky: { value: new THREE.Color('#5d9bdc') },
-  };
-  const waterMat = makeWaterMaterial(waterUniforms);
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), waterMat);
-  water.position.y = WATER_Y;
-  water.renderOrder = 1;
-  scene.add(water);
+  // Ocean to the horizon, with planar reflections in 'high'.
+  const ocean = createOcean(hfUniforms, WATER_Y);
+  const waterUniforms = ocean.uniforms;
+  scene.add(ocean.mesh);
 
   function hashHeights(h: Float32Array): number {
     const u = new Uint32Array(h.buffer, h.byteOffset, h.length);
@@ -219,12 +177,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       terrainMesh.geometry = terrainGeo;
       terrainSize = size;
 
-      water.scale.set(size * 24, 1, size * 24);
-      water.position.x = size / 2;
-      water.position.z = size / 2;
-      waterUniforms.uSize.value = size;
-      sun.target.position.set(size / 2, 0, size / 2);
-      fitShadow(size);
+      ocean.setMapSize(size);
     }
     const pos = terrainGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let z = 0; z < n; z++) {
@@ -247,6 +200,13 @@ export function createWorldView(container: HTMLElement): WorldView {
     terrainGeo.getAttribute('aAo').needsUpdate = true;
     terrainGeo.computeBoundingSphere();
     terrainGeo.computeBoundingBox();
+
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < heights.length; i++) {
+      lo = Math.min(lo, heights[i]);
+      hi = Math.max(hi, heights[i]);
+    }
+    rig.setBounds(size, lo, hi);
 
     heightField.update(heights, size);
     hfUniforms.uHeightTex.value = heightField.texture;
@@ -442,32 +402,26 @@ export function createWorldView(container: HTMLElement): WorldView {
     swampMesh.visible = count > 0;
   }
 
-  // Post-processing: built once, resized with setSize.
+  // Post-processing: built lazily once, resized with setSize.
   let quality: 'low' | 'high' = 'high';
-  let composer: EffectComposer | null = null;
-  function getComposer(): EffectComposer {
-    if (composer) return composer;
-    const w = Math.max(1, container.clientWidth);
-    const h = Math.max(1, container.clientHeight);
-    composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.5, 0.95));
-    composer.addPass(new OutputPass());
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(w, h);
-    return composer;
+  let post: PostPipeline | null = null;
+  function getPost(): PostPipeline {
+    if (post) return post;
+    post = createPostPipeline(renderer, scene, camera);
+    post.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), renderer.getPixelRatio());
+    return post;
   }
 
   function resize(): void {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    if (composer) {
-      composer.setPixelRatio(renderer.getPixelRatio());
-      composer.setSize(w, h);
-    }
+    const pr = renderer.getPixelRatio();
+    ocean.setSize(w * pr, h * pr);
+    post?.setSize(w, h, pr);
   }
 
   const t0 = performance.now();
@@ -488,29 +442,40 @@ export function createWorldView(container: HTMLElement): WorldView {
   }
 
   function render(): void {
-    waterUniforms.uTime.value = (performance.now() - t0) / 1000;
+    const time = (performance.now() - t0) / 1000;
+    rig.update();
     dirTmp.copy(sun.position).sub(sun.target.position).normalize();
-    sunDirUniform.copy(dirTmp);
-    // Dim the light toward the horizon
-    const elev = Math.max(0, dirTmp.y);
-    sun.intensity = 3.4 * Math.min(1, elev * 3);
-    sky.position.copy(camera.position);
-    sky.scale.setScalar(camera.far * 0.9);
-    if (quality === 'high') getComposer().render();
-    else renderer.render(scene, camera);
+    camera.updateMatrixWorld();
+    env.update(dirTmp, camera, time);
+    waterUniforms.uTime.value = time;
+    waterUniforms.uSunDir.value.copy(dirTmp);
+    waterUniforms.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
+    waterUniforms.uHorizon.value.copy(env.horizon);
+    waterUniforms.uZenith.value.copy(env.zenith);
+    if (quality === 'high') {
+      ocean.renderReflection(renderer, scene, camera);
+      const pp = getPost();
+      pp.setClouds(dirTmp, time, true);
+      pp.render();
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    }
   }
 
   function setQuality(q: 'low' | 'high'): void {
     quality = q;
     renderer.shadowMap.enabled = true;
-    sun.shadow.mapSize.set(q === 'high' ? 2048 : 1024, q === 'high' ? 2048 : 1024);
-    sun.shadow.map?.dispose();
-    sun.shadow.map = null;
+    rig.setShadowQuality(q);
+    ocean.setReflections(q === 'high');
   }
 
   function dispose(): void {
-    composer?.dispose();
-    composer = null;
+    post?.dispose();
+    post = null;
+    env.dispose();
+    rig.dispose();
+    ocean.dispose();
     scene.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose?.();
@@ -530,5 +495,5 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   resize();
 
-  return { scene, camera, renderer, terrainMesh, update, render, resize, dispose, sun, setQuality };
+  return { scene, camera, renderer, terrainMesh, update, render, resize, dispose, sun, setQuality, setSunAngles };
 }
