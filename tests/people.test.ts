@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
-import { addWalker, createWorld, mulberry32, tickWorld } from '../src/sim';
+import { addWalker, createWorld, mulberry32, tickWorld, tribePopulation } from '../src/sim';
 import type { WorldState } from '../src/sim';
 
 const run = (w: WorldState, n: number, seed = 5) => {
@@ -37,12 +37,13 @@ describe('people', () => {
     expect(w.walkers.length).toBe(0);
   });
 
-  it('population grows on a big plateau', () => {
+  it('population grows on a big plateau (slowly: 10 min of game time)', () => {
     const w = createWorld(flat(48), 2);
-    const start = w.walkers.length + w.houses.length;
-    run(w, 1500);
-    expect(w.walkers.length + w.houses.length).toBeGreaterThan(start * 3);
-    expect(w.houses.some((h) => h.level >= 2)).toBe(true);
+    const start = tribePopulation(w, 0) + tribePopulation(w, 1);
+    run(w, 6000);
+    expect(tribePopulation(w, 0) + tribePopulation(w, 1)).toBeGreaterThan(start * 3);
+    expect(w.houses.length).toBeGreaterThan(start);
+    expect(w.houses.some((h) => h.level >= 3)).toBe(true);
   });
 
   it('merges same-tribe walkers without exceeding max strength', () => {

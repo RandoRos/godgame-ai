@@ -1,12 +1,15 @@
 import { applyQueuedActions } from './actions';
-import { AI_PERIOD, AI_TRIBE, stepAI } from './ai';
-import { addWalker, stepPeople } from './people';
+import { AI_PERIOD, AI_TRIBE, aiMayCastPower, stepAI } from './ai';
+import { PACING } from './pacing';
+import { addWalker, housePopulation, stepPeople } from './people';
 import { mulberry32 } from './terrain';
 import type { Terrain, TribeId, WorldState } from './types';
 
-export const START_WALKERS = 4;
-export const MANA_PER_WALKER = 0.002;
-export const MANA_PER_HOUSE_LEVEL = 0.01;
+export const START_WALKERS = PACING.startWalkers;
+/** Mana per tick per person living in a house. */
+export const MANA_PER_POP = PACING.manaPerPop;
+/** Mana per tick per point of walker strength. */
+export const MANA_PER_WALKER = PACING.manaPerWalker;
 
 /** Create a world and spawn a few walkers per tribe on flat land (tribes far apart when possible). */
 export function createWorld(terrain: Terrain, seed = 1): WorldState {
@@ -39,14 +42,14 @@ export function createWorld(terrain: Terrain, seed = 1): WorldState {
  * 1. drain world.actions FIFO (terrain edits, powers; power casts are the only mana spending),
  * 2. people (destroy houses on unflat land, drown, swamps, build, move, merge, spawn),
  * 3. mana regeneration (never negative),
- * 4. every AI_PERIOD ticks the rival AI queues actions for the next tick.
+ * 4. every AI_PERIOD ticks the rival AI queues actions for the next tick (powers only when aiMayCastPower).
  */
 export function tickWorld(world: WorldState, rng: () => number): void {
   world.tick++;
   applyQueuedActions(world, rng);
   stepPeople(world, rng);
-  // Mana regenerates from population and house levels.
+  // Mana regenerates mostly from people living in houses, a little from walkers.
   for (const w of world.walkers) world.mana[w.tribe] += MANA_PER_WALKER * w.strength;
-  for (const h of world.houses) world.mana[h.tribe] += MANA_PER_HOUSE_LEVEL * h.level;
-  if (world.tick % AI_PERIOD === 0) stepAI(world, AI_TRIBE, rng);
+  for (const h of world.houses) world.mana[h.tribe] += MANA_PER_POP * housePopulation(h);
+  if (world.tick % AI_PERIOD === 0) stepAI(world, AI_TRIBE, rng, aiMayCastPower(world.tick));
 }

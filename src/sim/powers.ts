@@ -3,7 +3,7 @@
 import { swampAt } from './people';
 import { WATER_LEVEL, type PowerId, type Swamp, type TribeId, type WorldState } from './types';
 
-/** Mana cost per power. Typical income is ~0.1–1 mana per tick for an established tribe. */
+/** Mana cost per power. Income is ~0.02 mana per tick for a starting village, ~0.3 for 100 housed people (see PACING). */
 export const POWER_COST: Readonly<Record<PowerId, number>> = {
   swamp: 25,
   earthquake: 60,
