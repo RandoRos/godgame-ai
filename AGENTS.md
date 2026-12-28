@@ -1,0 +1,75 @@
+# AGENTS.md — godgame-ai
+
+Rules for every agent (orchestrator, builders, reviewer, tester, runner) working in this repo.
+This file is the single source of project rules. Don't duplicate them in `.kiro/steering/`.
+
+## Project
+A modern-3D god game inspired by Populous (working title; don't ship under the "Populous" name).
+The player shapes terrain; followers settle flat land, build houses, grow, and compete with a rival tribe.
+
+Stack: Vite, TypeScript (strict), three.js, Vitest, pnpm. Node 24.
+
+## Commands
+- `pnpm dev` — dev server. `preview.html` = render-only preview with a fake world.
+- `pnpm typecheck` — must be clean.
+- `pnpm test` — Vitest, headless.
+- `pnpm build` — production build.
+
+## Architecture
+| Folder | Owns | May import |
+|---|---|---|
+| `src/sim/` | Terrain, people, world tick. Pure TypeScript. | nothing outside `src/sim` |
+| `src/render/` | Draws `WorldState` with three.js. Never mutates sim state. | `three`, `src/sim` types |
+| `src/ui/` | Camera, picking, brush, HUD. Calls sim actions. | `three`, `src/sim` |
+| `src/main.ts` | Wiring and the fixed-timestep loop. Orchestrator only. | everything |
+| `tests/` | Vitest tests. Tester agent only. | everything |
+
+Hard rules:
+- Never import `three` in `src/sim/**`. The sim must run headless in Vitest.
+- `src/sim/types.ts` is the contract between modules. Change it only with orchestrator approval, and say so in your report.
+- The sim is deterministic: all randomness comes from a seeded `mulberry32` rng passed in. No `Math.random()`, no `Date.now()` in `src/sim`.
+- The sim advances only in `tickWorld` at a fixed step (`TICK_MS` in `main.ts`), never per frame.
+- No new dependencies without the user's approval.
+
+## Coordinate conventions
+- Vertex `(x, z)` sits at world position `(x, height, z)`. One world unit = one tile. The terrain mesh has no offset.
+- Tile `(x, z)` spans vertices `x..x+1`, `z..z+1`. Its centre is `(x + 0.5, z + 0.5)`.
+- `heights` is row-major: index `z * (size + 1) + x`. Integer levels, `MIN_HEIGHT..MAX_HEIGHT`.
+- Neighbouring vertices (8-neighbour) differ by at most 1 level. Change heights only through `raise`/`lower`, never by writing `heights` directly.
+- `Terrain.heightAt` rounds to the nearest vertex. For a smooth surface height at a continuous position, use `groundY` in `src/render/worldView.ts`.
+- A tile is buildable when `isFlat(x, z)`: all four corners equal and above `WATER_LEVEL`.
+- Tribe 0 = player (blue), tribe 1 = rival (red).
+- Use `terrain.size`, not `GRID_SIZE`, in code that receives a terrain.
+
+## Workflow
+- One git worktree and branch per agent: `/Users/rrostok/Development/godgame-ai-worktrees/<branch>`.
+- Stay inside your module's folder. If you need a change elsewhere, report it; don't make it.
+- The orchestrator merges branches into `integration`, then `integration` into `main` after review and tests pass.
+- Small commits with an imperative subject line, e.g. `Add flood power to sim`.
+- Never force-push, rewrite `main`, or delete branches or worktrees you didn't create.
+
+## Definition of done (builders)
+1. `pnpm typecheck && pnpm test` pass in your worktree.
+2. New sim behaviour has unit tests in `tests/`.
+3. Committed on your branch.
+4. Report back: files changed, public API, test results, open concerns. Say plainly what you did not verify (e.g. "not checked in a browser").
+
+## Roles and models
+| Role | Agent | Model |
+|---|---|---|
+| Orchestrator | this chat | `claude-opus-5.5` |
+| Builder (code, design) | `godgame-builder` | `claude-opus-5.5` |
+| Reviewer | `semantic_reviewer` | default |
+| Tester | `godgame-tester` | `claude-sonnet-5.5` |
+| Runner (install, lint, build, git chores) | `godgame-runner` | `claude-haiku-5.5` |
+
+- Reviewer: reads the diff, edits nothing, returns a verdict with findings by severity and `file:line`.
+- Tester: edits only `tests/**`. Reports bugs with a minimal repro instead of fixing `src/`. Browser checks use `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`; screenshots go to `/tmp`.
+- Runner: runs commands and reports output. Doesn't change code.
+
+## Known issues (from the first review)
+- Houses aren't removed when their land is flooded or tilted.
+- The sim's water check reads one tile corner; `isFlat` reads four.
+- Terrain edits from the brush run outside `tickWorld`, which breaks replay. Plan: queue player actions and apply them in the tick.
+- Brush: a second `pointerdown` leaks the repeat timer; `pointercancel` isn't handled.
+- No HMR dispose in `main.ts`; bloom composer rebuilt on every resize.
