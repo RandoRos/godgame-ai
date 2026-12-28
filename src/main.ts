@@ -3,11 +3,11 @@ import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import {
   createCameraController, createPicker, attachInput, createHud,
-  createPowerBar, createTileHighlighter,
+  createPowerBar, createTileHighlighter, createDebugPanel, advanceClock,
 } from './ui';
 
 const TICK_MS = 100; // fixed simulation step, independent of frame rate
-const MAX_STEPS_PER_FRAME = 5;
+const MAX_STEPS_PER_FRAME = 8; // caps catch-up so 20x speed slows down instead of stalling a frame
 
 const container = document.getElementById('app')!;
 container.style.position = 'relative';
@@ -37,21 +37,33 @@ const input = attachInput(dom, picker, powerBar, emit, {
   onHover: (p) => highlight.setTile(p?.tile ?? null),
 });
 const hud = createHud(container);
+let speed = 1;
+let paused = false;
+let fps = 60;
+const clock = { acc: 0 };
+const debug = createDebugPanel(container, {
+  onSpeed: (m) => { speed = m; },
+  onPause: (p) => { paused = p; },
+  onStep: () => tickWorld(world, rng),
+  onQuality: (q) => view.setQuality(q),
+});
 const onResize = () => view.resize();
 addEventListener('resize', onResize);
 
 let last = performance.now();
-let acc = 0;
+const housesByLevel = [0, 0, 0, 0, 0];
 view.renderer.setAnimationLoop((now: number) => {
   const dt = Math.min(now - last, 250);
   last = now;
-  acc += dt;
-  let steps = 0;
-  while (acc >= TICK_MS && steps < MAX_STEPS_PER_FRAME) {
-    tickWorld(world, rng);
-    acc -= TICK_MS;
-    steps++;
-  }
+  fps += (1000 / Math.max(dt, 1) - fps) * 0.1;
+  const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
+  for (let i = 0; i < steps; i++) tickWorld(world, rng);
+  housesByLevel.fill(0);
+  for (const h of world.houses) housesByLevel[h.level - 1]++;
+  debug.update({
+    tick: world.tick, fps, walkers: world.walkers.length, houses: world.houses.length,
+    housesByLevel, mana: [world.mana[0], world.mana[1]],
+  });
   camCtl.update(dt / 1000);
   view.update(world);
   highlight.update();
@@ -64,7 +76,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     view.renderer.setAnimationLoop(null);
     removeEventListener('resize', onResize);
-    input.dispose(); powerBar.dispose(); highlight.dispose(); hud.dispose(); camCtl.dispose();
+    input.dispose(); debug.dispose(); powerBar.dispose(); highlight.dispose(); hud.dispose(); camCtl.dispose();
     view.dispose();
     container.replaceChildren();
   });

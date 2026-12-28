@@ -1,4 +1,5 @@
 import type { WorldState } from '../sim/types';
+import { tribePopulation } from '../sim/people';
 
 export interface Hud {
   update(world: WorldState): void;
@@ -62,7 +63,8 @@ export function createHud(container: HTMLElement): Hud {
     update(world: WorldState): void {
       const pop = [0, 0];
       const houses = [0, 0];
-      for (const w of world.walkers) pop[w.tribe]++;
+      pop[0] = tribePopulation(world, 0);
+      pop[1] = tribePopulation(world, 1);
       for (const h of world.houses) houses[h.tribe]++;
       cells.forEach((c, i) => {
         set(i * 3, c.mana, String(Math.floor(world.mana[i])));
