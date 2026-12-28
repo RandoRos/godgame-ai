@@ -1,90 +1,315 @@
 import type { PowerId, WorldState } from '../sim/types';
-import { PLAYER_TRIBE, canAfford, matchHotkey, toggleSelection } from './inputLogic';
+import { PLAYER_TRIBE, canAfford, matchHotkey, toggleSelection, type TerrainMode } from './inputLogic';
+import { manaRing } from './hudLogic';
+import { ICONS, PLATES, iconSvg } from './icons';
+import { acquireTheme, createPanel, injectCss, releaseTheme } from './theme';
 
-export interface PowerDef { id: PowerId; label: string; cost: number; key: string }
+export interface PowerDef {
+  id: PowerId;
+  label: string;
+  cost: number;
+  key: string;
+  /** One-line tooltip text. */
+  description?: string;
+}
+
+/** A future power shown greyed with a lock badge; never selectable. `icon` defaults to `id`. */
+export interface LockedPowerDef {
+  id: string;
+  label: string;
+  icon?: string;
+  description?: string;
+}
+
+export interface TerrainToolOptions {
+  /** Hotkey for Raise. No key means no badge and no shortcut. */
+  raiseKey?: string;
+  lowerKey?: string;
+  /** Fired when the left-click terrain mode changes. */
+  onMode?(mode: TerrainMode): void;
+}
 
 export interface PowerBarOptions {
   powers: PowerDef[];
   onSelect(id: PowerId | null): void;
+  /** Show Raise/Lower terrain mode buttons first. Omit for the old powers-only bar. */
+  terrain?: TerrainToolOptions;
+  /** Greyed "coming soon" powers after the real ones. */
+  locked?: LockedPowerDef[];
+  /** Mana orb at the right end. Default true. */
+  showMana?: boolean;
 }
 
 export interface PowerBar {
-  /** Refresh affordability from tribe 0 mana. Call once per frame. */
+  /** Refresh affordability and the mana orb from tribe 0 mana. Call once per frame. */
   update(world: WorldState): void;
   selected(): PowerId | null;
   /** Programmatic selection (null deselects). Fires onSelect if it changes. */
   select(id: PowerId | null): void;
   /** Affordability as of the last update(). */
   affordable(id: PowerId): boolean;
+  /** Left-click terrain tool used while no power is selected. */
+  terrainMode(): TerrainMode;
+  /** Switch terrain tool; also deselects any power (fires onSelect(null) if one was selected). */
+  setTerrainMode(mode: TerrainMode): void;
+  /** Root element (for layout tweaks or tests). */
+  readonly element: HTMLElement;
   dispose(): void;
 }
 
 const CSS = `
-.gg-pbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:8px;padding:8px;border-radius:16px;background:rgba(14,18,27,.8);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 28px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.08);font:500 13px/1.2 system-ui,-apple-system,sans-serif;color:#fff;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.55)}
-.gg-pbtn{position:relative;min-width:96px;padding:9px 14px 8px;border-radius:11px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:inherit;font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:3px;transition:background .15s,border-color .15s,opacity .15s,transform .1s}
-.gg-pbtn:hover{background:rgba(255,255,255,.15)}
-.gg-pbtn:active{transform:translateY(1px)}
-.gg-pbtn:focus-visible{outline:2px solid #4da3ff;outline-offset:2px}
-.gg-pbtn[aria-pressed=true]{background:rgba(77,163,255,.34);border-color:rgba(120,186,255,.95);box-shadow:0 0 14px rgba(77,163,255,.35)}
-/* Unaffordable: muted but still readable (no whole-button opacity, which washed text into the terrain). */
-.gg-pbtn.gg-poor{background:rgba(255,255,255,.03);border-style:dashed;border-color:rgba(255,255,255,.22)}
-.gg-pbtn.gg-poor .gg-plabel{color:#b4bdcc}
-.gg-pbtn.gg-poor .gg-pcost{color:#ffa3a3}
-.gg-pkey{position:absolute;top:6px;right:8px;font-size:10px;color:#dfe6f1;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.38)}
-.gg-plabel{font-weight:600;letter-spacing:.02em}
-.gg-pcost{font-size:11px;color:#c9d3e3;font-variant-numeric:tabular-nums}
+.gg-pbar{position:absolute;left:50%;bottom:calc(10 * var(--u));transform:translateX(-50%);--c:calc(14 * var(--u));z-index:5}
+.gg-pbar>.gg-body{display:flex;align-items:flex-start;padding:calc(14 * var(--u)) calc(20 * var(--u)) calc(9 * var(--u))}
+.gg-psep{align-self:stretch;width:calc(2 * var(--u));margin:calc(4 * var(--u)) calc(9 * var(--u)) calc(16 * var(--u));background:linear-gradient(180deg,transparent,#c99a45 20%,#fff0b8 50%,#c99a45 80%,transparent);opacity:.55;border-radius:2px}
+.gg-pbtn{position:relative;width:calc(74 * var(--u));padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;outline:none}
+.gg-pplate{position:relative;width:calc(58 * var(--u));height:calc(58 * var(--u));border-radius:calc(7 * var(--u));display:grid;place-items:center;
+  background:radial-gradient(90% 70% at 50% 18%,rgba(255,255,255,.32),transparent 60%),linear-gradient(180deg,color-mix(in srgb,var(--plate) 100%,#fff 12%),color-mix(in srgb,var(--plate) 70%,#000));
+  border:calc(2 * var(--u)) solid #8a6a30;
+  box-shadow:0 0 0 calc(1 * var(--u)) #0a0703,inset 0 calc(2 * var(--u)) 0 rgba(255,255,255,.22),inset 0 calc(-4 * var(--u)) calc(8 * var(--u)) rgba(0,0,0,.5),0 calc(3 * var(--u)) calc(6 * var(--u)) rgba(0,0,0,.45);
+  transition:box-shadow .15s,border-color .15s,filter .15s,transform .1s}
+.gg-pplate .gg-ico{width:calc(44 * var(--u));height:calc(44 * var(--u));filter:drop-shadow(0 calc(2 * var(--u)) calc(2 * var(--u)) rgba(0,0,0,.45))}
+.gg-plabel{margin-top:calc(6 * var(--u));font-size:calc(12.5 * var(--u));font-weight:600;letter-spacing:.01em;white-space:nowrap;color:#eef2f5;text-shadow:0 1px 2px #000,0 0 calc(6 * var(--u)) rgba(0,0,0,.8)}
+.gg-pbtn .gg-kbd{position:absolute;top:calc(-6 * var(--u));left:calc(2 * var(--u));z-index:2}
+.gg-pcost{position:absolute;right:calc(1 * var(--u));top:calc(45 * var(--u));z-index:2;display:flex;align-items:center;gap:calc(1 * var(--u));height:calc(17 * var(--u));padding:0 calc(5 * var(--u)) 0 calc(3 * var(--u));border-radius:calc(9 * var(--u));
+  font-size:calc(10.5 * var(--u));font-weight:700;line-height:1;font-variant-numeric:tabular-nums;color:#dff3ff;background:linear-gradient(180deg,#183846,#08141c);border:calc(1 * var(--u)) solid #a8813a;box-shadow:0 calc(1 * var(--u)) calc(2 * var(--u)) rgba(0,0,0,.6)}
+.gg-pcost svg{width:calc(12 * var(--u));height:calc(12 * var(--u));color:#5cc8ff}
+.gg-pbtn:hover .gg-pplate{border-color:#f3d488;box-shadow:0 0 0 calc(1 * var(--u)) #0a0703,inset 0 calc(2 * var(--u)) 0 rgba(255,255,255,.3),inset 0 calc(-4 * var(--u)) calc(8 * var(--u)) rgba(0,0,0,.4),0 0 calc(12 * var(--u)) calc(2 * var(--u)) rgba(110,220,255,.55);transform:translateY(calc(-1 * var(--u)))}
+.gg-pbtn:active .gg-pplate{transform:translateY(calc(1 * var(--u)))}
+.gg-pbtn:focus-visible .gg-pplate{outline:calc(2 * var(--u)) solid #7fdcff;outline-offset:calc(3 * var(--u))}
+.gg-pbtn[aria-pressed=true] .gg-pplate{border-color:#ffe9a0;box-shadow:0 0 0 calc(1 * var(--u)) #3a2606,0 0 0 calc(3 * var(--u)) rgba(255,214,110,.9),0 0 calc(18 * var(--u)) calc(5 * var(--u)) rgba(255,190,60,.75),inset 0 calc(2 * var(--u)) 0 rgba(255,255,255,.35),inset 0 0 calc(12 * var(--u)) rgba(255,220,120,.45)}
+.gg-pbtn[aria-pressed=true] .gg-plabel{color:#ffe7a6}
+/* Unaffordable: icon desaturated, cost in red; still armable (casting waits for mana). */
+.gg-pbtn.gg-poor .gg-pplate{filter:saturate(.2) brightness(.72)}
+.gg-pbtn.gg-poor .gg-pcost{color:#ff9a8f;border-color:#b0402f;background:linear-gradient(180deg,#3a1614,#160706)}
+.gg-pbtn.gg-poor .gg-pcost svg{color:#ff9a8f}
+.gg-pbtn.gg-poor .gg-plabel{color:#c9d2d9}
+/* Locked (coming soon). */
+.gg-pbtn.gg-locked{cursor:not-allowed}
+.gg-pbtn.gg-locked .gg-pplate{filter:grayscale(1) brightness(.5) contrast(.9);border-color:#5a4a2c}
+.gg-pbtn.gg-locked:hover .gg-pplate{transform:none;box-shadow:0 0 0 calc(1 * var(--u)) #0a0703,inset 0 calc(-4 * var(--u)) calc(8 * var(--u)) rgba(0,0,0,.5)}
+.gg-pbtn.gg-locked .gg-plabel{color:#aeb8c0}
+.gg-plock{position:absolute;top:calc(36 * var(--u));right:calc(4 * var(--u));width:calc(22 * var(--u));height:calc(22 * var(--u));z-index:2;filter:drop-shadow(0 1px 2px #000)}
+.gg-plock svg{width:100%;height:100%}
+/* Mana orb. */
+.gg-porb{position:relative;width:calc(82 * var(--u));display:flex;flex-direction:column;align-items:center;cursor:default}
+.gg-porb-dial{position:relative;width:calc(58 * var(--u));height:calc(58 * var(--u))}
+.gg-porb-dial>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.gg-porb-ring{transition:stroke-dashoffset .35s ease-out}
+.gg-porb-drop{position:absolute;left:50%;top:44%;width:calc(34 * var(--u));height:calc(34 * var(--u));transform:translate(-50%,-50%)}
+.gg-porb-drop .gg-ico{width:100%;height:100%;filter:drop-shadow(0 0 calc(6 * var(--u)) rgba(80,190,255,.8))}
+.gg-porb-val{position:absolute;left:50%;bottom:calc(-3 * var(--u));transform:translateX(-50%);min-width:calc(34 * var(--u));padding:calc(2 * var(--u)) calc(6 * var(--u));border-radius:calc(9 * var(--u));text-align:center;font-size:calc(12 * var(--u));font-weight:700;font-variant-numeric:tabular-nums;color:#fff;background:linear-gradient(180deg,#1b4c66,#0a1c2a);border:calc(1 * var(--u)) solid #c99a45}
+.gg-porb .gg-plabel{color:#8fd6ff}
+.gg-porb.gg-full .gg-porb-dial{filter:drop-shadow(0 0 calc(8 * var(--u)) rgba(255,214,110,.75))}
 `;
 
+/** SVG for the mana dial. Ring circumference uses r=26 in a 60x60 box. */
+const RING_R = 26;
+const RING_C = 2 * Math.PI * RING_R;
+const ORB_SVG = `<svg viewBox="0 0 60 60" aria-hidden="true">
+<circle cx="30" cy="30" r="29" fill="#06121c" stroke="#0a0703" stroke-width="1.5"/>
+<circle cx="30" cy="30" r="24" fill="url(#gg-gem)" opacity=".22"/>
+<circle cx="30" cy="30" r="${RING_R}" fill="none" stroke="#1d2d36" stroke-width="5"/>
+<circle class="gg-porb-ring" cx="30" cy="30" r="${RING_R}" fill="none" stroke="url(#gg-gold)" stroke-width="5" stroke-linecap="round"
+ stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${RING_C.toFixed(2)}" transform="rotate(-90 30 30)"/>
+<circle cx="30" cy="30" r="29" fill="none" stroke="#c99a45" stroke-width="1.2"/>
+</svg>`;
+
+const DEFAULT_DESC: Partial<Record<string, string>> = {
+  raise: 'Lift the land under the cursor. Hold to keep raising.',
+  lower: 'Sink the land under the cursor. Hold to keep lowering.',
+  swamp: 'Turn nearby flat land into a swamp that drowns enemy walkers.',
+  earthquake: 'Shake the ground, tearing flat land apart.',
+  flood: 'The sea rises one level across the whole world.',
+  volcano: 'Raise a mountain of fire.',
+  knight: 'Turn a follower into a champion.',
+  armageddon: 'The final battle.',
+};
+
 /**
- * Bottom-centre power bar. Hotkeys come from each power's `key`; Esc deselects.
+ * Bottom-centre power bar. Hotkeys come from each power's `key` (and the terrain keys); Esc deselects.
  * Unaffordable powers are greyed but can still be armed; attachInput won't cast them until affordable.
+ * Pass this as the `powers` argument of attachInput so its terrain mode drives left-click.
  */
 export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): PowerBar {
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  const root = document.createElement('div');
-  root.className = 'gg-pbar';
+  acquireTheme();
+  const style = injectCss(CSS);
+  const { root, body } = createPanel('gg-pbar');
   root.setAttribute('role', 'toolbar');
   root.setAttribute('aria-label', 'Powers');
 
   let current: PowerId | null = null;
+  let mode: TerrainMode = 'raise';
+  let lastMana = -1;
   const afford = new Map<PowerId, boolean>();
 
-  const buttons = opts.powers.map((p) => {
+  const tip = document.createElement('div');
+  tip.className = 'gg-tip';
+  tip.setAttribute('role', 'tooltip');
+  root.append(tip);
+
+  const showTip = (anchor: HTMLElement, html: string): void => {
+    tip.innerHTML = html;
+    tip.classList.add('on');
+    const r = anchor.getBoundingClientRect();
+    const pr = root.getBoundingClientRect();
+    const w = tip.offsetWidth;
+    const left = Math.max(0, Math.min(pr.width - w, r.left - pr.left + r.width / 2 - w / 2));
+    tip.style.left = `${left}px`;
+    tip.style.bottom = `${pr.height + 6}px`;
+  };
+  const hideTip = (): void => tip.classList.remove('on');
+
+  const plate = (icon: string, plateId: string): HTMLDivElement => {
+    const p = document.createElement('div');
+    p.className = 'gg-pplate';
+    p.style.setProperty('--plate', PLATES[plateId] ?? '#4a5560');
+    p.innerHTML = iconSvg(icon);
+    return p;
+  };
+  const makeButton = (label: string, icon: string, key?: string): HTMLButtonElement => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'gg-pbtn gg-poor'; // matches afford=false until the first update()
-    b.setAttribute('aria-pressed', 'false');
-    b.title = `${p.label} (${p.key}) — ${p.cost} mana`;
-    const key = document.createElement('span');
-    key.className = 'gg-pkey';
-    key.textContent = p.key;
-    const label = document.createElement('span');
-    label.className = 'gg-plabel';
-    label.textContent = p.label;
-    const cost = document.createElement('span');
-    cost.className = 'gg-pcost';
-    cost.textContent = `${p.cost} mana`;
-    b.append(key, label, cost);
+    b.className = 'gg-pbtn';
+    b.append(plate(icon, icon));
+    if (key) {
+      const k = document.createElement('span');
+      k.className = 'gg-kbd';
+      k.textContent = key.toUpperCase();
+      b.append(k);
+    }
+    const l = document.createElement('span');
+    l.className = 'gg-plabel';
+    l.textContent = label;
+    b.append(l);
     // Keep focus on the canvas so the camera keys keep working.
     b.addEventListener('pointerdown', (e) => e.preventDefault());
+    b.addEventListener('pointerleave', hideTip);
+    b.addEventListener('blur', hideTip);
+    return b;
+  };
+  const sep = (): void => {
+    const s = document.createElement('div');
+    s.className = 'gg-psep';
+    body.append(s);
+  };
+  const kbdTip = (key?: string): string => (key ? `<span>Key <span class="gg-kbd">${key.toUpperCase()}</span></span>` : '');
+
+  // Terrain tools.
+  const terrainBtns: { m: TerrainMode; el: HTMLButtonElement }[] = [];
+  if (opts.terrain) {
+    const t = opts.terrain;
+    for (const [m, label, key] of [['raise', 'Raise', t.raiseKey], ['lower', 'Lower', t.lowerKey]] as const) {
+      const b = makeButton(label, m, key);
+      b.setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-label', `${label} terrain${key ? ` (${key})` : ''}`);
+      b.addEventListener('click', () => setTerrainMode(m));
+      b.addEventListener('pointerenter', () => showTip(b,
+        `<b>${label} terrain</b>${DEFAULT_DESC[m]}<div class="gg-tip-meta">${kbdTip(key)}<span>Shift: ${m === 'raise' ? 'lower' : 'raise'}</span></div>`));
+      body.append(b);
+      terrainBtns.push({ m, el: b });
+    }
+    if (opts.powers.length || opts.locked?.length) sep();
+  }
+
+  // Castable powers.
+  const buttons = opts.powers.map((p) => {
+    const b = makeButton(p.label, p.id, p.key);
+    b.classList.add('gg-poor'); // matches afford=false until the first update()
+    b.setAttribute('aria-pressed', 'false');
+    b.setAttribute('aria-label', `${p.label} (${p.key}), ${p.cost} mana`);
+    const cost = document.createElement('span');
+    cost.className = 'gg-pcost';
+    cost.innerHTML = `${ICONS.drop}<span>${p.cost}</span>`;
+    b.append(cost);
     b.addEventListener('click', () => select(toggleSelection(current, p.id)));
-    root.append(b);
+    b.addEventListener('pointerenter', () => {
+      const ok = afford.get(p.id) ?? false;
+      showTip(b, `<b>${p.label}</b>${p.description ?? DEFAULT_DESC[p.id] ?? ''}<div class="gg-tip-meta">${kbdTip(p.key)}<span class="${ok ? '' : 'poor'}">${p.cost} mana${ok ? '' : ' · not enough'}</span></div>`);
+    });
+    body.append(b);
     afford.set(p.id, false);
     return { def: p, el: b };
   });
-  container.append(style, root);
 
+  // Locked future powers.
+  if (opts.locked?.length) {
+    if (opts.powers.length) sep();
+    for (const l of opts.locked) {
+      const icon = l.icon ?? l.id;
+      const b = makeButton(l.label, icon);
+      b.classList.add('gg-locked');
+      b.setAttribute('aria-disabled', 'true');
+      b.setAttribute('aria-label', `${l.label}, coming soon`);
+      const lock = document.createElement('span');
+      lock.className = 'gg-plock';
+      lock.innerHTML = ICONS.lock!;
+      b.append(lock);
+      b.addEventListener('pointerenter', () => showTip(b,
+        `<b>${l.label}</b>${l.description ?? DEFAULT_DESC[icon] ?? ''}<div class="gg-tip-meta"><span class="gg-tip-lock">Coming soon</span></div>`));
+      body.append(b);
+    }
+  }
+
+  // Mana orb.
+  let orb: { root: HTMLDivElement; ring: SVGCircleElement; val: HTMLSpanElement } | null = null;
+  const costs = opts.powers.map((p) => p.cost);
+  if (opts.showMana ?? true) {
+    sep();
+    const o = document.createElement('div');
+    o.className = 'gg-porb';
+    o.setAttribute('role', 'status');
+    const dial = document.createElement('div');
+    dial.className = 'gg-porb-dial';
+    dial.innerHTML = `${ORB_SVG}<div class="gg-porb-drop">${ICONS.mana}</div>`;
+    const val = document.createElement('span');
+    val.className = 'gg-porb-val';
+    val.textContent = '0';
+    dial.append(val);
+    const l = document.createElement('span');
+    l.className = 'gg-plabel';
+    l.textContent = 'Mana';
+    o.append(dial, l);
+    o.addEventListener('pointerenter', () => {
+      const r = manaRing(Math.max(0, lastMana), costs);
+      const next = r.nextCost === null ? 'Every power is affordable.'
+        : `Next power at ${r.nextCost} (${opts.powers.filter((p) => p.cost === r.nextCost).map((p) => p.label).join(', ')}).`;
+      showTip(o, `<b>Mana ${Math.floor(Math.max(0, lastMana))}</b>Grows with your population. ${next}`);
+    });
+    o.addEventListener('pointerleave', hideTip);
+    body.append(o);
+    orb = { root: o, ring: dial.querySelector('.gg-porb-ring') as SVGCircleElement, val };
+  }
+
+  container.append(root);
+
+  function render(): void {
+    for (const { def, el } of buttons) el.setAttribute('aria-pressed', String(def.id === current));
+    for (const { m, el } of terrainBtns) el.setAttribute('aria-pressed', String(current === null && m === mode));
+  }
   function select(id: PowerId | null): void {
     if (id === current) return;
     current = id;
-    for (const { def, el } of buttons) el.setAttribute('aria-pressed', String(def.id === id));
+    render();
     opts.onSelect(id);
   }
+  function setTerrainMode(m: TerrainMode): void {
+    const changed = m !== mode;
+    mode = m;
+    if (current !== null) select(null);
+    else render();
+    if (changed) opts.terrain?.onMode?.(m);
+  }
+  render();
 
   const onKey = (e: KeyboardEvent): void => {
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (opts.terrain && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      const m: TerrainMode | null = k === opts.terrain.raiseKey?.toLowerCase() ? 'raise'
+        : k === opts.terrain.lowerKey?.toLowerCase() ? 'lower' : null;
+      if (m) { setTerrainMode(m); e.preventDefault(); return; }
+    }
     const r = matchHotkey(e, opts.powers);
     if (!r) return;
     if (r.kind === 'clear') {
@@ -106,14 +331,27 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
         afford.set(def.id, ok);
         el.classList.toggle('gg-poor', !ok);
       }
+      const shown = Math.floor(mana);
+      if (orb && shown !== lastMana) {
+        lastMana = shown;
+        const r = manaRing(mana, costs);
+        orb.val.textContent = String(shown);
+        orb.ring.style.strokeDashoffset = String(RING_C * (1 - r.fraction));
+        orb.ring.style.opacity = r.fraction > 0.01 ? '1' : '0'; // round caps would leave a dot at 0
+        orb.root.classList.toggle('gg-full', r.nextCost === null && costs.length > 0);
+      }
     },
     selected: () => current,
     select,
     affordable: (id) => afford.get(id) ?? false,
+    terrainMode: () => mode,
+    setTerrainMode,
+    element: root,
     dispose(): void {
       window.removeEventListener('keydown', onKey);
       root.remove();
       style.remove();
+      releaseTheme();
     },
   };
 }

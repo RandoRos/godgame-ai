@@ -1,5 +1,5 @@
 import type { PlayerAction, PowerId } from '../sim/types';
-import { actionFor, decideInputMode, type ButtonState, type InputMode } from './inputLogic';
+import { actionFor, decideInputMode, type ButtonState, type InputMode, type TerrainMode } from './inputLogic';
 import type { PickResult, Picker, ScreenPos, Tile } from './picking';
 
 export interface BrushActions {
@@ -34,6 +34,8 @@ export interface PowerSource {
   selected(): PowerId | null;
   /** False blocks the cast (e.g. not enough mana). Missing means always allowed. */
   affordable?(id: PowerId): boolean;
+  /** Left-click terrain tool when no power is selected. Missing means 'raise'. */
+  terrainMode?(): TerrainMode;
 }
 
 export interface RepeatTimers {
@@ -106,7 +108,7 @@ export function createInputController(deps: InputControllerDeps): InputControlle
   return {
     down(e) {
       cancel(); // a second pointerdown must never leave an old repeat timer running
-      const mode = decideInputMode(e, deps.powers?.selected() ?? null);
+      const mode = decideInputMode(e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? 'raise');
       if (!mode) return false;
       pos = { clientX: e.clientX, clientY: e.clientY };
       if (mode.kind === 'power') {
@@ -146,7 +148,8 @@ export interface BrushHandle { dispose(): void }
 
 /**
  * Wire pointer input on `dom` to player actions for tribe 0.
- * Left drag raises, Shift/Ctrl+left drag lowers; with a power selected, left click casts it.
+ * Left drag applies the power bar's terrain mode (raise by default), Shift/Ctrl+left the opposite;
+ * with a power selected, left click casts it.
  * Actions go to `emit`, which should push onto `world.actions` so they apply inside tickWorld.
  */
 export function attachInput(

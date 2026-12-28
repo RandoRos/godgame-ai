@@ -11,14 +11,21 @@ export type InputMode =
 
 export interface ButtonState { button: number; shiftKey: boolean; ctrlKey: boolean }
 
+/** Left-click terrain tool chosen in the power bar. */
+export type TerrainMode = 'raise' | 'lower';
+
 /**
  * What a pointerdown does. Left button only (middle/right belong to the camera).
- * A selected power wins over terrain editing; otherwise Shift/Ctrl+left lowers and plain left raises.
+ * A selected power wins over terrain editing. Otherwise plain left applies `terrain`
+ * (default 'raise') and Shift/Ctrl+left applies the opposite.
  */
-export function decideInputMode(e: ButtonState, selected: PowerId | null): InputMode | null {
+export function decideInputMode(
+  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = 'raise',
+): InputMode | null {
   if (e.button !== 0) return null;
   if (selected) return { kind: 'power', power: selected };
-  return e.shiftKey || e.ctrlKey ? { kind: 'lower' } : { kind: 'raise' };
+  const invert = e.shiftKey || e.ctrlKey;
+  return { kind: (terrain === 'lower') !== invert ? 'lower' : 'raise' };
 }
 
 /** Raise/lower target the nearest vertex; powers target the tile under the cursor. */
