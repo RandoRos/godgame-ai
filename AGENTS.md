@@ -31,6 +31,13 @@ Hard rules:
 - The sim advances only in `tickWorld` at a fixed step (`TICK_MS` in `main.ts`), never per frame.
 - No new dependencies without the user's approval.
 
+## Art direction
+Target: `docs/art/reference-target.jpg`. Stylized-realistic premium fantasy god game, high detail, warm sunlight.
+- Terrain keeps the Populous terraced look, but each height step reads as a cliff with layered rock and earth strata, topped by lush grass with a soft grass lip. Sandy beaches, rocks in the surf.
+- Water: clear turquoise shallows, deep teal-blue sea, white surf foam along coasts, soft clouds and haze.
+- Buildings: dense medieval villages (thatched and timber-framed cottages, stone houses, red or blue roofs by tribe, castles with banners), fences, fields, animals, trees.
+- UI: ornate dark teal/navy glass panels with gilded bevelled frames, hand-made SVG icons, glowing gold brush feedback.
+
 ## Coordinate conventions
 - Vertex `(x, z)` sits at world position `(x, height, z)`. One world unit = one tile. The terrain mesh has no offset.
 - Tile `(x, z)` spans vertices `x..x+1`, `z..z+1`. Its centre is `(x + 0.5, z + 0.5)`.
@@ -64,6 +71,8 @@ Hard rules:
 | Reviewer | `semantic_reviewer` | default |
 | Tester | `godgame-tester` | `claude-sonnet-5.5` |
 | Runner (install, lint, build, git chores) | `godgame-runner` | `claude-haiku-5.5` |
+| Art director (render look, models) | `godgame-art-director` | `claude-opus-5.5` |
+| UI designer (HUD, icons, camera framing) | `godgame-ui-designer` | `claude-opus-5.5` |
 
 - Reviewer: reads the diff, edits nothing, returns a verdict with findings by severity and `file:line`.
 - Tester: edits only `tests/**`. Reports bugs with a minimal repro instead of fixing `src/`. Browser checks use `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`; screenshots go to `/tmp`.
