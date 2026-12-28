@@ -235,24 +235,26 @@ const FRAG = /* glsl */ `
     vec3 n1 = nSample(p * 0.045 + vec2(t * 0.006, t * 0.004));
     vec3 n2 = nSample(p * 0.13 + vec2(-t * 0.011, t * 0.014));
     vec3 n3 = nSample(p * 0.41 + vec2(t * 0.025, -t * 0.019));
-    float detail = mix(1.0, 0.35, smoothstep(60.0, 600.0, dist));
-    vec2 slope = (n1.xy * 0.6 + n2.xy * 0.5 + n3.xy * 0.35) * detail * mix(0.45, 1.0, smoothstep(0.0, 1.5, depth));
+    float detail = mix(0.8, 0.12, smoothstep(40.0, 260.0, dist)); // [landscape] calmer far sea, no glitter
+    vec2 slope = (n1.xy * 0.45 + n2.xy * 0.32 + n3.xy * 0.15) * detail * mix(0.45, 1.0, smoothstep(0.0, 1.5, depth));
     vec3 N = normalize(vWaveN + vec3(slope.x, 0.0, slope.y));
     float NdV = dot(N, V);
     if (NdV < 0.02) { N = normalize(N + V * (0.02 - NdV)); NdV = dot(N, V); }
 
     // Fresnel (water F0 = 0.02).
     // Slightly boosted over physical water (0.02) so sky and island reflections read from above.
-    float F = 0.04 + 0.96 * pow(1.0 - clamp(NdV, 0.0, 1.0), 5.0);
+    float F = 0.025 + 0.975 * pow(1.0 - clamp(NdV, 0.0, 1.0), 5.0);
 
     // Reflection.
     vec3 R = reflect(-V, N);
     vec3 skyRefl = mix(uHorizon, uZenith, smoothstep(0.0, 0.7, max(R.y, 0.0)));
     vec3 refl = skyRefl;
     if (uReflOn > 0.5) {
-      vec2 ruv = vReflCoord.xy / vReflCoord.w + N.xz * 0.035 * detail;
+      vec2 ruv = vReflCoord.xy / vReflCoord.w + N.xz * 0.025 * detail;
       refl = texture2D(uReflTex, clamp(ruv, vec2(0.001), vec2(0.999))).rgb;
     }
+    // [landscape] Soft-compress bright reflections (sky, clouds) so open sea doesn't streak white.
+    refl /= 1.0 + 0.9 * dot(refl, vec3(0.2126, 0.7152, 0.0722));
 
     // Lighting terms.
     vec3 L = normalize(uSunDir);
@@ -261,12 +263,15 @@ const FRAG = /* glsl */ `
     vec3 sunIrr = uSunColor * max(L.y, 0.0) * 0.3183;
 
     // Water body: scattering colour by depth (turquoise shallows -> deep blue).
-    float dShallow = smoothstep(0.0, 1.2, depth);
-    float dDeep = smoothstep(0.8, 2.4, depth);
-    vec3 cShallow = lin(vec3(0.24, 0.78, 0.72));
-    vec3 cMid = lin(vec3(0.12, 0.5, 0.6));
-    vec3 cDeep = lin(vec3(0.1, 0.32, 0.48));
-    vec3 albedo = mix(mix(cShallow, cMid, dShallow), cDeep, dDeep) * 1.8;
+    // [landscape] Coast proximity (wide-blurred height): turquoise hugs every coast, even at cliffs.
+    float coast = coastHeight(p) - uWaterY;          // ~0 at the coast, -2 offshore
+    float near = smoothstep(-1.7, -0.3, coast) * step(vDepth, 6.0);
+    float dShallow = smoothstep(0.0, 1.4, depth) * (1.0 - near * 0.35);
+    float dDeep = smoothstep(1.0, 3.2, depth) * (1.0 - near * 0.6);
+    vec3 cShallow = lin(vec3(0.3, 0.86, 0.8));
+    vec3 cMid = lin(vec3(0.08, 0.55, 0.62));
+    vec3 cDeep = lin(vec3(0.03, 0.3, 0.4));
+    vec3 albedo = mix(mix(cShallow, cMid, dShallow), cDeep, dDeep) * 1.7;
     // Wave faces turned toward the sun scatter more light; troughs facing away read darker.
     float sunFacing = clamp(dot(N, L) / max(L.y, 0.2), 0.0, 2.0);
     vec3 body = albedo * (sunIrr * (0.45 + 0.55 * sunFacing) + ambient * (0.75 + 0.25 * N.y));
@@ -274,7 +279,7 @@ const FRAG = /* glsl */ `
     body += cShallow * 0.05 * vCrest * uSunColor * max(dot(V, -L) * 0.5 + 0.5, 0.0) * sunUp;
 
     // Transmission to the seabed (blended with what's behind).
-    float T = exp(-depth * 1.9);
+    float T = exp(-(depth + 0.12) * 2.3); // [landscape] seabed visible but tinted turquoise
 
     // Caustics on the seabed seen through shallow water.
     float cau = caustic(p * 1.6, t) * smoothstep(0.02, 0.25, depth) * (1.0 - smoothstep(0.6, 1.6, depth));
@@ -283,17 +288,19 @@ const FRAG = /* glsl */ `
     // Sun specular: sharp glint + broad sheen.
     vec3 H = normalize(L + V);
     float NdH = max(dot(N, H), 0.0);
-    float spec = pow(NdH, 1200.0) * 40.0 + pow(NdH, 160.0) * 1.2;
+    float spec = (pow(NdH, 900.0) * 6.0 + pow(NdH, 90.0) * 0.6) * mix(1.0, 0.25, smoothstep(40.0, 200.0, dist));
     vec3 specCol = uSunColor * spec * sunUp * (0.25 + 0.75 * F) * 0.25;
 
-    // Shore foam: a soft lacy band at the waterline plus thin breaking lines rolling in.
-    float fn = vnoise(p * 1.8 + vec2(t * 0.22, -t * 0.17));
-    float lace = smoothstep(0.42, 0.78, vnoise(p * 6.5 + vec2(t * 0.4, t * 0.1)) * 0.6 + vnoise(p * 14.0 - vec2(t * 0.3, -t * 0.5)) * 0.4);
-    float shore = 1.0 - smoothstep(0.0, 0.22 + 0.16 * fn, depth);
-    float band = smoothstep(0.78, 1.0, sin(depth * 9.0 - t * 1.4 + fn * 5.0));
-    band *= smoothstep(0.08, 0.2, depth) * (1.0 - smoothstep(0.35, 0.85, depth));
-    float foam = clamp(shore * (0.55 + 0.45 * lace) + band * lace * 0.8, 0.0, 1.0);
-    foam *= step(vDepth, 3.0);
+    // [landscape] Surf: a bright lacy band at the waterline (also at cliff bases via the coast field)
+    // plus breaking lines that roll in toward the shore and fade as they arrive.
+    float fn = vnoise(p * 1.6 + vec2(t * 0.2, -t * 0.15));
+    float lace = smoothstep(0.35, 0.75, vnoise(p * 5.5 + vec2(t * 0.35, t * 0.1)) * 0.6 + vnoise(p * 13.0 - vec2(t * 0.3, -t * 0.45)) * 0.4);
+    float shore = 1.0 - smoothstep(0.0, 0.18 + 0.14 * fn, depth);
+    float hug = smoothstep(-0.55 - 0.2 * fn, -0.1, coast) * step(vDepth, 4.0);
+    float ph = coast * 7.0 - t * 0.9 + fn * 3.0;
+    float band = smoothstep(0.55, 1.0, sin(ph)) * smoothstep(-1.3, -0.6, coast) * (1.0 - smoothstep(-0.25, 0.1, coast));
+    float foam = clamp(max(shore, hug) * (0.6 + 0.4 * lace) + band * (0.35 + 0.65 * lace) * 0.85, 0.0, 1.0);
+    foam *= step(vDepth, 3.0) * step(-0.05, vDepth);
     vec3 foamCol = vec3(0.92, 0.95, 0.96) * (sunIrr * (0.6 + 0.4 * N.y) + ambient);
 
     // Premultiplied composite: body and reflection cover the seabed by (1 - T), Fresnel and foam.

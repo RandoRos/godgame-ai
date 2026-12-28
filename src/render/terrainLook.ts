@@ -238,59 +238,110 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
           float macro = m1 * 0.65 + m2 * 0.35;
           float n1 = macro - 0.5;
 
-          // Grass: two tones (lush / sun-dried meadow), cooler and darker with altitude.
+          // [landscape] Grass: lush saturated green, sunlit yellow-green meadows, darker clumps.
           TSamp L = tSample2(P.xz, 0.34, 0.0, 0.45);
-          vec3 tint = mix(vec3(1.0), vec3(1.35, 1.1, 0.6), smoothstep(0.55, 0.82, macro) * 0.45);
-          tint = mix(tint, vec3(0.7, 0.86, 0.72), smoothstep(3.5, 8.0, P.y) * 0.8);
-          tint *= 1.0 + 0.2 * m3;
+          float meadow = smoothstep(0.5, 0.8, macro);
+          vec3 tint = mix(vec3(1.1, 1.12, 0.62), vec3(1.5, 1.22, 0.4), meadow * 0.7);
+          tint = mix(tint, vec3(0.72, 0.95, 0.62), smoothstep(0.62, 0.2, m2) * 0.35);
+          tint = mix(tint, vec3(0.85, 0.86, 0.66), smoothstep(6.0, 10.0, P.y) * 0.6);
+          tint *= 0.9 + 0.28 * m3;
           L.c *= tint;
+          // Sparse small flowers (white, yellow, pink) on open grass.
+          {
+            vec2 fc = floor(P.xz * 7.0);
+            float fh = tHash(fc + 13.7);
+            vec2 fp = fract(P.xz * 7.0) - 0.5 - (vec2(tHash(fc + 1.3), tHash(fc + 5.1)) - 0.5) * 0.6;
+            float fl = (1.0 - smoothstep(0.05, 0.12, length(fp))) * step(0.93 - 0.05 * meadow, fh);
+            vec3 fcol = fh > 0.985 ? vec3(0.9, 0.45, 0.6) : fh > 0.965 ? vec3(0.98, 0.85, 0.25) : vec3(0.95, 0.95, 0.88);
+            L.c = mix(L.c, fcol, fl * 0.85);
+          }
 
           TSamp D = tSample2(P.xz, 0.4, 1.0, 0.35);
+          D.c *= vec3(1.08, 0.98, 0.86);
           TSamp S = tSample(P.xz * 0.45, 2.0);
-          TSamp Sn = tSample2(P.xz, 0.22, 4.0, 0.4);
+          S.c *= vec3(1.04, 1.0, 0.92);
 
-          // Rock, triplanar.
+          // Rock detail, triplanar (used as grain/normal under the procedural strata).
           vec3 bw = pow(abs(Ng), vec3(4.0));
           bw /= dot(bw, vec3(1.0));
-          float rs = 0.24;
+          float rs = 0.3;
           TSamp rx = tSample(P.zy * rs, 3.0);
           TSamp ry = tSample(P.xz * rs, 3.0);
           TSamp rz = tSample(P.xy * rs, 3.0);
           TSamp R = tMix(tMix(rx, rz, bw.z / max(bw.x + bw.z, 1e-4)), ry, bw.y);
-          vec3 tX = vec3(rx.n + Ng.zy, Ng.x);
-          vec3 tY = vec3(ry.n + Ng.xz, Ng.y);
-          vec3 tZ = vec3(rz.n + Ng.xy, Ng.z);
+          vec3 tX = vec3(rx.n * 0.5 + Ng.zy, Ng.x);
+          vec3 tY = vec3(ry.n * 0.5 + Ng.xz, Ng.y);
+          vec3 tZ = vec3(rz.n * 0.5 + Ng.xy, Ng.z);
           vec3 rockN = normalize(tX.zyx * bw.x + tY.xzy * bw.y + tZ * bw.z);
-          R.c *= mix(vec3(1.0), vec3(1.08, 1.0, 0.9), m2);
+          rockN = normalize(mix(Ng, rockN, 0.15));
+
+          // Layered sedimentary strata: bands keyed on world height, wavy, with streaks and cracks.
+          // Horizontal coordinate along the face (x+z or x-z, whichever runs along it).
+          float hc = abs(Ng.x + Ng.z) > abs(Ng.x - Ng.z) ? P.x - P.z : P.x + P.z;
+          float yy = P.y + (tNoise(vec2(hc * 0.6, 3.0)) - 0.5) * 0.14 + (tNoise(vec2(hc * 2.3, 9.0)) - 0.5) * 0.05;
+          // Uneven bed thickness: ~3 beds per level.
+          float fb = yy * 4.5 + tNoise(vec2(yy * 1.7, hc * 0.05 + 2.0)) * 1.2;
+          float bid = floor(fb);
+          float bf = fract(fb);
+          float bh = tHash(vec2(bid, 7.31));
+          vec3 sA = vec3(0.36, 0.22, 0.12), sB = vec3(0.56, 0.38, 0.19), sC = vec3(0.6, 0.49, 0.34), sD = vec3(0.25, 0.16, 0.1);
+          vec3 strata = bh < 0.35 ? sA : bh < 0.68 ? sB : bh < 0.82 ? sC : sD;
+          float streak = tNoise(vec2(hc * 1.5, yy * 22.0)) * 0.5 + tNoise(vec2(hc * 4.0, yy * 45.0)) * 0.3 + tNoise(vec2(hc * 9.0, yy * 9.0)) * 0.2;
+          strata *= 0.72 + 0.5 * streak;
+          strata *= 0.85 + 0.3 * smoothstep(0.2, 0.8, tNoise(vec2(hc * 0.7, yy * 3.0)));
+          // Grooves between beds and vertical cracks.
+          float groove = smoothstep(0.0, 0.1, bf) * smoothstep(1.0, 0.88, bf);
+          float crack = smoothstep(0.8, 0.92, tNoise(vec2(hc * 4.0, yy * 0.9 + 4.0)));
+          strata *= mix(0.45, 1.0, groove) * (1.0 - 0.6 * crack);
+          // fine laminations inside each bed
+          strata *= 0.88 + 0.12 * sin(yy * 95.0 + streak * 4.0);
+          R.c = strata;
+          R.h = 0.4 + 0.4 * groove + 0.2 * R.h;
+          R.r = 0.9;
+          // Bed ledges catch light: tilt the face normal up at the top of each bed, down under it.
+          rockN = normalize(rockN * vec3(0.6, 1.0, 0.6) + Ng * 0.4 + vec3(0.0, (groove - 0.6) * 0.8 - crack * 0.2, 0.0));
 
           // Weights.
           float W = uWaterY;
+          float lvl = P.y - floor(P.y - 1e-4);   // position within the current step, 0..1
+          float cliff = smoothstep(0.42, 0.62, slope + n1 * 0.08);
           float settle = texture2D(uSettle, P.xz / uSize).r;
           settle = smoothstep(0.3, 0.7, settle + (m3 - 0.5) * 0.45 + (L.h - 0.5) * 0.3);
-          float wDirt = max(settle, smoothstep(0.34, 0.46, slope) * 0.3 * (1.0 - smoothstep(4.0, 7.0, P.y)));
-          float wSand = 1.0 - smoothstep(W + 0.3, W + 0.62, P.y + n1 * 0.35);
-          float wWet = 1.0 - smoothstep(W - 0.04, W + 0.14, P.y + (m3 - 0.5) * 0.06);
-          float wRock = max(smoothstep(0.4, 0.54, slope + n1 * 0.14),
-                            smoothstep(6.5, 9.0, P.y + n1 * 1.5) * smoothstep(0.1, 0.28, slope));
-          float wSnow = smoothstep(9.3, 10.3, P.y + n1 * 1.6) * (1.0 - smoothstep(0.42, 0.58, slope));
+          float wDirt = max(settle, smoothstep(0.25, 0.4, slope) * (1.0 - cliff) * 0.6);
+          float wSand = 1.0 - smoothstep(W + 0.45, W + 0.7, P.y + n1 * 0.3);
+          float wWet = 1.0 - smoothstep(W - 0.04, W + 0.12, P.y + (m3 - 0.5) * 0.06);
+          // High peaks turn rocky (grey-brown) with grass in the hollows.
+          float wPeak = smoothstep(8.5, 10.0, P.y + n1 * 1.6) * smoothstep(0.35, 0.6, m2 * 0.7 + m3 * 0.3);
+          // Grass lip: the top of each cliff stays grass and rolls over the edge.
+          float lip = smoothstep(0.8, 0.9, lvl + (m3 - 0.5) * 0.12 + (tNoise(vec2(hc * 4.0, 1.0)) - 0.5) * 0.1);
+          float under = smoothstep(0.55, 0.8, lvl) * (1.0 - lip);
+          float foot = 1.0 - smoothstep(0.0, 0.16, lvl);
+          float wRock = cliff * (1.0 - lip * step(W + 0.3, P.y));
 
           float t;
           t = tHb(wDirt, L.h, D.h); L = tMix(L, D, t);
+          S.c *= vec3(1.0, 0.92, 0.76); // warmer golden sand (reads white from far otherwise)
           t = tHb(wSand, L.h, S.h); L = tMix(L, S, t);
-          // Wet sand / wet shore: darker, glossy.
           L.c *= mix(1.0, 0.55, wWet);
           L.r = mix(L.r, 0.22, wWet);
           vec3 topN = normalize(vec3(L.n.x + Ng.x, Ng.y, L.n.y + Ng.z));
+          // Lip grass on the face: keep the grass colour, round the normal toward up.
+          vec3 lipN = normalize(Ng + vec3(0.0, 1.6, 0.0));
+          topN = normalize(mix(topN, lipN, cliff * lip));
           float tr = tHb(wRock, L.h, R.h);
           L = tMix(L, R, tr);
           vec3 Nw = normalize(mix(topN, rockN, tr));
-          float ts = tHb(wSnow, L.h, Sn.h);
-          L = tMix(L, Sn, ts);
-          Nw = normalize(mix(Nw, normalize(vec3(Sn.n.x * 0.6 + Ng.x, Ng.y, Sn.n.y * 0.6 + Ng.z)), ts));
+          // Shadowed band under the overhanging lip and dark crevice at the foot.
+          L.c *= 1.0 - cliff * (under * 0.35 + foot * 0.3);
+          float tp = tHb(wPeak * (1.0 - wSand), L.h, R.h);
+          TSamp Pk = R;
+          Pk.c = mix(vec3(0.42, 0.37, 0.31), vec3(0.3, 0.25, 0.2), m3) * (0.7 + 0.6 * dot(ry.c, vec3(0.333)));
+          L = tMix(L, Pk, tp * (1.0 - cliff));
 
-          // Underwater: fade toward a cool sea floor with depth.
+          // Underwater: sandy seabed, a little cooler and darker with depth (water absorbs the rest).
           float depth = W - P.y;
-          L.c = mix(L.c, vec3(0.05, 0.16, 0.18), smoothstep(0.0, 3.5, depth) * 0.75);
+          L.c = mix(L.c, S.c * vec3(0.72, 0.86, 0.8), smoothstep(0.1, 0.8, depth) * (1.0 - cliff * 0.5));
+          L.c = mix(L.c, vec3(0.1, 0.2, 0.2), smoothstep(0.5, 4.0, depth) * 0.45);
 
           diffuseColor.rgb *= L.c * mix(1.0, vAo, 0.5);
           tN = Nw;
@@ -311,6 +362,6 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
         reflectedLight.indirectSpecular *= tAo;`,
       );
   };
-  mat.customProgramCacheKey = () => 'godgame-terrain-surface-v1';
+  mat.customProgramCacheKey = () => 'godgame-terrain-surface-v2';
   return mat;
 }

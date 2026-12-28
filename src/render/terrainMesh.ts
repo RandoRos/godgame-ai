@@ -15,7 +15,7 @@ import type { House, Terrain } from '../sim/types';
  * triangles as the mesh, so entities placed with it sit exactly on the rendered surface.
  * World coordinates are 1:1 with the sim: vertex (x, z) is at world (x, h, z), no offset.
  */
-export const TERRAIN_SUB = 6;
+export const TERRAIN_SUB = 10;
 
 const clampi = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
@@ -44,8 +44,11 @@ function vertexInfo(h: Float32Array, size: number, x: number, z: number, out: Fl
   }
   const xl = x > 0 ? x - 1 : x, xr = x < size ? x + 1 : x;
   const zl = z > 0 ? z - 1 : z, zr = z < size ? z + 1 : z;
-  out[o + 1] = (h[z * n + xr] - h[z * n + xl]) / (xr - xl);
-  out[o + 2] = (h[zr * n + x] - h[zl * n + x]) / (zr - zl);
+  // [landscape] Monotone tangents: zero along an axis if either edge on that axis is level, so
+  // every tile edge stays inside its endpoints' range (needed for consistent terracing).
+  const hxl = h[z * n + xl], hxr = h[z * n + xr], hzl = h[zl * n + x], hzr = h[zr * n + x];
+  out[o + 1] = hxl === v || hxr === v ? 0 : (hxr - hxl) / (xr - xl);
+  out[o + 2] = hzl === v || hzr === v ? 0 : (hzr - hzl) / (zr - zl);
 }
 
 /** Corner data of a tile: 4 corners x [v, gx, gz], order (0,0) (1,0) (0,1) (1,1). */
@@ -91,6 +94,85 @@ function patch(c: Float64Array, u: number, v: number, deriv?: Float64Array): num
 
 const scratchTile = new Float64Array(12);
 
+// ---------------------------------------------------------------------------------------------
+// [landscape] Terraced cliffs.
+//
+// The Hermite patch gives a smooth "level coordinate" t through the four corners. Each tile's
+// corners span at most one level (sim rule), so t - base is in [0, 1] and we remap it with a steep
+// step profile: flat at `base` and `base + 1`, a near-vertical cliff where t crosses ~0.5.
+// A little world-space noise wobbles the contour so cliff lines look eroded instead of drawn.
+// The waterline step (WATER_LEVEL -> +1) blends to the soft Hermite ramp in places, which gives
+// sandy beaches; underwater steps are half-soft. Flat tiles never get here, so they stay exact.
+// ---------------------------------------------------------------------------------------------
+
+/** Half-width of the cliff ramp in level-coordinate space (smaller = steeper cliffs). */
+const CLIFF_HALF = 0.15;
+const WATER_STEP = 0;
+
+function ihash(ix: number, iz: number): number {
+  let h = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function vnoise(x: number, z: number): number {
+  const x0 = Math.floor(x), z0 = Math.floor(z);
+  const fx = x - x0, fz = z - z0;
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+  const a = ihash(x0, z0), b = ihash(x0 + 1, z0), c = ihash(x0, z0 + 1), d = ihash(x0 + 1, z0 + 1);
+  return (a + (b - a) * ux) * (1 - uz) + (c + (d - c) * ux) * uz;
+}
+
+/** 0 = soft beach ramp, 1 = cliff, for the step whose lower level is `base`. */
+function cliffness(base: number, x: number, z: number): number {
+  if (base > WATER_STEP) return 1;
+  if (base < WATER_STEP) return 0.45;
+  // Coast: long stretches of beach alternating with cliffs dropping straight into the surf.
+  const n = vnoise(x * 0.09 + 3.1, z * 0.09 - 7.7) * 0.75 + vnoise(x * 0.31, z * 0.31) * 0.25;
+  const k = (n - 0.42) / 0.16;
+  return k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
+}
+
+/** Terraced height at local (u, v) of tile (tx, tz), given its Hermite corner data. */
+function terraceAt(c: Float64Array, tx: number, tz: number, u: number, v: number): number {
+  const lo = Math.min(c[0], c[3], c[6], c[9]);
+  const hi = Math.max(c[0], c[3], c[6], c[9]);
+  if (hi === lo) return lo;
+  let f = (patch(c, u, v) - lo) / (hi - lo);
+  f = f < 0 ? 0 : f > 1 ? 1 : f;
+  const x = tx + u, z = tz + v;
+  const k = cliffness(lo, x, z);
+  if (k <= 0) return lo + f * (hi - lo);
+  // Wobble the contour; amplitude stays below 0.5 - CLIFF_HALF so tile edges keep exact heights.
+  const g = f + (vnoise(x * 2.1, z * 2.1) - 0.5) * 0.3 + (vnoise(x * 5.3 + 11, z * 5.3) - 0.5) * 0.1;
+  let s = (g - (0.5 - CLIFF_HALF)) / (2 * CLIFF_HALF);
+  s = s <= 0 ? 0 : s >= 1 ? 1 : s * s * (3 - 2 * s);
+  if (f <= 0) s = 0;
+  else if (f >= 1) s = 1;
+  return lo + (f + (s - f) * k) * (hi - lo);
+}
+
+/** Height of render sub-vertex (i, j) of tile (tx, tz); `c` must hold that tile's tileInfo. */
+function nodeHeight(c: Float64Array, tx: number, tz: number, i: number, j: number): number {
+  return terraceAt(c, tx, tz, i / TERRAIN_SUB, j / TERRAIN_SUB);
+}
+
+/** Triangle interpolation inside sub-quad (i, j) of a non-flat tile; same split as the mesh. */
+function subQuadHeight(c: Float64Array, tx: number, tz: number, fu: number, fv: number): number {
+  const S = TERRAIN_SUB;
+  const i = Math.min(S - 1, Math.floor(fu)), j = Math.min(S - 1, Math.floor(fv));
+  const a = fu - i, b = fv - j;
+  const h00 = nodeHeight(c, tx, tz, i, j);
+  const h11 = nodeHeight(c, tx, tz, i + 1, j + 1);
+  // Each sub-quad is split along its (0,0)-(1,1) diagonal, same as the mesh index buffer.
+  if (a >= b) {
+    const h10 = nodeHeight(c, tx, tz, i + 1, j);
+    return h00 + (h10 - h00) * a + (h11 - h10) * b;
+  }
+  const h01 = nodeHeight(c, tx, tz, i, j + 1);
+  return h00 + (h11 - h01) * a + (h01 - h00) * b;
+}
+
 /**
  * Height of the rendered (triangulated) terrain at continuous world (x, z). Matches the mesh
  * built by `createTerrainRenderer` exactly. Flat tiles return their exact integer height.
@@ -100,19 +182,7 @@ export function surfaceHeight(heights: Float32Array, size: number, x: number, z:
   const tx = Math.min(size - 1, Math.floor(cx)), tz = Math.min(size - 1, Math.floor(cz));
   if (tileEqual(heights, size, tx, tz)) return heights[tz * (size + 1) + tx];
   tileInfo(heights, size, tx, tz, scratchTile);
-  const S = TERRAIN_SUB;
-  const fu = (cx - tx) * S, fv = (cz - tz) * S;
-  const i = Math.min(S - 1, Math.floor(fu)), j = Math.min(S - 1, Math.floor(fv));
-  const a = fu - i, b = fv - j;
-  const h00 = patch(scratchTile, i / S, j / S);
-  const h11 = patch(scratchTile, (i + 1) / S, (j + 1) / S);
-  // Each sub-quad is split along its (0,0)-(1,1) diagonal, same as the mesh index buffer.
-  if (a >= b) {
-    const h10 = patch(scratchTile, (i + 1) / S, j / S);
-    return h00 + (h10 - h00) * a + (h11 - h10) * b;
-  }
-  const h01 = patch(scratchTile, i / S, (j + 1) / S);
-  return h00 + (h11 - h01) * a + (h01 - h00) * b;
+  return subQuadHeight(scratchTile, tx, tz, (cx - tx) * TERRAIN_SUB, (cz - tz) * TERRAIN_SUB);
 }
 
 /**
@@ -133,23 +203,7 @@ export function sampleSurfaceGrid(heights: Float32Array, size: number, res: numb
       const iMax = tx === size - 1 ? res : res - 1;
       for (let j = 0; j <= jMax; j++) {
         for (let i = 0; i <= iMax; i++) {
-          let y = v0;
-          if (!flat) {
-            // Same triangle interpolation as surfaceHeight.
-            const fu = (i / res) * S, fv = (j / res) * S;
-            const si = Math.min(S - 1, Math.floor(fu)), sj = Math.min(S - 1, Math.floor(fv));
-            const a = fu - si, b = fv - sj;
-            const h00 = patch(tile, si / S, sj / S);
-            const h11 = patch(tile, (si + 1) / S, (sj + 1) / S);
-            if (a >= b) {
-              const h10 = patch(tile, (si + 1) / S, sj / S);
-              y = h00 + (h10 - h00) * a + (h11 - h10) * b;
-            } else {
-              const h01 = patch(tile, si / S, (sj + 1) / S);
-              y = h00 + (h11 - h01) * a + (h01 - h00) * b;
-            }
-          }
-          out[(tz * res + j) * w + tx * res + i] = y;
+          out[(tz * res + j) * w + tx * res + i] = flat ? v0 : subQuadHeight(tile, tx, tz, (i / res) * S, (j / res) * S);
         }
       }
     }
@@ -201,7 +255,6 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
   let aoA: THREE.BufferAttribute | null = null;
   let vertAo = new Float32Array(0);
   let minH = 0, maxH = 0;
-  const deriv = new Float64Array(2);
   const tile = new Float64Array(12);
 
   function allocate(s: number): void {
@@ -266,8 +319,9 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     for (let tz = tz0; tz <= tz1; tz++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const flat = tileEqual(h, size, tx, tz);
-        tileInfo(h, size, tx, tz, tile);
+        if (!flat) tileInfo(h, size, tx, tz, tile);
         const k = tz * n + tx;
+        const h0 = h[k];
         const ao00 = vertAo[k], ao10 = vertAo[k + 1], ao01 = vertAo[k + n], ao11 = vertAo[k + n + 1];
         // A tile owns its sub-vertices 0..S-1, plus the far edge only on the last row/column,
         // the same ownership surfaceHeight uses.
@@ -278,16 +332,8 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
           for (let i = 0; i <= iMax; i++) {
             const u = i / S;
             const gi = (tz * S + j) * W + tx * S + i;
-            let y: number;
-            if (flat) {
-              y = tile[0];
-              N[gi * 3] = 0; N[gi * 3 + 1] = 1; N[gi * 3 + 2] = 0;
-            } else {
-              y = patch(tile, u, v, deriv);
-              const nx = -deriv[0], nz = -deriv[1];
-              const inv = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
-              N[gi * 3] = nx * inv; N[gi * 3 + 1] = inv; N[gi * 3 + 2] = nz * inv;
-            }
+            // [landscape] terraced height (see terraceAt); normals come from the grid below.
+            const y = flat ? h0 : nodeHeight(tile, tx, tz, i, j);
             P[gi * 3] = tx + u; P[gi * 3 + 1] = y; P[gi * 3 + 2] = tz + v;
             A[gi] = (ao00 * (1 - u) + ao10 * u) * (1 - v) + (ao01 * (1 - u) + ao11 * u) * v;
             if (y < minH) minH = y;
@@ -296,8 +342,24 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
         }
       }
     }
+    // [landscape] Grid normals by central differences over the final heights (one vertex margin,
+    // since neighbours of the rebuilt block see changed heights too).
+    const gx0 = Math.max(0, tx0 * S - 1), gx1 = Math.min(W - 1, (tx1 + 1) * S + 1);
+    const gz0 = Math.max(0, tz0 * S - 1), gz1 = Math.min(W - 1, (tz1 + 1) * S + 1);
+    const d2 = 2 / S;
+    for (let gz = gz0; gz <= gz1; gz++) {
+      const zl = gz > 0 ? gz - 1 : gz, zr = gz < W - 1 ? gz + 1 : gz;
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const xl = gx > 0 ? gx - 1 : gx, xr = gx < W - 1 ? gx + 1 : gx;
+        const dx = (P[(gz * W + xr) * 3 + 1] - P[(gz * W + xl) * 3 + 1]) / (((xr - xl) / 2) * d2);
+        const dz = (P[(zr * W + gx) * 3 + 1] - P[(zl * W + gx) * 3 + 1]) / (((zr - zl) / 2) * d2);
+        const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz);
+        const gi = (gz * W + gx) * 3;
+        N[gi] = -dx * inv; N[gi + 1] = inv; N[gi + 2] = -dz * inv;
+      }
+    }
     // Upload only the affected rows of render vertices.
-    const r0 = tz0 * S, r1 = Math.min(W - 1, (tz1 + 1) * S);
+    const r0 = gz0, r1 = gz1;
     for (const attr of [pos!, nrm!]) {
       attr.clearUpdateRanges();
       attr.addUpdateRange(r0 * W * 3, (r1 - r0 + 1) * W * 3);

@@ -6,6 +6,8 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { CLOUD_GLSL } from './envClouds';
+import type { CloudUniforms } from './envClouds';
 
 /**
  * 'high' post chain: scene -> ambient occlusion + cloud shadows -> bloom -> colour grade -> tone map + sRGB -> SMAA.
@@ -106,15 +108,12 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uCloudOn;
   uniform float uCloudY;
-  uniform float uCloudCover;
   uniform float uCloudDark;
+  uniform float uCloudTime;
+  uniform vec2 uCloudCentre;
+  uniform float uCloudSize;
   varying vec2 vUv;
-
-  float cHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-  float cNoise(vec2 p) {
-    vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(cHash(i), cHash(i + vec2(1.0, 0.0)), u.x), mix(cHash(i + vec2(0.0, 1.0)), cHash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
+  ${CLOUD_GLSL}
 
   void main() {
     vec4 c = texture2D(tDiffuse, vUv);
@@ -126,9 +125,8 @@ const COMPOSITE_FRAG = /* glsl */ `
       vec4 v = uProjInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
       vec3 wp = (uViewInv * vec4(v.xyz / v.w, 1.0)).xyz;
       vec3 q = wp + uSunDir * ((uCloudY - wp.y) / uSunDir.y);
-      vec2 p = q.xz * 0.028 + vec2(uTime * 0.010, uTime * 0.006);
-      float n = cNoise(p) * 0.55 + cNoise(p * 2.03 + 7.1) * 0.28 + cNoise(p * 4.1 - 3.7) * 0.17;
-      float cloud = smoothstep(1.0 - uCloudCover, 1.0 - uCloudCover + 0.25, n);
+      // [landscape] Same density as the visible cloud layer (envClouds.ts), so shadows match clouds.
+      float cloud = wp.y < uCloudY ? cloudDensity(q.xz) : 0.0;
       // Mostly removes direct light: darken lit surfaces more than surfaces already in shade.
       float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       c.rgb *= 1.0 - uCloudDark * cloud * smoothstep(0.02, 0.25, lum);
@@ -147,7 +145,7 @@ class AmbientOcclusionPass extends Pass {
   private compMat: THREE.ShaderMaterial;
   private quad: FullScreenQuad;
 
-  constructor(camera: THREE.PerspectiveCamera) {
+  constructor(camera: THREE.PerspectiveCamera, cloudU?: CloudUniforms) {
     super();
     this.camera = camera;
     this.clouds = { sunDir: new THREE.Vector3(0, 1, 0), time: 0, on: true };
@@ -188,9 +186,11 @@ class AmbientOcclusionPass extends Pass {
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
         uTime: { value: 0 },
         uCloudOn: { value: 1 },
-        uCloudY: { value: 40 },
-        uCloudCover: { value: 0.38 },
-        uCloudDark: { value: 0.32 },
+        uCloudY: cloudU?.uCloudY ?? { value: 13 },
+        uCloudDark: { value: cloudU ? 0.45 : 0 },
+        uCloudTime: cloudU?.uCloudTime ?? { value: 0 },
+        uCloudCentre: cloudU?.uCloudCentre ?? { value: new THREE.Vector2(32, 32) },
+        uCloudSize: cloudU?.uCloudSize ?? { value: 64 },
       },
       vertexShader: FS_VERT,
       fragmentShader: COMPOSITE_FRAG,
@@ -259,8 +259,12 @@ const GradeShader = {
     tDiffuse: { value: null },
     uShadowTint: { value: new THREE.Vector3(0.93, 0.98, 1.08) },
     uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.9) },
-    uSaturation: { value: 1.12 },
+    uSaturation: { value: 1.1 },
     uVignette: { value: 0.22 },
+    uAspect: { value: 16 / 9 },
+    uTime: { value: 0 },
+    uRays: { value: 0.0 },
+    uRayColor: { value: new THREE.Vector3(1.0, 0.86, 0.62) },
   },
   vertexShader: FS_VERT,
   fragmentShader: /* glsl */ `
@@ -269,10 +273,27 @@ const GradeShader = {
     uniform vec3 uHighTint;
     uniform float uSaturation;
     uniform float uVignette;
+    uniform float uAspect;
+    uniform float uTime;
+    uniform float uRays;
+    uniform vec3 uRayColor;
     varying vec2 vUv;
+    float gHash(float x) { return fract(sin(x * 127.1) * 43758.5453); }
+    float gNoise(float x) { float i = floor(x); float f = fract(x); return mix(gHash(i), gHash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
     void main() {
       vec4 t = texture2D(tDiffuse, vUv);
       vec3 c = t.rgb;
+      // [landscape] Soft god rays fanning in from the top-left corner (screen space, no occlusion).
+      if (uRays > 0.0) {
+        vec2 d = (vUv - vec2(-0.06, 1.1)) * vec2(uAspect, 1.0);
+        float r = length(d);
+        float ang = atan(d.y, d.x);
+        float shafts = gNoise(ang * 9.0 + uTime * 0.03) * 0.65 + gNoise(ang * 23.0 - uTime * 0.05 + 4.0) * 0.35;
+        shafts = smoothstep(0.3, 0.95, shafts);
+        float fall = exp(-r * 2.4) * smoothstep(0.02, 0.3, r);
+        float glow = exp(-r * 4.0);
+        c += uRayColor * uRays * (shafts * fall * 0.5 + glow * 0.4);
+      }
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c *= mix(uShadowTint, vec3(1.0), smoothstep(0.02, 0.3, l));
       c *= mix(vec3(1.0), uHighTint, smoothstep(0.35, 1.5, l));
@@ -288,16 +309,18 @@ export function createPostPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
+  cloudUniforms?: CloudUniforms,
 ): PostPipeline {
   const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
   rt.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
-  const ao = new AmbientOcclusionPass(camera);
+  const ao = new AmbientOcclusionPass(camera, cloudUniforms);
   composer.addPass(ao);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.18, 0.55, 1.1);
   composer.addPass(bloom);
-  composer.addPass(new ShaderPass(GradeShader));
+  const grade = new ShaderPass(GradeShader);
+  composer.addPass(grade);
   composer.addPass(new OutputPass());
   composer.addPass(new SMAAPass());
 
@@ -307,6 +330,9 @@ export function createPostPipeline(
       ao.clouds.sunDir.copy(sunDir).normalize();
       ao.clouds.time = timeSec;
       ao.clouds.on = on;
+      // [landscape] God rays: strongest with a high-ish sun, gone at dusk.
+      grade.uniforms.uTime.value = timeSec;
+      grade.uniforms.uRays.value = 0.3 * Math.min(1, Math.max(0, (sunDir.y - 0.1) / 0.4));
     },
     render() {
       composer.render();
@@ -314,6 +340,7 @@ export function createPostPipeline(
     setSize(w, h, pr) {
       composer.setPixelRatio(pr);
       composer.setSize(w, h);
+      grade.uniforms.uAspect.value = w / Math.max(1, h);
     },
     dispose() {
       for (const p of composer.passes) p.dispose();

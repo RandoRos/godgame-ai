@@ -9,6 +9,9 @@ export const HF_RES = 4;
  * Render-only: used by the water shader for depth-based colour and shore foam.
  * Samples the same smooth surface as the terrain mesh (terrainMesh.ts), lightly blurred.
  * Texel i sits at world coordinate i / HF_RES, so uv = (xz * HF_RES + 0.5) / width.
+ * [landscape] R = surface height (light blur). G = wide blur (~2 tiles) of max(height, water - 2),
+ * a "coast proximity" field: it rises smoothly toward every coast, including at cliff bases,
+ * so the water shader can draw surf bands and turquoise shallows hugging the shoreline.
  */
 export interface HeightField {
   texture: THREE.DataTexture;
@@ -34,12 +37,13 @@ function boxBlur(src: Float32Array, dst: Float32Array, w: number, r: number, hor
   }
 }
 
-export function createHeightField(): HeightField {
+export function createHeightField(waterY = 0): HeightField {
   let width = 0;
   let a = new Float32Array(0);
   let b = new Float32Array(0);
-  let half = new Uint16Array(1);
-  let texture = new THREE.DataTexture(half, 1, 1, THREE.RedFormat, THREE.HalfFloatType);
+  let c = new Float32Array(0);
+  let half = new Uint16Array(2);
+  let texture = new THREE.DataTexture(half, 1, 1, THREE.RGFormat, THREE.HalfFloatType);
 
   const hf: HeightField = {
     texture,
@@ -50,9 +54,10 @@ export function createHeightField(): HeightField {
         width = w;
         a = new Float32Array(w * w);
         b = new Float32Array(w * w);
-        half = new Uint16Array(w * w);
+        c = new Float32Array(w * w);
+        half = new Uint16Array(w * w * 2);
         texture.dispose();
-        texture = new THREE.DataTexture(half, w, w, THREE.RedFormat, THREE.HalfFloatType);
+        texture = new THREE.DataTexture(half, w, w, THREE.RGFormat, THREE.HalfFloatType);
         texture.magFilter = THREE.LinearFilter;
         texture.minFilter = THREE.LinearFilter;
         texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
@@ -65,7 +70,17 @@ export function createHeightField(): HeightField {
       // One light separable box pass only softens texel steps; the surface is already smooth.
       boxBlur(a, b, w, 1, true);
       boxBlur(b, a, w, 1, false);
-      for (let i = 0; i < a.length; i++) half[i] = THREE.DataUtils.toHalfFloat(a[i]);
+      // Coast field: clamp the deep sea floor so it doesn't dominate, then blur wide (3 passes ~ gaussian).
+      for (let i = 0; i < a.length; i++) c[i] = Math.max(a[i], waterY - 2);
+      const r = HF_RES;
+      for (let k = 0; k < 3; k++) {
+        boxBlur(c, b, w, Math.round(r), true);
+        boxBlur(b, c, w, Math.round(r), false);
+      }
+      for (let i = 0; i < a.length; i++) {
+        half[i * 2] = THREE.DataUtils.toHalfFloat(a[i]);
+        half[i * 2 + 1] = THREE.DataUtils.toHalfFloat(c[i]);
+      }
       texture.needsUpdate = true;
     },
     dispose() {
@@ -81,6 +96,9 @@ export const SMOOTH_HEIGHT_GLSL = /* glsl */ `
   uniform vec2 uHf;
   float smoothHeight(vec2 xz) {
     return texture2D(uHeightTex, (xz * uHf.x + 0.5) / uHf.y).r;
+  }
+  float coastHeight(vec2 xz) {
+    return texture2D(uHeightTex, (xz * uHf.x + 0.5) / uHf.y).g;
   }
   vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
   float hash12(vec2 p) {

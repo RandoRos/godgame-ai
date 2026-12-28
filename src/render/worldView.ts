@@ -8,6 +8,7 @@ import { createSkyEnvironment } from './envSky';
 import { createSunRig } from './envLight';
 import { createPostPipeline } from './postPipeline';
 import type { PostPipeline } from './postPipeline';
+import { createCloudLayer } from './envClouds'; // [landscape]
 // [render-builder wiring] High-res terrain, procedural textures, 5-tier entities and vegetation.
 import { makeTerrainSurfaceMaterial } from './terrainLook';
 import { createTerrainRenderer, groundY, TERRAIN_SUB } from './terrainMesh';
@@ -49,10 +50,11 @@ const MAX_SWAMPS = 4096;
 const WATER_Y = WATER_LEVEL + 0.2;
 
 /** Exp2 aerial perspective: ~2% at the island, gone by the horizon. Colour follows the sky. */
-const FOG_DENSITY = 0.0016;
-/** Default sun: late afternoon, low and warm, from the right of the default camera (side light). */
-const SUN_AZIMUTH = -0.6;
-const SUN_ELEVATION = THREE.MathUtils.degToRad(27);
+const FOG_DENSITY = 0.0024; // [landscape] a touch more aerial haze
+/** [landscape] Default sun: warm late morning from the left of the default camera (yaw 45 deg), a little
+ * in front of it, so cliff faces toward the viewer catch light as in the reference. */
+const SUN_AZIMUTH = 2.0;
+const SUN_ELEVATION = THREE.MathUtils.degToRad(42);
 const SUN_DISTANCE = 120;
 
 export function createWorldView(container: HTMLElement): WorldView {
@@ -90,7 +92,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   setSunAngles(SUN_AZIMUTH, SUN_ELEVATION);
 
   // Shared smoothed height field (render-only) for shoreline and water depth.
-  const heightField = createHeightField();
+  const heightField = createHeightField(WATER_Y); // [landscape] coast field needs the water level
   const hfUniforms: TerrainUniforms = {
     uHeightTex: { value: heightField.texture },
     uHf: { value: new THREE.Vector2(HF_RES, 1) },
@@ -112,6 +114,9 @@ export function createWorldView(container: HTMLElement): WorldView {
   const ocean = createOcean(hfUniforms, WATER_Y);
   const waterUniforms = ocean.uniforms;
   scene.add(ocean.mesh);
+  // [landscape] Low drifting clouds over the sea; the post pass draws their shadows.
+  const clouds = createCloudLayer();
+  scene.add(clouds.mesh);
 
   function hashHeights(h: Float32Array): number {
     const u = new Uint32Array(h.buffer, h.byteOffset, h.length);
@@ -130,6 +135,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       terrainSize = size;
 
       ocean.setMapSize(size);
+      clouds.setMapSize(size); // [landscape]
     }
     // [render-builder wiring] incremental rebuild of the changed region only.
     terrainChanged = terrainR.update(world.terrain) || terrainChanged;
@@ -237,7 +243,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   let post: PostPipeline | null = null;
   function getPost(): PostPipeline {
     if (post) return post;
-    post = createPostPipeline(renderer, scene, camera);
+    post = createPostPipeline(renderer, scene, camera, clouds.uniforms); // [landscape] cloud shadows match the cloud layer
     post.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), renderer.getPixelRatio());
     return post;
   }
@@ -285,6 +291,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     waterUniforms.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
     waterUniforms.uHorizon.value.copy(env.horizon);
     waterUniforms.uZenith.value.copy(env.zenith);
+    clouds.update(time, dirTmp, waterUniforms.uSunColor.value, env.horizon, camera.position.y); // [landscape]
     if (quality === 'high') {
       ocean.renderReflection(renderer, scene, camera);
       const pp = getPost();
@@ -309,6 +316,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     env.dispose();
     rig.dispose();
     ocean.dispose();
+    clouds.dispose(); // [landscape]
     scene.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose?.();
