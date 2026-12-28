@@ -6,3 +6,5 @@ export * from './hud';
 export * from './inputLogic';
 export * from './powerBar';
 export * from './highlight';
+export * from './debugPanelLogic';
+export * from './debugPanel';

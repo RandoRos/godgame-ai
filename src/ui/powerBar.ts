@@ -20,17 +20,19 @@ export interface PowerBar {
 }
 
 const CSS = `
-.gg-pbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:8px;padding:8px;border-radius:16px;background:rgba(18,22,32,.55);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 28px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.08);font:500 13px/1.2 system-ui,-apple-system,sans-serif;color:#f2f5fa;user-select:none}
-.gg-pbtn{position:relative;min-width:96px;padding:9px 14px 8px;border-radius:11px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.06);color:inherit;font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:3px;transition:background .15s,border-color .15s,opacity .15s,transform .1s}
-.gg-pbtn:hover{background:rgba(255,255,255,.12)}
+.gg-pbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:8px;padding:8px;border-radius:16px;background:rgba(14,18,27,.8);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 28px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.08);font:500 13px/1.2 system-ui,-apple-system,sans-serif;color:#fff;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.55)}
+.gg-pbtn{position:relative;min-width:96px;padding:9px 14px 8px;border-radius:11px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:inherit;font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:3px;transition:background .15s,border-color .15s,opacity .15s,transform .1s}
+.gg-pbtn:hover{background:rgba(255,255,255,.15)}
 .gg-pbtn:active{transform:translateY(1px)}
 .gg-pbtn:focus-visible{outline:2px solid #4da3ff;outline-offset:2px}
-.gg-pbtn[aria-pressed=true]{background:rgba(77,163,255,.28);border-color:rgba(77,163,255,.8);box-shadow:0 0 14px rgba(77,163,255,.35)}
-.gg-pbtn.gg-poor{opacity:.42}
-.gg-pbtn.gg-poor .gg-pcost{color:#ff8a8a}
-.gg-pkey{position:absolute;top:6px;right:8px;font-size:10px;opacity:.55;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.22)}
+.gg-pbtn[aria-pressed=true]{background:rgba(77,163,255,.34);border-color:rgba(120,186,255,.95);box-shadow:0 0 14px rgba(77,163,255,.35)}
+/* Unaffordable: muted but still readable (no whole-button opacity, which washed text into the terrain). */
+.gg-pbtn.gg-poor{background:rgba(255,255,255,.03);border-style:dashed;border-color:rgba(255,255,255,.22)}
+.gg-pbtn.gg-poor .gg-plabel{color:#b4bdcc}
+.gg-pbtn.gg-poor .gg-pcost{color:#ffa3a3}
+.gg-pkey{position:absolute;top:6px;right:8px;font-size:10px;color:#dfe6f1;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.38)}
 .gg-plabel{font-weight:600;letter-spacing:.02em}
-.gg-pcost{font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}
+.gg-pcost{font-size:11px;color:#c9d3e3;font-variant-numeric:tabular-nums}
 `;
 
 /**
