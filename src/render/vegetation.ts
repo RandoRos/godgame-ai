@@ -1,0 +1,589 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { WATER_LEVEL } from '../sim/types';
+import type { WorldState } from '../sim/types';
+import { surfaceHeight } from './terrainMesh';
+
+/**
+ * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
+ * Placement is deterministic per tile (hash of tile coords), on land only, never on house tiles or
+ * close to a house (clearance grows with the house tier), never on swamps or below the waterline.
+ * It is rebuilt only when terrain heights, houses or swamps change. Foliage sways in the vertex
+ * shader (per-instance phase from the instance position), so no per-frame CPU work.
+ */
+
+// ---------------------------------------------------------------------------------------------
+// Geometry helpers
+// ---------------------------------------------------------------------------------------------
+
+const col = new THREE.Color();
+
+function hash3(x: number, y: number, z: number): number {
+  let h = Math.imul(Math.round(x * 1000), 374761393) ^ Math.imul(Math.round(y * 1000), 668265263) ^ Math.imul(Math.round(z * 1000), 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function hashTile(x: number, z: number, k: number): number {
+  let h = Math.imul(x, 73856093) ^ Math.imul(z, 19349663) ^ Math.imul(k + 17, 83492791);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function vnoise(x: number, z: number, seed: number): number {
+  const x0 = Math.floor(x), z0 = Math.floor(z);
+  const fx = x - x0, fz = z - z0;
+  const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+  const a = hashTile(x0, z0, seed), b = hashTile(x0 + 1, z0, seed);
+  const c = hashTile(x0, z0 + 1, seed), d = hashTile(x0 + 1, z0 + 1, seed);
+  return (a + (b - a) * sx) * (1 - sz) + (c + (d - c) * sx) * sz;
+}
+
+const sstep = (a: number, b: number, v: number): number => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Prepares a part: non-indexed, with color (function of position/normal) and aWind (function of height). */
+function finish(
+  geo: THREE.BufferGeometry,
+  colorAt: (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color) => void,
+  windAt: (p: THREE.Vector3) => number,
+): THREE.BufferGeometry {
+  let g = geo.index ? geo.toNonIndexed() : geo;
+  if (g !== geo) geo.dispose();
+  for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  const pos = g.getAttribute('position'), nrm = g.getAttribute('normal');
+  const c = new Float32Array(pos.count * 3);
+  const w = new Float32Array(pos.count);
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    p.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nrm, i);
+    colorAt(p, n, col);
+    c[i * 3] = col.r;
+    c[i * 3 + 1] = col.g;
+    c[i * 3 + 2] = col.b;
+    w[i] = windAt(p);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  g.setAttribute('aWind', new THREE.BufferAttribute(w, 1));
+  return g;
+}
+
+function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const g = mergeGeometries(parts, false);
+  if (!g) throw new Error('mergeGeometries failed');
+  for (const p of parts) p.dispose();
+  g.computeBoundingSphere();
+  return g;
+}
+
+// THREE.Color parses hex as sRGB and stores linear (ColorManagement), so no extra conversion.
+const lin = (hex: string): THREE.Color => new THREE.Color(hex);
+
+/**
+ * Lumpy foliage blob: displaced icosphere whose normals blend toward the canopy centre,
+ * which gives soft, stylized volume shading instead of faceted leaves.
+ */
+function blob(r: number, at: THREE.Vector3, canopyC: THREE.Vector3, seed: number, sy = 1): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(r, 1);
+  const pos = g.getAttribute('position');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const d = 0.78 + 0.4 * hash3(v.x + seed, v.y, v.z);
+    v.multiplyScalar(d);
+    v.y *= sy;
+    pos.setXYZ(i, v.x + at.x, v.y + at.y, v.z + at.z);
+  }
+  g.computeVertexNormals();
+  const nrm = g.getAttribute('normal');
+  const n = new THREE.Vector3(), radial = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nrm, i);
+    radial.copy(v).sub(canopyC).normalize();
+    n.lerp(radial, 0.7).normalize();
+    n.y += 0.35; // bias up: brighter, softer canopies
+    n.normalize();
+    nrm.setXYZ(i, n.x, n.y, n.z);
+  }
+  return g;
+}
+
+function leafColor(dark: THREE.Color, mid: THREE.Color, light: THREE.Color, yLo: number, yHi: number) {
+  return (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color): void => {
+    const t = sstep(yLo, yHi, p.y);
+    const up = Math.max(0, n.y);
+    out.copy(dark).lerp(mid, t).lerp(light, up * up * t * 0.8);
+    const j = (hash3(p.x * 3, p.y * 3, p.z * 3) - 0.5) * 0.18;
+    out.multiplyScalar(1 + j);
+  };
+}
+
+function trunkColor(base: THREE.Color) {
+  return (p: THREE.Vector3, _n: THREE.Vector3, out: THREE.Color): void => {
+    out.copy(base).multiplyScalar(0.75 + 0.35 * hash3(p.x * 9, p.y * 9, p.z * 9));
+  };
+}
+
+/** Spruce: tapering trunk and five jagged, slightly rotated cone tiers. ~0.95 tall. */
+function conifer(): THREE.BufferGeometry {
+  const H = 0.95;
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.018, 0.032, 0.32, 7);
+  trunk.translate(0, 0.16, 0);
+  parts.push(finish(trunk, trunkColor(lin('#5a3c26')), (p) => (p.y / H) * 0.3));
+  const dark = lin('#284a30'), mid = lin('#3f7242'), light = lin('#7aa45a');
+  for (let i = 0; i < 5; i++) {
+    const r = 0.25 * (1 - i * 0.17);
+    const h = 0.3 * (1 - i * 0.07);
+    const y = 0.14 + i * 0.145;
+    const cone = new THREE.ConeGeometry(r, h, 11, 2, true);
+    const pos = cone.getAttribute('position');
+    for (let k = 0; k < pos.count; k++) {
+      const x = pos.getX(k), yy = pos.getY(k), z = pos.getZ(k);
+      if (yy < -h / 2 + 1e-4) {
+        // Jagged hanging tips on the lower rim.
+        const a = Math.atan2(x, z);
+        const j = hash3(Math.round(a * 100) / 100, i, 3);
+        pos.setXYZ(k, x * (0.82 + 0.36 * j), yy - 0.035 * j, z * (0.82 + 0.36 * j));
+      }
+    }
+    cone.computeVertexNormals();
+    cone.rotateY(i * 1.3);
+    cone.translate(0, y + h / 2, 0);
+    // Normals lean outward/upward so tiers read as soft needle masses.
+    const nrm = cone.getAttribute('normal');
+    const n = new THREE.Vector3();
+    for (let k = 0; k < nrm.count; k++) {
+      n.fromBufferAttribute(nrm, k);
+      n.y += 0.35;
+      n.normalize();
+      nrm.setXYZ(k, n.x, n.y, n.z);
+    }
+    const cone2 = finish(cone, (p, nn, out) => {
+      const rr = Math.hypot(p.x, p.z) / r; // 0 at the axis, 1 at the rim
+      out.copy(dark).lerp(mid, Math.min(1, rr * 1.1)).lerp(light, sstep(0.7, 1.05, rr) * 0.6 + (i / 5) * 0.2);
+      out.multiplyScalar(0.9 + 0.2 * hash3(p.x * 5, p.y * 5, p.z * 5) + Math.max(0, nn.y) * 0.05);
+    }, (p) => Math.min(1, p.y / H));
+    parts.push(cone2);
+  }
+  return merge(parts);
+}
+
+/** Oak: leaning trunk with branches and a lumpy canopy of 7 blobs. ~0.85 tall. */
+function oak(): THREE.BufferGeometry {
+  const H = 0.85;
+  const parts: THREE.BufferGeometry[] = [];
+  const bark = lin('#5b4130');
+  const trunk = new THREE.CylinderGeometry(0.026, 0.045, 0.4, 8, 3);
+  trunk.translate(0, 0.2, 0);
+  parts.push(finish(trunk, trunkColor(bark), (p) => (p.y / H) * 0.4));
+  for (let i = 0; i < 3; i++) {
+    const br = new THREE.CylinderGeometry(0.01, 0.017, 0.18, 5);
+    br.translate(0, 0.09, 0);
+    br.rotateZ(0.8);
+    br.rotateY(i * 2.1 + 0.4);
+    br.translate(0, 0.28 + i * 0.04, 0);
+    parts.push(finish(br, trunkColor(bark), (p) => (p.y / H) * 0.6));
+  }
+  const cc = new THREE.Vector3(0, 0.56, 0);
+  const leafC = leafColor(lin('#3a5f25'), lin('#5f9638'), lin('#a8cc5c'), 0.38, 0.8);
+  const spots: [number, number, number, number][] = [
+    [0, 0.66, 0, 0.17], [0.15, 0.55, 0.04, 0.14], [-0.14, 0.56, 0.06, 0.14], [0.03, 0.54, 0.15, 0.13],
+    [-0.02, 0.55, -0.15, 0.14], [0.1, 0.45, -0.08, 0.11], [-0.1, 0.46, -0.06, 0.11],
+  ];
+  spots.forEach(([x, y, z, r], i) => {
+    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 3.1), leafC, (p) => Math.min(1, p.y / H)));
+  });
+  return merge(parts);
+}
+
+/** Birch: slender pale trunk with dark marks, narrow light-green canopy. ~0.95 tall. */
+function birch(): THREE.BufferGeometry {
+  const H = 0.95;
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.014, 0.024, 0.62, 7, 8);
+  trunk.translate(0, 0.31, 0);
+  const pale = lin('#e6e1d4'), mark = lin('#2e2a26');
+  parts.push(finish(trunk, (p, _n, out) => {
+    const m = hash3(Math.round(p.y * 40) / 40, Math.round(Math.atan2(p.x, p.z) * 2), 7);
+    out.copy(pale).lerp(mark, m > 0.78 ? 0.85 : 0);
+  }, (p) => (p.y / H) * 0.5));
+  const cc = new THREE.Vector3(0, 0.68, 0);
+  const leafC = leafColor(lin('#4c6e28'), lin('#80b040'), lin('#c4dc6a'), 0.45, 0.95);
+  const spots: [number, number, number, number][] = [
+    [0, 0.82, 0, 0.11], [0.07, 0.68, 0.03, 0.1], [-0.07, 0.66, -0.02, 0.1], [0.01, 0.56, 0.06, 0.09], [-0.02, 0.6, -0.07, 0.09],
+  ];
+  spots.forEach(([x, y, z, r], i) => {
+    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, 1.35), leafC, (p) => Math.min(1, p.y / H)));
+  });
+  return merge(parts);
+}
+
+/** Bush: three or four low blobs, a few with blossoms. ~0.16 tall. */
+function bush(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const cc = new THREE.Vector3(0, 0.05, 0);
+  const leafC = leafColor(lin('#335a22'), lin('#558a34'), lin('#94b850'), 0.0, 0.16);
+  const spots: [number, number, number, number][] = [[0, 0.07, 0, 0.085], [0.07, 0.05, 0.03, 0.068], [-0.05, 0.05, -0.04, 0.066]];
+  spots.forEach(([x, y, z, r], i) => parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 7.7 + 9, 0.85), leafC, (p) => Math.min(1, p.y / 0.16) * 0.6)));
+  const petal = lin('#f2eee4'), pink = lin('#e89ab8');
+  for (let i = 0; i < 5; i++) {
+    const a = i * 2.4, rr = 0.06 + (i % 3) * 0.015;
+    const s = new THREE.IcosahedronGeometry(0.012, 0);
+    s.translate(Math.cos(a) * rr, 0.1 + (i % 2) * 0.03, Math.sin(a) * rr);
+    parts.push(finish(s, (_p, _n, out) => out.copy(i % 3 ? petal : pink), () => 0.6));
+  }
+  return merge(parts);
+}
+
+/** Boulder: noisy flattened icosahedron, moss on the upward faces (flat shaded). */
+function rock(): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(0.1, 1);
+  const pos = g.getAttribute('position');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    v.multiplyScalar(0.72 + 0.5 * hash3(v.x * 3, v.y * 3, v.z * 3));
+    v.y = v.y * 0.62 + 0.035;
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  const grey = lin('#8d877c'), dark = lin('#5e5a54'), moss = lin('#5c7034');
+  return finish(g, (p, n, out) => {
+    out.copy(dark).lerp(grey, sstep(-0.02, 0.08, p.y));
+    out.lerp(moss, sstep(0.55, 0.9, n.y) * 0.75);
+    out.multiplyScalar(0.85 + 0.3 * hash3(p.x * 20, p.y * 20, p.z * 20));
+  }, () => 0);
+}
+
+/** Grass tuft: tapered, curved blades; normals point up so tufts shade like the ground below. */
+function tuft(flowers: boolean): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const base = lin('#2f5a1e'), tip = lin('#a6c860');
+  const BL = 9;
+  for (let i = 0; i < BL; i++) {
+    const a = (i / BL) * Math.PI * 2 + hash3(i, 1, 2) * 0.7;
+    const h = 0.06 + 0.06 * hash3(i, 2, 3);
+    const lean = 0.25 + 0.35 * hash3(i, 3, 4);
+    const w = 0.009;
+    const ox = Math.cos(a) * 0.012, oz = Math.sin(a) * 0.012;
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const px = -dz, pz = dx; // blade width direction
+    const p: number[] = [];
+    const seg = 3;
+    const pts: [number, number, number][] = [];
+    for (let s = 0; s <= seg; s++) {
+      const t = s / seg;
+      const off = lean * h * t * t;
+      const ww = w * (1 - t);
+      pts.push([ox + dx * off - px * ww, h * t, oz + dz * off - pz * ww]);
+      pts.push([ox + dx * off + px * ww, h * t, oz + dz * off + pz * ww]);
+    }
+    for (let s = 0; s < seg; s++) {
+      const [a0, a1, b0, b1] = [pts[s * 2], pts[s * 2 + 1], pts[s * 2 + 2], pts[s * 2 + 3]];
+      p.push(...a0, ...a1, ...b1, ...a0, ...b1, ...b0);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3));
+    const n = new Float32Array(p.length);
+    for (let k = 0; k < n.length; k += 3) n[k + 1] = 1;
+    g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+    parts.push(finish(g, (pp, _n, out) => out.copy(base).lerp(tip, sstep(0, 0.12, pp.y) * (0.7 + 0.3 * hash3(i, 5, 6))), (pp) => Math.min(1, pp.y / 0.1)));
+  }
+  if (flowers) {
+    const colors = [lin('#f4f0e0'), lin('#f2c83a'), lin('#c78ae0')];
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.IcosahedronGeometry(0.01, 0);
+      const a = i * 2.1;
+      s.translate(Math.cos(a) * 0.025, 0.1 + i * 0.012, Math.sin(a) * 0.025);
+      const c = colors[i % 3];
+      parts.push(finish(s, (_p, _n, out) => out.copy(c), () => 1));
+    }
+  }
+  return merge(parts);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Material with wind sway
+// ---------------------------------------------------------------------------------------------
+
+function windMaterial(time: { value: number }, amp: number, flutter: number, opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, ...opts });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        attribute float aWind;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          #ifdef USE_INSTANCING
+            vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          #else
+            vec3 ip = vec3(0.0);
+          #endif
+          float ph = ip.x * 0.37 + ip.z * 0.61;
+          float gust = 0.55 + 0.45 * sin(uTime * 0.4 + ip.x * 0.07 + ip.z * 0.05);
+          float w = aWind * aWind;
+          vec2 sway = vec2(sin(uTime * 1.3 + ph), cos(uTime * 1.05 + ph * 1.3)) * ${amp.toFixed(4)} * gust * w;
+          sway += vec2(sin(uTime * 5.3 + ph * 3.0 + position.y * 23.0), cos(uTime * 4.7 + ph * 2.0 + position.x * 19.0)) * ${flutter.toFixed(4)} * aWind;
+          transformed.xz += sway;
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `godgame-wind-${amp}-${flutter}-${opts.side ?? 0}-${opts.flatShading ? 1 : 0}`;
+  return mat;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placement
+// ---------------------------------------------------------------------------------------------
+
+type Kind = 'conifer' | 'oak' | 'birch' | 'bush' | 'rock' | 'tuft' | 'flower';
+
+/** Placement record, also used by tests. */
+export interface Placement {
+  kind: Kind;
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  scale: number;
+}
+
+/** Clearance radius (world units) around a house centre for big plants, by level 1..5. */
+const CLEAR_BIG = [0.75, 0.8, 0.95, 1.15, 1.35];
+const CLEAR_SMALL = [0.35, 0.38, 0.5, 0.65, 0.8];
+
+/**
+ * Deterministic scatter for the given world. Pure function of terrain heights, houses and swamps.
+ * Calls `emit` for every placed object.
+ */
+export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' | 'swamps'>, emit: (p: Placement) => void): void {
+  const t = world.terrain;
+  const size = t.size;
+  const h = t.heights;
+  const n = size + 1;
+  const occ = new Int8Array(size * size);
+  for (const hs of world.houses) {
+    const x = Math.floor(hs.x), z = Math.floor(hs.z);
+    if (x >= 0 && z >= 0 && x < size && z < size) occ[z * size + x] = Math.max(occ[z * size + x], Math.max(1, Math.min(5, Math.round(hs.level))));
+  }
+  const swamp = new Uint8Array(size * size);
+  for (const s of world.swamps) if (s.x >= 0 && s.z >= 0 && s.x < size && s.z < size) swamp[s.z * size + s.x] = 1;
+
+  const clear = (px: number, pz: number, big: boolean): boolean => {
+    const tx = Math.floor(px), tz = Math.floor(pz);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const x = tx + dx, z = tz + dz;
+        if (x < 0 || z < 0 || x >= size || z >= size) continue;
+        const lv = occ[z * size + x];
+        if (!lv) continue;
+        const r = (big ? CLEAR_BIG : CLEAR_SMALL)[lv - 1];
+        if (Math.hypot(px - (x + 0.5), pz - (z + 0.5)) < r) return false;
+      }
+    }
+    return true;
+  };
+
+  const W = WATER_LEVEL;
+  const p: Placement = { kind: 'oak', x: 0, y: 0, z: 0, rot: 0, scale: 1 };
+  const put = (kind: Kind, x: number, z: number, scale: number, rot: number, sink = 0.01): void => {
+    p.kind = kind;
+    p.x = x;
+    p.z = z;
+    p.y = surfaceHeight(h, size, x, z) - sink;
+    p.scale = scale;
+    p.rot = rot;
+    emit(p);
+  };
+
+  for (let tz = 0; tz < size; tz++) {
+    for (let tx = 0; tx < size; tx++) {
+      const k = tz * n + tx;
+      const c0 = h[k], c1 = h[k + 1], c2 = h[k + n], c3 = h[k + n + 1];
+      const hmax = Math.max(c0, c1, c2, c3), hmin = Math.min(c0, c1, c2, c3);
+      if (hmax <= W) continue;
+      if (occ[tz * size + tx] || swamp[tz * size + tx]) continue;
+      const havg = (c0 + c1 + c2 + c3) / 4;
+      const steep = hmax - hmin;
+      const flat = steep === 0;
+      const forest = vnoise(tx * 0.09, tz * 0.09, 1) * 0.7 + vnoise(tx * 0.23, tz * 0.23, 2) * 0.3;
+      const kindNoise = vnoise(tx * 0.15, tz * 0.15, 3);
+
+      // Trees.
+      const treeP = (sstep(0.5, 0.72, forest) * 0.7 + 0.03) * (flat ? 0.3 : 1) * (havg > 10.2 ? 0 : 1);
+      for (let c = 0; c < 2; c++) {
+        if (hashTile(tx, tz, c) >= treeP) continue;
+        const x = tx + 0.2 + 0.6 * hashTile(tx, tz, 10 + c), z = tz + 0.2 + 0.6 * hashTile(tx, tz, 20 + c);
+        const y = surfaceHeight(h, size, x, z);
+        if (y < W + 0.7 || !clear(x, z, true)) continue;
+        const conif = sstep(3, 6.5, y + (kindNoise - 0.5) * 3);
+        const r = hashTile(tx, tz, 30 + c);
+        const kind: Kind = r < conif ? 'conifer' : hashTile(tx, tz, 40 + c) < 0.35 + (kindNoise - 0.5) ? 'birch' : 'oak';
+        put(kind, x, z, 0.78 + 0.5 * hashTile(tx, tz, 50 + c), hashTile(tx, tz, 60 + c) * Math.PI * 2, 0.02);
+      }
+      // Bushes, mostly at forest edges.
+      const bushP = 0.1 + 0.35 * sstep(0.35, 0.55, forest) * (1 - sstep(0.62, 0.75, forest));
+      if (hashTile(tx, tz, 70) < bushP && havg < 8.5) {
+        const x = tx + 0.15 + 0.7 * hashTile(tx, tz, 71), z = tz + 0.15 + 0.7 * hashTile(tx, tz, 72);
+        const y = surfaceHeight(h, size, x, z);
+        if (y > W + 0.45 && clear(x, z, true)) put('bush', x, z, 0.7 + 0.7 * hashTile(tx, tz, 73), hashTile(tx, tz, 74) * 6.28);
+      }
+      // Rocks: on steep tiles, at altitude, and a few along the shore.
+      const rockP = 0.05 + 0.25 * sstep(5, 9, havg) + (steep >= 1 ? 0.12 : 0) + (hmin <= W ? 0.1 : 0);
+      for (let c = 0; c < 2; c++) {
+        if (hashTile(tx, tz, 80 + c) >= rockP) continue;
+        const x = tx + 0.1 + 0.8 * hashTile(tx, tz, 82 + c), z = tz + 0.1 + 0.8 * hashTile(tx, tz, 84 + c);
+        const y = surfaceHeight(h, size, x, z);
+        if (y > W + 0.05 && clear(x, z, false)) put('rock', x, z, 0.5 + 1.1 * hashTile(tx, tz, 86 + c) ** 2, hashTile(tx, tz, 88 + c) * 6.28, 0.025);
+      }
+      // Grass tufts on grassy land (not beach, not high rock/snow).
+      if (havg < 8.5) {
+        const nT = Math.floor(2 + 5 * hashTile(tx, tz, 90) * (0.5 + forest));
+        for (let c = 0; c < nT; c++) {
+          const x = tx + hashTile(tx, tz, 100 + c), z = tz + hashTile(tx, tz, 120 + c);
+          const y = surfaceHeight(h, size, x, z);
+          if (y < W + 0.6 || !clear(x, z, false)) continue;
+          put(hashTile(tx, tz, 140 + c) < 0.18 ? 'flower' : 'tuft', x, z, 0.7 + 0.7 * hashTile(tx, tz, 160 + c), hashTile(tx, tz, 180 + c) * 6.28, 0.005);
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Layer
+// ---------------------------------------------------------------------------------------------
+
+export interface VegetationLayer {
+  /** Re-scatters when terrain, houses or swamps changed. `time` (seconds) drives wind. */
+  update(world: WorldState, terrainChanged: boolean, time: number): void;
+  dispose(): void;
+}
+
+export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
+  const time = { value: 0 };
+  const treeMat = windMaterial(time, 0.03, 0.004, {});
+  const tuftMat = windMaterial(time, 0.022, 0.003, { side: THREE.DoubleSide });
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, flatShading: true });
+  const geos: Record<Kind, THREE.BufferGeometry> = {
+    conifer: conifer(),
+    oak: oak(),
+    birch: birch(),
+    bush: bush(),
+    rock: rock(),
+    tuft: tuft(false),
+    flower: tuft(true),
+  };
+  const kinds = Object.keys(geos) as Kind[];
+  const meshes = {} as Record<Kind, THREE.InstancedMesh>;
+  let cap = 0;
+  const counts = {} as Record<Kind, number>;
+
+  function allocate(size: number): void {
+    cap = size * size;
+    for (const k of kinds) {
+      const old = meshes[k];
+      if (old) {
+        scene.remove(old);
+        old.dispose();
+      }
+      const c = k === 'tuft' ? cap * 6 : k === 'flower' ? cap * 2 : cap * 2;
+      const mat = k === 'rock' ? rockMat : k === 'tuft' || k === 'flower' ? tuftMat : treeMat;
+      const m = new THREE.InstancedMesh(geos[k], mat, c);
+      m.castShadow = k !== 'tuft' && k !== 'flower';
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.name = `veg-${k}`;
+      m.count = 0;
+      m.setColorAt(0, new THREE.Color(1, 1, 1));
+      scene.add(m);
+      meshes[k] = m;
+    }
+  }
+
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const pv = new THREE.Vector3();
+  const sv = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const tint = new THREE.Color();
+  let key = -1;
+  let size = -1;
+
+  function rebuild(world: WorldState): void {
+    if (world.terrain.size !== size) {
+      size = world.terrain.size;
+      allocate(size);
+    }
+    for (const k of kinds) counts[k] = 0;
+    scatterVegetation(world, (p) => {
+      const m = meshes[p.kind];
+      const i = counts[p.kind];
+      if (i >= m.instanceMatrix.count) return;
+      counts[p.kind] = i + 1;
+      q.setFromAxisAngle(up, p.rot);
+      pv.set(p.x, p.y, p.z);
+      // Slight non-uniform scale for variety.
+      const v = hash3(p.x, p.z, 1);
+      sv.set(p.scale * (0.92 + 0.16 * v), p.scale * (0.9 + 0.2 * hash3(p.x, p.z, 2)), p.scale * (0.92 + 0.16 * (1 - v)));
+      m4.compose(pv, q, sv);
+      m.setMatrixAt(i, m4);
+      const b = 0.86 + 0.28 * hash3(p.x, p.z, 3);
+      const warm = hash3(p.x, p.z, 4) - 0.5;
+      tint.setRGB(b * (1 + warm * 0.12), b, b * (1 - warm * 0.12));
+      m.setColorAt(i, tint);
+    });
+    for (const k of kinds) {
+      const m = meshes[k];
+      m.count = counts[k];
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+  }
+
+  function stateKey(world: WorldState): number {
+    let k = Math.imul(world.houses.length + 1, 2654435761) ^ Math.imul(world.swamps.length + 7, 40503);
+    for (const hs of world.houses) k = Math.imul(k ^ (Math.floor(hs.x) * 73856093 + Math.floor(hs.z) * 19349663 + hs.level * 83492791), 16777619);
+    for (const s of world.swamps) k = Math.imul(k ^ (s.x * 2654435761 + s.z * 97), 16777619);
+    return k >>> 0;
+  }
+
+  return {
+    update(world, terrainChanged, t) {
+      time.value = t;
+      const k = stateKey(world);
+      if (terrainChanged || k !== key || world.terrain.size !== size) {
+        key = k;
+        rebuild(world);
+      }
+    },
+    dispose() {
+      for (const k of kinds) {
+        const m = meshes[k];
+        if (m) {
+          scene.remove(m);
+          m.dispose();
+        }
+        geos[k].dispose();
+      }
+      treeMat.dispose();
+      tuftMat.dispose();
+      rockMat.dispose();
+    },
+  };
+}

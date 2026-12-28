@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { SMOOTH_HEIGHT_GLSL } from './heightField';
+import type { TerrainMeshUniforms } from './terrainMesh';
+import type { TerrainTextures } from './texturesTerrain';
 
 const C_FLOOR = new THREE.Color('#c9b27e');
 const C_GRASS_A = new THREE.Color('#7cc152');
@@ -138,5 +140,177 @@ export function makeTerrainMaterial(u: TerrainUniforms): THREE.MeshStandardMater
       );
   };
   mat.customProgramCacheKey = () => 'godgame-terrain-v1';
+  return mat;
+}
+
+// ---------------------------------------------------------------------------------------------
+// High-detail splat material for the subdivided terrain mesh (terrainMesh.ts).
+// The legacy `colorTerrain` / `makeTerrainMaterial` above are kept so older wiring still compiles.
+// ---------------------------------------------------------------------------------------------
+
+export interface TerrainSurfaceUniforms extends TerrainMeshUniforms {
+  uWaterY: { value: number };
+}
+
+const TERRAIN_SURFACE_GLSL = /* glsl */ `
+  uniform sampler2DArray uTAlb;
+  uniform sampler2DArray uTDet;
+  uniform sampler2D uSettle;
+  uniform float uSize;
+  uniform float uWaterY;
+  varying float vAo;
+  varying vec3 vTWorld;
+  varying vec3 vTNormal;
+  float tHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+  float tNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
+               mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  struct TSamp { vec3 c; float h; vec2 n; float r; float ao; };
+  TSamp tSample(vec2 uv, float layer) {
+    vec4 a = texture(uTAlb, vec3(uv, layer));
+    vec4 d = texture(uTDet, vec3(uv, layer));
+    return TSamp(a.rgb, a.a, d.xy * 2.0 - 1.0, d.z, d.w);
+  }
+  TSamp tMix(TSamp a, TSamp b, float t) {
+    return TSamp(mix(a.c, b.c, t), mix(a.h, b.h, t), mix(a.n, b.n, t), mix(a.r, b.r, t), mix(a.ao, b.ao, t));
+  }
+  // Sharpened blend weight: the layer whose texture height is higher wins near the transition.
+  float tHb(float w, float ha, float hb) {
+    return w <= 0.001 ? 0.0 : smoothstep(-0.3, 0.3, (w - 0.5) * 4.0 + (hb - ha) * 1.2);
+  }
+  // Two scales and a rotation of the same layer, to hide tiling.
+  TSamp tSample2(vec2 xz, float scale, float layer, float detailMix) {
+    TSamp a = tSample(xz * scale, layer);
+    vec2 r = mat2(0.8, -0.6, 0.6, 0.8) * xz;
+    TSamp b = tSample(r * scale * 2.7 + 0.31, layer);
+    TSamp m = tMix(a, b, detailMix);
+    m.h = max(a.h, b.h * 0.9);
+    m.n = a.n + b.n * 0.6;
+    return m;
+  }
+`;
+
+/** MeshStandardMaterial with height-blended grass/dirt/sand/rock/snow from procedural texture arrays. */
+export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: TerrainTextures): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
+  const uniforms = { ...u, uTAlb: { value: tex.albedo }, uTDet: { value: tex.detail } };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute float aAo;
+        varying float vAo;
+        varying vec3 vTWorld;
+        varying vec3 vTNormal;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vAo = aAo;
+        vTWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${TERRAIN_SURFACE_GLSL}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 tN = vec3(0.0, 1.0, 0.0);
+        float tRough = 0.9;
+        float tAo = 1.0;
+        {
+          vec3 P = vTWorld;
+          vec3 Ng = normalize(vTNormal);
+          float slope = 1.0 - Ng.y;
+          float m1 = tNoise(P.xz * 0.11);
+          float m2 = tNoise(P.xz * 0.37 + 7.3);
+          float m3 = tNoise(P.xz * 1.9 - 3.1);
+          float macro = m1 * 0.65 + m2 * 0.35;
+          float n1 = macro - 0.5;
+
+          // Grass: two tones (lush / sun-dried meadow), cooler and darker with altitude.
+          TSamp L = tSample2(P.xz, 0.34, 0.0, 0.45);
+          vec3 tint = mix(vec3(1.0), vec3(1.35, 1.1, 0.6), smoothstep(0.55, 0.82, macro) * 0.45);
+          tint = mix(tint, vec3(0.7, 0.86, 0.72), smoothstep(3.5, 8.0, P.y) * 0.8);
+          tint *= 1.0 + 0.2 * m3;
+          L.c *= tint;
+
+          TSamp D = tSample2(P.xz, 0.4, 1.0, 0.35);
+          TSamp S = tSample(P.xz * 0.45, 2.0);
+          TSamp Sn = tSample2(P.xz, 0.22, 4.0, 0.4);
+
+          // Rock, triplanar.
+          vec3 bw = pow(abs(Ng), vec3(4.0));
+          bw /= dot(bw, vec3(1.0));
+          float rs = 0.24;
+          TSamp rx = tSample(P.zy * rs, 3.0);
+          TSamp ry = tSample(P.xz * rs, 3.0);
+          TSamp rz = tSample(P.xy * rs, 3.0);
+          TSamp R = tMix(tMix(rx, rz, bw.z / max(bw.x + bw.z, 1e-4)), ry, bw.y);
+          vec3 tX = vec3(rx.n + Ng.zy, Ng.x);
+          vec3 tY = vec3(ry.n + Ng.xz, Ng.y);
+          vec3 tZ = vec3(rz.n + Ng.xy, Ng.z);
+          vec3 rockN = normalize(tX.zyx * bw.x + tY.xzy * bw.y + tZ * bw.z);
+          R.c *= mix(vec3(1.0), vec3(1.08, 1.0, 0.9), m2);
+
+          // Weights.
+          float W = uWaterY;
+          float settle = texture2D(uSettle, P.xz / uSize).r;
+          settle = smoothstep(0.3, 0.7, settle + (m3 - 0.5) * 0.45 + (L.h - 0.5) * 0.3);
+          float wDirt = max(settle, smoothstep(0.34, 0.46, slope) * 0.3 * (1.0 - smoothstep(4.0, 7.0, P.y)));
+          float wSand = 1.0 - smoothstep(W + 0.3, W + 0.62, P.y + n1 * 0.35);
+          float wWet = 1.0 - smoothstep(W - 0.04, W + 0.14, P.y + (m3 - 0.5) * 0.06);
+          float wRock = max(smoothstep(0.4, 0.54, slope + n1 * 0.14),
+                            smoothstep(6.5, 9.0, P.y + n1 * 1.5) * smoothstep(0.1, 0.28, slope));
+          float wSnow = smoothstep(9.3, 10.3, P.y + n1 * 1.6) * (1.0 - smoothstep(0.42, 0.58, slope));
+
+          float t;
+          t = tHb(wDirt, L.h, D.h); L = tMix(L, D, t);
+          t = tHb(wSand, L.h, S.h); L = tMix(L, S, t);
+          // Wet sand / wet shore: darker, glossy.
+          L.c *= mix(1.0, 0.55, wWet);
+          L.r = mix(L.r, 0.22, wWet);
+          vec3 topN = normalize(vec3(L.n.x + Ng.x, Ng.y, L.n.y + Ng.z));
+          float tr = tHb(wRock, L.h, R.h);
+          L = tMix(L, R, tr);
+          vec3 Nw = normalize(mix(topN, rockN, tr));
+          float ts = tHb(wSnow, L.h, Sn.h);
+          L = tMix(L, Sn, ts);
+          Nw = normalize(mix(Nw, normalize(vec3(Sn.n.x * 0.6 + Ng.x, Ng.y, Sn.n.y * 0.6 + Ng.z)), ts));
+
+          // Underwater: fade toward a cool sea floor with depth.
+          float depth = W - P.y;
+          L.c = mix(L.c, vec3(0.05, 0.16, 0.18), smoothstep(0.0, 3.5, depth) * 0.75);
+
+          diffuseColor.rgb *= L.c * mix(1.0, vAo, 0.5);
+          tN = Nw;
+          tRough = L.r;
+          tAo = L.ao * vAo;
+        }`,
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        normal = normalize((viewMatrix * vec4(tN, 0.0)).xyz);`,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= tAo;
+        reflectedLight.indirectSpecular *= tAo;`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'godgame-terrain-surface-v1';
   return mat;
 }

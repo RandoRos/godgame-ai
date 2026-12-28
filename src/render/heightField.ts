@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { sampleSurfaceGrid } from './terrainMesh';
 
 /** Texels per world unit in the smoothed height texture. */
 export const HF_RES = 4;
 
 /**
- * Smoothed, upsampled copy of the terrain heights as a half-float texture.
- * Render-only: used by the terrain and water shaders to draw a rounded shoreline
- * and depth-based water colour over the 1:1 (stair-stepped) terrain mesh.
+ * Upsampled copy of the rendered terrain surface as a half-float texture.
+ * Render-only: used by the water shader for depth-based colour and shore foam.
+ * Samples the same smooth surface as the terrain mesh (terrainMesh.ts), lightly blurred.
  * Texel i sits at world coordinate i / HF_RES, so uv = (xz * HF_RES + 0.5) / width.
  */
 export interface HeightField {
@@ -44,7 +45,6 @@ export function createHeightField(): HeightField {
     texture,
     width,
     update(heights, size) {
-      const n = size + 1;
       const w = size * HF_RES + 1;
       if (w !== width) {
         width = w;
@@ -60,26 +60,11 @@ export function createHeightField(): HeightField {
         hf.texture = texture;
         hf.width = w;
       }
-      // Bilinear upsample of vertex heights.
-      for (let j = 0; j < w; j++) {
-        const fz = j / HF_RES;
-        const z0 = Math.min(size - 1, Math.floor(fz));
-        const tz = fz - z0;
-        for (let i = 0; i < w; i++) {
-          const fx = i / HF_RES;
-          const x0 = Math.min(size - 1, Math.floor(fx));
-          const tx = fx - x0;
-          const k = z0 * n + x0;
-          const h00 = heights[k], h10 = heights[k + 1], h01 = heights[k + n], h11 = heights[k + n + 1];
-          a[j * w + i] = (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
-        }
-      }
-      // Two separable box passes approximate a gaussian (~0.6 tile radius).
-      const r = Math.max(1, Math.round(HF_RES * 0.6));
-      for (let pass = 0; pass < 2; pass++) {
-        boxBlur(a, b, w, r, true);
-        boxBlur(b, a, w, r, false);
-      }
+      // Sample the rendered (Hermite-patch) surface so water depth matches the visible shore.
+      sampleSurfaceGrid(heights, size, HF_RES, a);
+      // One light separable box pass only softens texel steps; the surface is already smooth.
+      boxBlur(a, b, w, 1, true);
+      boxBlur(b, a, w, 1, false);
       for (let i = 0; i < a.length; i++) half[i] = THREE.DataUtils.toHalfFloat(a[i]);
       texture.needsUpdate = true;
     },
