@@ -60,6 +60,16 @@ export function tileCornerHeights(
   return [t.heightAt(x, z), t.heightAt(x + 1, z), t.heightAt(x, z + 1), t.heightAt(x + 1, z + 1)];
 }
 
+/**
+ * Water-tile rule used by the people sim: a tile is water when ALL four corners are at or below
+ * WATER_LEVEL (fully submerged). Shore tiles with at least one corner above water are land and walkable.
+ * Every buildable tile (`isFlat`) is land under this rule. Off-grid tiles count as water.
+ */
+export function isWaterTile(t: Terrain, x: number, z: number): boolean {
+  if (x < 0 || z < 0 || x >= t.size || z >= t.size) return true;
+  return Math.max(...tileCornerHeights(t, x, z)) <= WATER_LEVEL;
+}
+
 export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
   const n = size + 1;
   const heights = new Float32Array(n * n);

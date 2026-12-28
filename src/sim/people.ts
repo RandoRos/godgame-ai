@@ -1,6 +1,7 @@
 // People simulation: walkers wander, settle on flat land, build houses, houses spawn walkers.
 // Pure TS, deterministic given the rng passed in. Tile (tx,tz) = (floor(x), floor(z)); walkers sit at tile centres.
-import { WATER_LEVEL, type House, type TribeId, type Walker, type WorldState } from './types';
+import { isWaterTile } from './terrain';
+import type { House, Swamp, TribeId, Walker, WorldState } from './types';
 
 export const WALKER_MOVE_PERIOD = 2; // a walker moves one tile every N ticks
 export const HOUSE_BUILD_CHANCE = 0.15; // per tick, when standing on valid flat land
@@ -38,8 +39,59 @@ const inBounds = (world: WorldState, tx: number, tz: number) =>
 const houseAt = (world: WorldState, tx: number, tz: number) =>
   world.houses.some((h) => Math.floor(h.x) === tx && Math.floor(h.z) === tz);
 
-const isWater = (world: WorldState, tx: number, tz: number) =>
-  world.terrain.heightAt(tx, tz) <= WATER_LEVEL;
+/** See `isWaterTile`: water = all four corners at or below WATER_LEVEL. */
+const isWater = (world: WorldState, tx: number, tz: number) => isWaterTile(world.terrain, tx, tz);
+
+export const swampAt = (world: WorldState, tx: number, tz: number): Swamp | undefined =>
+  world.swamps.find((s) => s.x === tx && s.z === tz);
+
+/** If (tx,tz) holds a swamp owned by another tribe, consume it and return true (the walker dies). */
+function triggerSwamp(world: WorldState, w: Walker, tx: number, tz: number): boolean {
+  const s = swampAt(world, tx, tz);
+  if (!s || s.tribe === w.tribe) return false;
+  world.swamps.splice(world.swamps.indexOf(s), 1);
+  return true;
+}
+
+/** Search radius (Chebyshev) for a land tile to release the occupant of a destroyed house. */
+export const HOUSE_EVICT_RADIUS = 2;
+
+/**
+ * Destroy houses whose tile is no longer flat (tilted, or at/below water). The occupant is released as a
+ * strength-1 walker on the nearest land tile (scan rings 0..HOUSE_EVICT_RADIUS, row-major within a ring);
+ * if there is none it dies. Also drops swamps whose tile has become water. Returns destroyed house ids.
+ */
+export function removeInvalidHouses(world: WorldState): number[] {
+  const t = world.terrain;
+  const removed: number[] = [];
+  const keep: House[] = [];
+  const evict: House[] = [];
+  for (const h of world.houses) {
+    if (t.isFlat(Math.floor(h.x), Math.floor(h.z))) keep.push(h);
+    else { evict.push(h); removed.push(h.id); }
+  }
+  if (evict.length) {
+    world.houses = keep;
+    for (const h of evict) {
+      const spot = nearestLand(world, Math.floor(h.x), Math.floor(h.z));
+      if (spot) addWalker(world, h.tribe, spot[0], spot[1]);
+    }
+  }
+  if (world.swamps.some((s) => isWater(world, s.x, s.z)))
+    world.swamps = world.swamps.filter((s) => !isWater(world, s.x, s.z));
+  return removed;
+}
+
+function nearestLand(world: WorldState, tx: number, tz: number): [number, number] | null {
+  for (let r = 0; r <= HOUSE_EVICT_RADIUS; r++)
+    for (let dz = -r; dz <= r; dz++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        const x = tx + dx, z = tz + dz;
+        if (!isWater(world, x, z) && !houseAt(world, x, z)) return [x, z];
+      }
+  return null;
+}
 
 /** Level from flat tiles in the 5x5 block around the house (1..MAX_HOUSE_LEVEL). */
 export function houseLevelFor(world: WorldState, tx: number, tz: number): number {
@@ -50,7 +102,7 @@ export function houseLevelFor(world: WorldState, tx: number, tz: number): number
 }
 
 function canBuildAt(world: WorldState, tx: number, tz: number): boolean {
-  if (!inBounds(world, tx, tz) || !world.terrain.isFlat(tx, tz)) return false;
+  if (!inBounds(world, tx, tz) || !world.terrain.isFlat(tx, tz) || swampAt(world, tx, tz)) return false;
   for (const h of world.houses)
     if (Math.max(Math.abs(Math.floor(h.x) - tx), Math.abs(Math.floor(h.z) - tz)) < MIN_HOUSE_SPACING) return false;
   return true;
@@ -58,16 +110,19 @@ function canBuildAt(world: WorldState, tx: number, tz: number): boolean {
 
 const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-/** Pick the neighbouring tile with the best score (flat, free land preferred; water avoided) plus rng noise. */
-function chooseStep(world: WorldState, tx: number, tz: number, rng: () => number): [number, number] | null {
+/**
+ * Pick the neighbouring tile with the best score (flat, free land preferred) plus rng noise.
+ * Never steps onto water, houses, or the walker's own tribe's swamps. Enemy swamps are not seen.
+ */
+function chooseStep(world: WorldState, w: Walker, tx: number, tz: number, rng: () => number): [number, number] | null {
   let best: [number, number] | null = null;
   let bestScore = -Infinity;
   for (const [dx, dz] of DIRS) {
     const nx = tx + dx, nz = tz + dz;
-    if (!inBounds(world, nx, nz) || houseAt(world, nx, nz)) continue;
     let score = rng() * 1.5; // always consume rng once per candidate => deterministic
+    if (!inBounds(world, nx, nz) || houseAt(world, nx, nz) || isWater(world, nx, nz)) continue;
+    if (swampAt(world, nx, nz)?.tribe === w.tribe) continue;
     if (world.terrain.isFlat(nx, nz)) score += 2;
-    if (isWater(world, nx, nz)) score -= 4;
     // Bonus for flat neighbours of the target: drifts toward larger flat areas.
     for (const [ex, ez] of DIRS) if (world.terrain.isFlat(nx + ex, nz + ez)) score += 0.4;
     if (score > bestScore) { bestScore = score; best = [nx, nz]; }
@@ -77,6 +132,7 @@ function chooseStep(world: WorldState, tx: number, tz: number, rng: () => number
 
 /** Advance all people by one tick. */
 export function stepPeople(world: WorldState, rng: () => number): void {
+  removeInvalidHouses(world);
   const dead = new Set<number>();
   const built: number[] = [];
 
@@ -84,6 +140,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   for (const w of world.walkers) {
     let tx = Math.floor(w.x), tz = Math.floor(w.z);
     if (!inBounds(world, tx, tz) || isWater(world, tx, tz)) { dead.add(w.id); continue; } // drown
+    if (triggerSwamp(world, w, tx, tz)) { dead.add(w.id); continue; }
     if (canBuildAt(world, tx, tz) && rng() < HOUSE_BUILD_CHANCE) {
       // The walker settles: it is consumed and becomes a house.
       world.houses.push({ id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: houseLevelFor(world, tx, tz) });
@@ -94,8 +151,11 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if ((world.tick + w.id) % WALKER_MOVE_PERIOD !== 0) continue;
     // Walkers standing on good building land mostly stay put (they are waiting to build).
     if (canBuildAt(world, tx, tz) && rng() < 0.7) continue;
-    const step = chooseStep(world, tx, tz, rng);
-    if (step) { [tx, tz] = step; w.x = tx + 0.5; w.z = tz + 0.5; }
+    const step = chooseStep(world, w, tx, tz, rng);
+    if (step) {
+      [tx, tz] = step; w.x = tx + 0.5; w.z = tz + 0.5;
+      if (triggerSwamp(world, w, tx, tz)) dead.add(w.id);
+    }
   }
   if (dead.size) world.walkers = world.walkers.filter((w) => !dead.has(w.id));
 
