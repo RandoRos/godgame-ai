@@ -5,9 +5,8 @@ import { createCameraController, createPicker, attachBrush, createHud } from './
 const TICK_MS = 100; // fixed simulation step, independent of frame rate
 const MAX_STEPS_PER_FRAME = 5;
 
-const container = document.body;
-container.style.margin = '0';
-container.style.overflow = 'hidden';
+const container = document.getElementById('app')!;
+container.style.position = 'relative';
 
 const terrain = createTerrain();
 const world = createWorld(terrain);

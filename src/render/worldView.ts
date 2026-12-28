@@ -6,6 +6,15 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState, TribeId } from '../sim/types';
 
+/** Bilinear ground height at continuous world (x,z); matches the rendered mesh surface. */
+function groundY(t: WorldState['terrain'], x: number, z: number): number {
+  const x0 = Math.floor(x), z0 = Math.floor(z);
+  const fx = x - x0, fz = z - z0;
+  const h00 = t.heightAt(x0, z0), h10 = t.heightAt(x0 + 1, z0);
+  const h01 = t.heightAt(x0, z0 + 1), h11 = t.heightAt(x0 + 1, z0 + 1);
+  return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+}
+
 export interface WorldView {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -105,7 +114,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -304,7 +313,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     for (let i = 0; i < hc; i++) {
       const h = world.houses[i];
       const s = 0.8 + 0.25 * Math.max(0, h.level);
-      tmpP.set(h.x, t.heightAt(h.x, h.z), h.z);
+      tmpP.set(h.x, groundY(t, h.x, h.z), h.z);
       tmpQ.setFromAxisAngle(upAxis, (h.id * 0.7) % (Math.PI / 2));
       tmpS.set(s, s, s);
       tmpM.compose(tmpP, tmpQ, tmpS);
@@ -322,7 +331,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     for (let i = 0; i < wc; i++) {
       const w = world.walkers[i];
       const s = 0.85 + Math.min(1.5, Math.max(0, w.strength) * 0.01);
-      tmpP.set(w.x, t.heightAt(w.x, w.z), w.z);
+      tmpP.set(w.x, groundY(t, w.x, w.z), w.z);
       tmpQ.identity();
       tmpS.set(s, s, s);
       tmpM.compose(tmpP, tmpQ, tmpS);
