@@ -23,6 +23,13 @@ export interface Walker {
   strength: number;
 }
 
+/**
+ * Housing tiers, 1..HOUSE_LEVELS. A house's level is limited by the flat land around it,
+ * so the player must flatten terrain to let settlements grow.
+ * 1 tent, 2 hut, 3 cottage, 4 manor, 5 castle.
+ */
+export const HOUSE_LEVELS = 5;
+
 export interface House {
   id: number;
   tribe: TribeId;

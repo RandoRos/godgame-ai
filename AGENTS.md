@@ -39,9 +39,11 @@ Hard rules:
 - `Terrain.heightAt` rounds to the nearest vertex. For a smooth surface height at a continuous position, use `groundY` in `src/render/worldView.ts`.
 - A tile is buildable when `isFlat(x, z)`: all four corners equal and above `WATER_LEVEL`.
 - Tribe 0 = player (blue), tribe 1 = rival (red).
+- House levels are 1..`HOUSE_LEVELS` (5): tent, hut, cottage, manor, castle.
 - Use `terrain.size`, not `GRID_SIZE`, in code that receives a terrain.
 
 ## Workflow
+- Merging and verification happen in the `verify` worktree on branch `integration` (dev server on port 5181). Don't switch branches in the main repo folder.
 - One git worktree and branch per agent: `/Users/rrostok/Development/godgame-ai-worktrees/<branch>`.
 - Stay inside your module's folder. If you need a change elsewhere, report it; don't make it.
 - The orchestrator merges branches into `integration`, then `integration` into `main` after review and tests pass.
