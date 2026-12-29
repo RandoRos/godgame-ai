@@ -4,14 +4,14 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 
 | Folder | Owns | Imports | Key entry points |
 |---|---|---|---|
-| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L19), [`tickWorld`](../../src/sim/world.ts#L62), [`queueAction`](../../src/sim/actions.ts#L12), [`drainEvents`](../../src/sim/events.ts#L19) |
+| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L19), [`tickWorld`](../../src/sim/world.ts#L62), [`queueAction`](../../src/sim/actions.ts#L13), [`drainEvents`](../../src/sim/events.ts#L19) |
 | `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L85), [`RenderSettings`](../../src/render/settings.ts#L7) |
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L58), [`attachInput`](../../src/ui/brush.ts#L171) |
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L14), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L15) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
 
-The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L141),
-[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L120).
+The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L152),
+[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L131).
 AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
 
 ## Data flow in one frame
@@ -37,7 +37,7 @@ resolves (the `WebGPURenderer.init()` promise). Each frame it does the following
    reflection pass, then either the post pipeline or a direct render.
 
 Input does not touch the world directly. Pointer and key handlers call `emit`, which calls
-[`queueAction`](../../src/sim/actions.ts#L12). Queued actions apply at the start of the next `tickWorld`.
+[`queueAction`](../../src/sim/actions.ts#L13). Queued actions apply at the start of the next `tickWorld`.
 Power actions arrive from the UI with integer tile coordinates; `emit` in `main.ts` shifts them to the
 tile centre (`x + 0.5`, `z + 0.5`) because the sim treats power targets as continuous points.
 
@@ -83,7 +83,7 @@ Caveats visible in the code:
 
 - The debug panel's single-step button calls `tickWorld(world, rng)` directly from `main.ts`
   (`onStep`). That is still a normal tick, so replay is unaffected.
-- Some sim bookkeeping lives outside `WorldState`: the id counter ([`allocId`](../../src/sim/people.ts#L73), a `WeakMap`) and the
+- Some sim bookkeeping lives outside `WorldState`: the id counter ([`allocId`](../../src/sim/people.ts#L116), a `WeakMap`) and the
   [spatial index](../sim/spatial-index.md) cache. The win/loss gate `bothTribesActive` is a `WorldState` field, so cloned worlds keep it.
 - `WorldEcology.ecoPending` is render bookkeeping inside the state: it only decides when `ecoVersion` is bumped and never
   feeds back into sim results ([ecology](../sim/ecology.md#publishing-cadence)).

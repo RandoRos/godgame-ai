@@ -21,10 +21,25 @@ Under `gather` and `attack`, walkers move every `marchMoveTicks` (1 s) and house
 (`musterPeriodTicks`, `musterMaxWalkers`; see [people and houses](people-and-houses.md)). The pull is added to a step's
 score when it brings the walker closer to the goal and `0.55 × pull` is subtracted when it moves away.
 
+### Attack waves (partial musters)
+
+`PACING.musterShare[tribe]` decides how much of a tribe goes to war under `attack`. The player's share is 1: every
+walker follows the order, as before. The rival's share is 0.25, so it sends partial waves:
+
+- Each tick under `attack`, `recruitRaiders` calls up walkers already out (array order) as **raiders** until the raiders
+  number `aiWaveMaxRaiders` (12) or carry 25% of the tribe's people (house population + walker strength). Houses then
+  muster further raiders against the same two limits (instead of `musterMaxWalkers`).
+- Only raiders act on `attack`. The tribe's other walkers act as if the stance were `settle` (ignoring the attack
+  banner as a rally point): they keep founding tents.
+- Raider is sim-private walker state (an extra field on the Walker object, like house `pop`), read with
+  [`isRaider`](../../src/sim/people.ts#L80). Flags clear when the tribe leaves `attack`.
+
+The rival AI decides when a wave starts and ends ([AI](ai.md#attack-waves)).
+
 ## Melee (`stepWalkerCombat`, every `combatPeriodTicks` = 5)
 
 Each tribe-0 walker pairs with the first tribe-1 walker within Manhattan distance 1 that hasn't fought this tick.
-Each side's power is [`combatPower`](../../src/sim/people.ts#L249)`(strength, myHeight − enemyHeight)`, where the height bonus is
+Each side's power is [`combatPower`](../../src/sim/people.ts#L292)`(strength, myHeight − enemyHeight)`, where the height bonus is
 `clamp(dh × highGroundBonus, −0.25, +0.5)` (so +1 level = +25%, +2 levels or more = +50%).
 The winner is drawn with `rng() × (powA + powB) < powA`. The loser loses 1 strength (`combatHit`), and dies at 0
 (`walkerDied`, cause `combat`).
@@ -32,10 +47,14 @@ The winner is drawn with `rng() × (powA + powB) < powA`. The loser loses 1 stre
 ## Raids (`stepHouseRaids`, every `raidPeriodTicks` = 10)
 
 A walker orthogonally adjacent to an enemy house attacks it. Attacker power is `combatPower(strength, dh)`. The
-garrison's base is `max(1, population) × (1 + 0.15 × (level − 1))`, with the opposite height modifier.
+garrison's base is `max(raidMinGarrison, population) × (1 + raidLevelDefence × (level − 1))` (min 3 people, +50% per
+level, so a castle defends at 3×), with the opposite height modifier.
 
-- Attacker wins: the house loses one person (`houseDamaged`). Below one person, the house is captured: it changes
-  tribe, keeps its level, and restarts with 1 person (`houseCaptured`).
+- Attacker wins: the house loses one person (`houseDamaged`). The last person only falls to a **siege**: enemy
+  walkers of the raider's tribe with total strength ≥ `captureMinStrength` (6) standing orthogonally next to the
+  house. Then the house is captured: it changes tribe, keeps its level, and restarts with 1 person (`houseCaptured`),
+  and the losing tribe counts as [provoked](ai.md#grace-period-and-provocation). Without a siege the house holds at
+  1 person. Because 6 > `maxStrength` (5), a single walker can never capture.
 - Garrison wins: the walker loses 1 strength (`combatHit`) and may die.
 
 Raids are not limited to the `attack` stance; any walker next to an enemy house raids it.
@@ -52,8 +71,9 @@ or off the grid rejects the stance change too ([actions](actions.md#details)).
 |---|---|
 | Fight frequency | `PACING.combatPeriodTicks`, `raidPeriodTicks`. |
 | High-ground value | `PACING.highGroundBonus`; the clamp −0.25..+0.5 is literal in `combatPower`. |
-| House defence | The `0.15` per-level factor in `stepHouseRaids`. |
+| House defence | `PACING.raidMinGarrison`, `raidLevelDefence`, `captureMinStrength`. |
+| Rival wave size | `PACING.musterShare[1]`, `aiWaveMaxRaiders`. |
 | Aggro range | `PACING.attackAggroRadius`. |
 | Pull strengths | Literals `0.9`, `3.2`, `3.4`, `2.4` in `stanceGoal`. |
 
-Tests: `tests/combat.test.ts`.
+Tests: `tests/combat.test.ts`, `tests/aiPacing.test.ts` (partial waves, sieges).

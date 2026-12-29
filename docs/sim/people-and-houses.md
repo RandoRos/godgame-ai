@@ -6,10 +6,10 @@ release walkers when full. Combat and raids are documented in [combat, stances, 
 
 ## House tiers
 
-[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L109)). Names come from
+[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L147)). Names come from
 [`HOUSE_LEVEL_NAMES`](../../src/ui/debugPanelLogic.ts#L12) in the UI.
 
-| Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L189)) | Capacity | Build time from previous | Growth per person |
+| Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L232)) | Capacity | Build time from previous | Growth per person |
 |---|---|---|---|---|---|
 | 1 | Tent | The tile itself is flat. | 3 | (founded) | 600 ticks (60 s) |
 | 2 | Hut | ≥ `hutFree3x3` (7) free tiles in the 3×3. | 5 | 450 (45 s) | 500 (50 s) |
@@ -24,29 +24,29 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 
 | Symbol | Signature / value | Notes |
 |---|---|---|
-| [`stepPeople`](../../src/sim/people.ts#L373) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
-| [`houseLevelFor`](../../src/sim/people.ts#L189) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
-| [`housePopulation`](../../src/sim/people.ts#L45) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
-| [`houseCapacity`](../../src/sim/people.ts#L50) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
-| [`houseBuildProgress`](../../src/sim/people.ts#L55) | `(house) => [0, 1)` | Progress toward the next level. |
-| [`tribePopulation`](../../src/sim/people.ts#L62) | `(world, tribe) => number` | House population plus walker strength. Used by the HUD and AI. |
-| [`addWalker`](../../src/sim/people.ts#L84) | `(world, tribe, tx, tz, strength = 1) => Walker` | Spawns at the tile centre. |
-| [`allocId`](../../src/sim/people.ts#L73) | `(world) => number` | Id counter kept in a `WeakMap`, seeded from existing ids. |
-| [`removeInvalidHouses`](../../src/sim/people.ts#L124) | `(world) => number[]` | Destroys houses on tiles that are no longer flat; returns their ids. |
-| [`combatPower`](../../src/sim/people.ts#L249) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
-| [`swampAt`](../../src/sim/people.ts#L97) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
-| [`MAX_STRENGTH`](../../src/sim/people.ts#L17) | 5 | `PACING.maxStrength`. |
-| [`MIN_HOUSE_SPACING`](../../src/sim/people.ts#L18) | 2 | `PACING.minHouseSpacing`. |
-| [`HOUSE_YARD_RADIUS`](../../src/sim/people.ts#L20) | 2 | Chebyshev radius of a claimed yard (5×5). |
-| [`HOUSE_EVICT_RADIUS`](../../src/sim/people.ts#L116) | 2 | Search radius for a land tile when a house is destroyed. |
+| [`stepPeople`](../../src/sim/people.ts#L418) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
+| [`houseLevelFor`](../../src/sim/people.ts#L232) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
+| [`housePopulation`](../../src/sim/people.ts#L46) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
+| [`houseCapacity`](../../src/sim/people.ts#L51) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
+| [`houseBuildProgress`](../../src/sim/people.ts#L56) | `(house) => [0, 1)` | Progress toward the next level. |
+| [`tribePopulation`](../../src/sim/people.ts#L63) | `(world, tribe) => number` | House population plus walker strength. Used by the HUD and AI. |
+| [`addWalker`](../../src/sim/people.ts#L127) | `(world, tribe, tx, tz, strength = 1) => Walker` | Spawns at the tile centre. |
+| [`allocId`](../../src/sim/people.ts#L116) | `(world) => number` | Id counter kept in a `WeakMap`, seeded from existing ids. |
+| [`removeInvalidHouses`](../../src/sim/people.ts#L167) | `(world) => number[]` | Destroys houses on tiles that are no longer flat; returns their ids. |
+| [`combatPower`](../../src/sim/people.ts#L292) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
+| [`swampAt`](../../src/sim/people.ts#L140) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
+| [`MAX_STRENGTH`](../../src/sim/people.ts#L18) | 5 | `PACING.maxStrength`. |
+| [`MIN_HOUSE_SPACING`](../../src/sim/people.ts#L19) | 2 | `PACING.minHouseSpacing`. |
+| [`HOUSE_YARD_RADIUS`](../../src/sim/people.ts#L21) | 2 | Chebyshev radius of a claimed yard (5×5). |
+| [`HOUSE_EVICT_RADIUS`](../../src/sim/people.ts#L159) | 2 | Search radius for a land tile when a house is destroyed. |
 
-Houses carry three sim-private fields that `types.ts` does not declare ([`HouseState`](../../src/sim/people.ts#L27)):
+Houses carry three sim-private fields that `types.ts` does not declare ([`HouseState`](../../src/sim/people.ts#L28)):
 `pop` (fractional people), `build` (ticks of upgrade progress), `decay` (ticks on land that no longer supports the level).
 They are added lazily, so a hand-built house starts with one person.
 
 ## `stepPeople(world, rng)` in order
 
-0. **Cleanup.** [`removeInvalidHouses`](../../src/sim/people.ts#L124): houses whose tile is no longer `isFlat` are removed
+0. **Cleanup.** [`removeInvalidHouses`](../../src/sim/people.ts#L167): houses whose tile is no longer `isFlat` are removed
    (`houseDestroyed`). Their people come out as one walker (strength = population, 1..5) on the nearest
    land tile without a house within 2 rings (`walkerSpawned` with reason `evict`), or die if there is none.
    Swamps on water tiles are removed (`swampConsumed`, reason `flooded`); banners on water are cleared.
@@ -77,7 +77,9 @@ They are added lazily, so a hand-built house starts with one person.
    - A full house releases a walker with `max(1, floor(capacity / 2))` people (capped at 5) unless the tribe already has
      `maxWalkersPerTribe` walkers out.
    - Otherwise, under `gather`/`attack`, a house with ≥ 2 people musters `floor((pop − 1) / 2)` (min 1) fighters
-     every `musterPeriodTicks`, while the tribe has fewer than `musterMaxWalkers` out.
+     every `musterPeriodTicks`, while the tribe has fewer than `musterMaxWalkers` out and its walkers carry less than
+     `musterShare[tribe]` of its people. Under `attack`, a tribe with `musterShare` below 1 (the rival) counts only its
+     raiders, against `aiWaveMaxRaiders` ([attack waves](combat-stances-banners.md#attack-waves-partial-musters)).
 
 ## How it connects
 
