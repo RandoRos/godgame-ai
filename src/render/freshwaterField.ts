@@ -186,6 +186,11 @@ function liftChannels(
  * mountain stream at flow 1, 1.55 for a great river at flow 6, 2 at the 4-tile cap). Dry (flow 0) reads
  * as a stream so ribbon math never collapses.
  */
+function smooth01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
 export function riverHalfWidth(flow: number): number {
   return riverWidth(Math.max(1, flow)) / 2;
 }
@@ -543,6 +548,9 @@ export function buildSurfaceGrid(
       if (touching && tMax - tMin > 0.2 && tgMax - tgMin > 0.1) {
         // Lip of a drop (the vertex touches an upper and a lower pool): follow the ground down the face.
         yy = tMin + (tMax - tMin) * Math.max(0, Math.min(1, (g - tgMin) / (tgMax - tgMin)));
+        // Side of the fall (a dry tile touches the vertex): the face here is the cliff beside the
+        // channel, so fade the sheet out instead of laying a glassy film over the strata.
+        if (tN < 4) fade[v] = 0;
       } else if (touching && sMax - sMin > 0.2) {
         yy = tSum / tN; // beside a drop: keep the level of the touching tiles (no spill onto banks)
       } else if (!touching) {
@@ -563,10 +571,17 @@ export function buildSurfaceGrid(
         yy = Math.min(yy, g - 0.05);
         // Dry ground well below the level (outer side of a perched rim): fade the sheet out rather
         // than draping a glassy film down the slope.
-        if (Number.isFinite(lo) && lo - g > 0.12) fade[v] = 0;
+        // Soft per-vertex ramp by the drop, so a rim reads as a fading edge, not a tile step.
+        if (Number.isFinite(lo)) fade[v] = 1 - smooth01((lo - g - 0.06) / 0.18);
         // Against a bank wall that rises out of the water, the sheet in front of the submerged wall
         // keeps the pool's optical depth (else it reads as a milky shallow film over the strata).
         if (g > yy + 0.04) ringBias = Math.max(0, Math.min(0.7, loD * 0.8)) * Math.min(1, (g - yy - 0.04) / 0.08);
+      }
+      // Wet-edge vertex (a dry tile touches it) whose ground falls away below the level: the outer lip
+      // of a perched reach above a lower terrace. Pull the alpha back so no film hangs off the rim.
+      if (touching && tN < 4 && fade[v]! > 0) {
+        const lvl = tSum / tN;
+        fade[v] = Math.min(fade[v]!, 1 - 0.7 * smooth01((lvl - tDepth - g - 0.1) / 0.3));
       }
       y[v] = Math.max(SEA_Y + 0.02, yy);
       // Optical depth floor: the shallowest touching wet tile's depth below its surface. Narrow carved
