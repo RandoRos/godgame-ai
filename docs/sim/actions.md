@@ -1,7 +1,7 @@
 # Actions (`src/sim/actions.ts`)
 
 **Purpose.** The player/AI intent queue. UI and AI push [`PlayerAction`](../../src/sim/types.ts#L59)s; they apply only
-at the start of the next [`tickWorld`](../../src/sim/world.ts#L63), which keeps the sim replayable.
+at the start of the next [`tickWorld`](../../src/sim/world.ts#L62), which keeps the sim replayable.
 
 ## Action kinds (from `types.ts`)
 
@@ -19,8 +19,8 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L63), which keeps 
 | Symbol | Signature | Notes |
 |---|---|---|
 | [`queueAction`](../../src/sim/actions.ts#L12) | `(world, action) => void` | Appends to `world.actions`. |
-| [`applyQueuedActions`](../../src/sim/actions.ts#L87) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Called first in `tickWorld`. |
-| [`applyAction`](../../src/sim/actions.ts#L82) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
+| [`applyQueuedActions`](../../src/sim/actions.ts#L110) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Called first in `tickWorld`. |
+| [`applyAction`](../../src/sim/actions.ts#L101) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
 
 ## Details
 

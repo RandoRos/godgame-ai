@@ -24,13 +24,13 @@
 
 | Symbol | Signature | What it does |
 |---|---|---|
-| [`initEcology`](../../src/sim/ecology.ts#L34) | `(world, rng, forestSeed = 17) => WorldEcology` | Allocates ecology, seeds springs, computes hydrology, seeds forest. Called by `createWorld` with `seed × 31 + 17`. |
-| [`seedForest`](../../src/sim/ecology.ts#L45) | `(world, seed = 17)` | Noise groves on land with average height 0.7..7.8 and slope ≤ 1, not on rivers; moister tiles get more. Density 90..255. Clears radius 2 around starting walkers. |
-| [`stepEcology`](../../src/sim/ecology.ts#L161) | `(world, rng)` | One ecology step (below). |
-| [`clearForestAround`](../../src/sim/ecology.ts#L80) | `(eco, cx, cz, r) => boolean` | Zero forest in a Chebyshev radius. |
-| [`recordRoadStep`](../../src/sim/ecology.ts#L102) | `(world, tx, tz)` | Called on each walker step: +24 wear on the tile, +3 on orthogonal neighbours, −24 forest on the tile. |
-| [`isRoadTile`](../../src/sim/ecology.ts#L126) | `(world, tx, tz) => boolean` | `roads ≥ ROAD_THRESHOLD`. |
-| [`timberMultiplier`](../../src/sim/ecology.ts#L136) | `(world, tx, tz) => 1..1.2` | Counts woodland tiles within 3 (7×7). `1 + min(1, count / 5) × 0.2`. Multiplies house build progress. |
+| [`initEcology`](../../src/sim/ecology.ts#L75) | `(world, rng, forestSeed = 17) => WorldEcology` | Allocates ecology, seeds springs, computes hydrology, seeds forest. Called by `createWorld` with `seed × 31 + 17`. |
+| [`seedForest`](../../src/sim/ecology.ts#L86) | `(world, seed = 17)` | Noise groves on land with average height 0.7..7.8 and slope ≤ 1, not on rivers; moister tiles get more. Density 90..255. Clears radius 2 around starting walkers. |
+| [`stepEcology`](../../src/sim/ecology.ts#L210) | `(world, rng)` | One ecology step (below). |
+| [`clearForestAround`](../../src/sim/ecology.ts#L121) | `(eco, cx, cz, r) => boolean` | Zero forest in a Chebyshev radius. |
+| [`recordRoadStep`](../../src/sim/ecology.ts#L143) | `(world, tx, tz)` | Called on each walker step: +24 wear on the tile, +3 on orthogonal neighbours, −24 forest on the tile. |
+| [`isRoadTile`](../../src/sim/ecology.ts#L173) | `(world, tx, tz) => boolean` | `roads ≥ ROAD_THRESHOLD`. |
+| [`timberMultiplier`](../../src/sim/ecology.ts#L183) | `(world, tx, tz) => 1..1.2` | Counts woodland tiles within 3 (7×7). `1 + min(1, count / 5) × 0.2`. Multiplies house build progress. |
 
 ## `stepEcology` in order
 

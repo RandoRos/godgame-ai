@@ -69,7 +69,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Ecology tick | [`ECO_PERIOD`](../src/sim/ecology.ts#L9) | 20 ticks (2 s) | Forest growth, road decay cadence. |
 | Road threshold | [`ROAD_THRESHOLD`](../src/sim/ecology.ts#L11) | 55 / 255 | Wear for a tile to count as a road (faster walking, preferred path). |
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L13) | 95 / 255 | Density for the timber bonus. |
-| Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L136) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
+| Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L183) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
 | Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L277) | 0.85×..1.35× | Growth speed from soil moisture. |
 | Springs | [`seedSprings`](../src/sim/hydrology.ts#L58) | 2..4 (3 on 64), avg height ≥ 3 | Number and spacing of rivers. |
 
@@ -85,7 +85,7 @@ Tests: `tests/ecology.test.ts`.
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L76) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L78) | 2 px | Lower = more triangles. |
-| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L614), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L610), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L612), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L537), [`GRASS_RADIUS`](../src/render/vegetation.ts#L538) | 40, 18, 160, 26, 34 | World units. |
+| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L614), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L610), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L612), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L638), [`GRASS_RADIUS`](../src/render/vegetation.ts#L639) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
 
@@ -96,18 +96,18 @@ Tests: `tests/ecology.test.ts`.
 | Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L109)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
 | What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L59) | small props, grass, walkers, VFX excluded |
 | Water height | [`WATER_Y`](../src/render/worldView.ts#L73) | `WATER_LEVEL + 0.2` |
-| River colours | `riverShade` in [`createRiverLayer`](../src/render/rivers.ts#L125) | |
+| River colours | `riverShade` in [`createRiverLayer`](../src/render/rivers.ts#L201) | |
 
 ## Lighting and time of day
 
 | What | Where | Current |
 |---|---|---|
 | Sun direction | settings `sunAzimuth`, `sunElevation` | 2.0 rad, 0.73 rad (≈ 42°) |
-| Sun strength / colour | [`SUN_INTENSITY`](../src/render/envLight.ts#L30), [`SUN_LOW`](../src/render/envLight.ts#L27), [`SUN_MID`](../src/render/envLight.ts#L28), [`SUN_HIGH`](../src/render/envLight.ts#L29) | 3.2; `#ff9a52` → `#ffd3a0` → `#fff1de` |
+| Sun strength / colour | [`SUN_INTENSITY`](../src/render/envLight.ts#L42), [`SUN_LOW`](../src/render/envLight.ts#L39), [`SUN_MID`](../src/render/envLight.ts#L40), [`SUN_HIGH`](../src/render/envLight.ts#L41) | 3.2; `#ff9a52` → `#ffd3a0` → `#fff1de` |
 | Exposure, saturation | settings `exposure`, `saturation` | 1.1, 1.1 |
 | Sky colours | [`SKY_GAIN`](../src/render/envSky.ts#L29), `HORIZON_*`, `ZENITH_*` in envSky.ts | 0.22 |
 | IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L85) | 0.75 |
-| Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L38), `makeCsm` | 3 cascades, 512/1024/2048 px |
+| Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L76), `makeCsm` | 3 cascades, 512/1024/2048 px |
 | Grade | `uShadowTint`, `uHighTint`, `uVignette` in [`createPostPipeline`](../src/render/postPipeline.ts#L66) | |
 
 There is no automatic day/night cycle in the game. To animate the sun, call `view.setSunAngles(az, el)` from the frame loop

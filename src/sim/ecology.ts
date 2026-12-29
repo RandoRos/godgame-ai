@@ -14,27 +14,22 @@ export const FOREST_THRESHOLD = 95;
 /**
  * Cadence (ticks, a multiple of ECO_PERIOD) at which slow visible ecology changes (forest growth and
  * trampling, road wear and decay, house/swamp/water clearing) are published by bumping `ecoVersion`.
- * 200 ticks = 20 s at 1x: at most 30 renderer rebuilds per 10-minute game from slow ecology.
+ * 60 ticks = 6 s at 1x: at most 100 renderer rebuilds per 10-minute game from slow ecology (was 442
+ * before coalescing). The renderer re-scatters only changed vegetation chunks, so lower values are cheap
+ * but raise the publish count; higher values make tree growth/trampling show up later.
  * Terrain-edit forest clearing (actions.ts) still publishes immediately.
  */
-export const ECO_PUBLISH_PERIOD = 200;
-
-/**
- * Visible ecology changes not yet published through `ecoVersion`. Render-only bookkeeping: it never affects
- * sim results. A world without an entry (e.g. a structuredClone) counts as pending, so a change is never lost;
- * the worst case is one extra bump at the next publish tick.
- */
-const pendingVisible = new WeakMap<WorldEcology, boolean>();
+export const ECO_PUBLISH_PERIOD = 60;
 
 /** Note a visible roads/forest change; it is published at the next ECO_PUBLISH_PERIOD boundary. */
 export function markEcoVisible(eco: WorldEcology): void {
-  pendingVisible.set(eco, true);
+  eco.ecoPending = true;
 }
 
 /** Publish all visible roads/forest changes now (renderers rebuild from the current arrays). */
 export function bumpEcoVersion(eco: WorldEcology): void {
   eco.ecoVersion++;
-  pendingVisible.set(eco, false);
+  eco.ecoPending = false;
 }
 
 /**
@@ -283,5 +278,5 @@ export function stepEcology(world: WorldState, rng: () => number): void {
 
   // Coalesce visible changes and publish them on a fixed cadence: one bump per ECO_PUBLISH_PERIOD at most.
   if (changed) markEcoVisible(eco);
-  if (world.tick % ECO_PUBLISH_PERIOD === 0 && pendingVisible.get(eco) !== false) bumpEcoVersion(eco);
+  if (world.tick % ECO_PUBLISH_PERIOD === 0 && eco.ecoPending !== false) bumpEcoVersion(eco);
 }

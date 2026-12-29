@@ -19,7 +19,7 @@ At the waterline step the profile blends toward a soft ramp in places, which mak
 | [`groundY`](../../src/render/terrainMesh.ts#L217) | `(terrain, x, z) => y` | Height of the drawn surface at a continuous point. Entities, swamps, banners, brush and camera use it. Re-exported from `worldView.ts`. |
 | [`surfaceHeight`](../../src/render/terrainMesh.ts#L180) | `(heights, size, x, z)` | Same, from a raw height array. |
 | [`sampleSurfaceGrid`](../../src/render/terrainMesh.ts#L193) | | Samples the surface on a regular grid (used by the height field). |
-| [`createTerrainRenderer`](../../src/render/terrainMesh.ts#L264) | `(makeMaterial) => TerrainRenderer` | Builds the chunked mesh. |
+| [`createTerrainRenderer`](../../src/render/terrainMesh.ts#L307) | `(makeMaterial) => TerrainRenderer` | Builds the chunked mesh. |
 
 [`TerrainRenderer`](../../src/render/terrainMesh.ts#L229) methods: `update(terrain)` rebuilds only changed rows and returns true if anything
 changed; `updateLod(camera, viewHeightPx, maxPixelError)` picks the coarsest LOD whose projected error stays under the target;

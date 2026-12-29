@@ -97,6 +97,12 @@ export interface WorldEcology {
    * band must NOT bump it; renderers rebuild vegetation/rivers/ground splat when it changes.
    */
   ecoVersion: number;
+  /**
+   * True while a visible roads/forest change waits for the next ECO_PUBLISH_PERIOD bump of ecoVersion.
+   * Render bookkeeping only (never affects sim results). Undefined counts as pending, so cloned or
+   * hand-built ecologies never lose a change; worst case is one extra bump.
+   */
+  ecoPending?: boolean;
 }
 
 /** A swamp tile: walkers of other tribes that step on it die. */

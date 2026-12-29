@@ -1,18 +1,18 @@
 # World and tick (`src/sim/world.ts`)
 
 **Purpose.** Creates a `WorldState` and advances it by one fixed step. Everything the sim does
-happens inside [`tickWorld`](../../src/sim/world.ts#L63).
+happens inside [`tickWorld`](../../src/sim/world.ts#L62).
 
 ## Exports
 
 | Symbol | Kind | Value / signature | Notes |
 |---|---|---|---|
-| [`createWorld`](../../src/sim/world.ts#L20) | function | `(terrain, seed = 1) => WorldState` | Spawns walkers and initialises ecology. |
-| [`tickWorld`](../../src/sim/world.ts#L63) | function | `(world, rng) => void` | One fixed tick. |
-| [`START_WALKERS`](../../src/sim/world.ts#L11) | const | `PACING.startWalkers` (4) | Walkers per tribe at start. |
-| [`MANA_PER_POP`](../../src/sim/world.ts#L13) | const | `PACING.manaPerPop` (0.0012) | Mana per tick per housed person. |
-| [`MANA_PER_WALKER`](../../src/sim/world.ts#L15) | const | `PACING.manaPerWalker` (0.0002) | Mana per tick per point of walker strength. |
-| [`MAX_MANA`](../../src/sim/world.ts#L17) | const | `PACING.maxMana` (500) | Cap per tribe. |
+| [`createWorld`](../../src/sim/world.ts#L19) | function | `(terrain, seed = 1) => WorldState` | Spawns walkers and initialises ecology. |
+| [`tickWorld`](../../src/sim/world.ts#L62) | function | `(world, rng) => void` | One fixed tick. |
+| [`START_WALKERS`](../../src/sim/world.ts#L10) | const | `PACING.startWalkers` (4) | Walkers per tribe at start. |
+| [`MANA_PER_POP`](../../src/sim/world.ts#L12) | const | `PACING.manaPerPop` (0.0012) | Mana per tick per housed person. |
+| [`MANA_PER_WALKER`](../../src/sim/world.ts#L14) | const | `PACING.manaPerWalker` (0.0002) | Mana per tick per point of walker strength. |
+| [`MAX_MANA`](../../src/sim/world.ts#L16) | const | `PACING.maxMana` (500) | Cap per tribe. |
 
 The [`WorldState`](../../src/sim/types.ts#L135) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
 `mana: [player, rival]`, `actions` (FIFO), `swamps`, `events` (FIFO), `stances`, `banners`, `winner`,
@@ -26,7 +26,7 @@ optional `ecology` and optional `bothTribesActive`.
    farthest from tribe 0 for tribe 1.
 4. For each tribe, spawns `START_WALKERS` walkers of strength 1 on random flat tiles within 3 tiles
    (Chebyshev) of its start.
-5. Calls [`initEcology`](../../src/sim/ecology.ts#L34)`(world, rng, seed * 31 + 17)`: springs, rivers, moisture and forest.
+5. Calls [`initEcology`](../../src/sim/ecology.ts#L75)`(world, rng, seed * 31 + 17)`: springs, rivers, moisture and forest.
 
 `main.ts` calls `createWorld(createTerrain())`, so both the map seed and the world seed are 1.
 
@@ -35,10 +35,10 @@ optional `ecology` and optional `bothTribesActive`.
 1. `world.tick++`.
 2. If both tribes have at least one house or walker, set the index flag `bothTribesActive` (stored on the
    [spatial index](spatial-index.md), see the caveat in [overview](../architecture/overview.md#determinism-rules)).
-3. [`applyQueuedActions`](../../src/sim/actions.ts#L87): drain `world.actions` FIFO ([actions](actions.md)).
+3. [`applyQueuedActions`](../../src/sim/actions.ts#L110): drain `world.actions` FIFO ([actions](actions.md)).
 4. [`stepPeople`](../../src/sim/people.ts#L373): evictions, drowning, swamps, settling, movement, merging, combat, raids,
    house growth and releases ([people and houses](people-and-houses.md)).
-5. Every [`ECO_PERIOD`](../../src/sim/ecology.ts#L9) (20) ticks: [`stepEcology`](../../src/sim/ecology.ts#L161) ([ecology](ecology.md)).
+5. Every [`ECO_PERIOD`](../../src/sim/ecology.ts#L9) (20) ticks: [`stepEcology`](../../src/sim/ecology.ts#L210) ([ecology](ecology.md)).
 6. Mana: each walker adds `MANA_PER_WALKER × strength`, each house adds `MANA_PER_POP × housePopulation(h)`.
    Both tribes are then clamped to `MAX_MANA`.
 7. Win check, only while `winner === null` and after both tribes were active once: if exactly one tribe has

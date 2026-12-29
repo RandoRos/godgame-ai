@@ -19,15 +19,15 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 
 ## Sun, hemisphere light and CSM: `envLight.ts`
 
-[`createSunRig`](../../src/render/envLight.ts#L44) returns a [`SunRig`](../../src/render/envLight.ts#L10).
+[`createSunRig`](../../src/render/envLight.ts#L82) returns a [`SunRig`](../../src/render/envLight.ts#L16).
 
 | Item | Value |
 |---|---|
 | Hemisphere light | sky `#bcd6f2`, ground `#6b5a3a`, intensity 0.35 at start, then `0.2 + 0.2 × smooth(0, 0.6, elevation)` per frame. |
-| Sun | `DirectionalLight`, [`SUN_INTENSITY`](../../src/render/envLight.ts#L30) = 3.2, faded to 0 as the sun sets. Colour from [`SUN_LOW`](../../src/render/envLight.ts#L27) `#ff9a52` (horizon) via [`SUN_MID`](../../src/render/envLight.ts#L28) `#ffd3a0` to [`SUN_HIGH`](../../src/render/envLight.ts#L29) `#fff1de` (high). |
+| Sun | `DirectionalLight`, [`SUN_INTENSITY`](../../src/render/envLight.ts#L42) = 3.2, faded to 0 as the sun sets. Colour from [`SUN_LOW`](../../src/render/envLight.ts#L39) `#ff9a52` (horizon) via [`SUN_MID`](../../src/render/envLight.ts#L40) `#ffd3a0` to [`SUN_HIGH`](../../src/render/envLight.ts#L41) `#fff1de` (high). |
 | Shadow bias | `bias −0.0002`, `normalBias 0.03`. |
 | Cascades | `CSMShadowNode` with 3 cascades, `mode 'practical'`, `lightMargin 60`, `fade = true`, `maxFar = max(160, size × 2.8)`. |
-| Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L38): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius 2.0 / 1.5 / 1.0. |
+| Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L76): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius 2.0 / 1.5 / 1.0. |
 
 `setShadowsEnabled(false)` turns off `castShadow`; turning it back on creates a fresh `CSMShadowNode`.
 `setBounds(size, ...)` recentres the sun target on the map and updates `maxFar`.

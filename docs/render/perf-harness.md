@@ -17,7 +17,7 @@ URL parameters are listed in the [docs README](../README.md#how-to-run). Debug g
 
 ## Perf probe: `perfHarness.ts`
 
-[`createPerfProbe`](../../src/render/perfHarness.ts#L58)`(renderer, scene, camera)` returns a [`PerfProbe`](../../src/render/perfHarness.ts#L46):
+[`createPerfProbe`](../../src/render/perfHarness.ts#L75)`(renderer, scene, camera)` returns a [`PerfProbe`](../../src/render/perfHarness.ts#L59):
 
 | Method | What it does |
 |---|---|

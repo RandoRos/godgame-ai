@@ -1,9 +1,9 @@
 # Instance chunks (`src/render/instanceChunks.ts`)
 
-**Purpose.** three.js frustum-culls per object, so one map-wide `InstancedMesh` can't be culled. [`ChunkedInstances`](../../src/render/instanceChunks.ts#L69)
+**Purpose.** three.js frustum-culls per object, so one map-wide `InstancedMesh` can't be culled. [`ChunkedInstances`](../../src/render/instanceChunks.ts#L71)
 splits a kind into square chunks of `chunk` tiles, each its own `InstancedMesh` with a bounding sphere, and adds distance LOD and culling.
 
-## Options ([`ChunkedInstancesOptions`](../../src/render/instanceChunks.ts#L15))
+## Options ([`ChunkedInstancesOptions`](../../src/render/instanceChunks.ts#L17))
 
 | Option | Meaning |
 |---|---|

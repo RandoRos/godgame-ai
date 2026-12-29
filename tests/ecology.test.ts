@@ -188,10 +188,10 @@ describe('ecoVersion bumps only on visible changes', () => {
       w.events.length = 0;
     }
     const bumps = eco.ecoVersion - v0;
-    // Before this change: 442 bumps. Now: at most one per ECO_PUBLISH_PERIOD (30 in 6000 ticks) plus
-    // immediate bumps when a terrain edit clears a tree (measured: 30 + 2 = 32).
+    // Before this change: 442 bumps. Now: at most one per ECO_PUBLISH_PERIOD (100 in 6000 ticks at 60)
+    // plus immediate bumps when a terrain edit clears a tree.
     expect(bumps).toBeLessThanOrEqual(6000 / ECO_PUBLISH_PERIOD + edits);
-    expect(bumps).toBeLessThan(60);
+    expect(bumps).toBeLessThan(442 / 3);
     // Hash of forest + roads after 6000 ticks, computed with the pre-change code (9f45868).
     expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('260ebf9d');
   }, 60000);

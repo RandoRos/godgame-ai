@@ -5,7 +5,7 @@ pools and mist, plus riverside landmarks built from the prop kit.
 
 ## `createRiverLayer(scene)` → [`RiverLayer`](../../src/render/rivers.ts#L16)
 
-[`createRiverLayer`](../../src/render/rivers.ts#L125) creates:
+[`createRiverLayer`](../../src/render/rivers.ts#L201) creates:
 
 - `rivers` mesh: ribbons with a TSL shader. Per-vertex attributes `aSteep` (waterfall-ness), `aFlow` (discharge) and
   `aPool` (1 on spring and plunge pools). Flow speed is `1.1 + 2.8 × aSteep + clamp(0.22 × aFlow, 0, 0.7)`.

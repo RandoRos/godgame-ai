@@ -5,16 +5,16 @@ by one shared TSL entity material.
 
 ## Part kit and material: `propsKit.ts`
 
-- [`Kit`](../../src/render/propsKit.ts#L105): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
+- [`Kit`](../../src/render/propsKit.ts#L160): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
   `build(scale, ao)` merges everything into one geometry and welds it with `mergeVertices` (indexed).
 - Per-vertex attributes: `color` (albedo), `aMat` (surface id), `aTribe` (1 where the tribe colour replaces albedo:
   banners, roof trim, tunics), `aPat` (pattern coordinates), `aSwing` (walker limb swing).
-- [`MAT`](../../src/render/propsKit.ts#L29): surface ids `PLASTER 0, WOOD 1, STONE 2, SHINGLE 3, THATCH 4, GLASS 5, CLOTH 6, METAL 7, PLAIN 8,
+- [`MAT`](../../src/render/propsKit.ts#L33): surface ids `PLASTER 0, WOOD 1, STONE 2, SHINGLE 3, THATCH 4, GLASS 5, CLOTH 6, METAL 7, PLAIN 8,
   EMBER 9, PLANK 10, TILE 11, COBBLE 12, WATTLE 13, WOOL 14, SOIL 15`. Each selects a procedural pattern (stone courses, shingles,
   thatch, planks...) with bump and roughness in the shader.
-- [`C`](../../src/render/propsKit.ts#L50): the sRGB colour palette.
-- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L679): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
-- [`makeEntityMaterial`](../../src/render/propsKit.ts#L512)`(mode)`: `'instanced'` (houses, instanced props), `'batched'` (BatchedMesh props),
+- [`C`](../../src/render/propsKit.ts#L54): the sRGB colour palette.
+- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L782): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
+- [`makeEntityMaterial`](../../src/render/propsKit.ts#L630)`(mode)`: `'instanced'` (houses, instanced props), `'batched'` (BatchedMesh props),
   `'walker'` (vertex walk cycle). A `MeshStandardNodeMaterial`, so lighting, shadows, fog and IBL apply.
 - Shared builders: `gableRoof`, `windowAt`, `doorAt`, `barrel`, `woodpile`, `fence`, `crate`, `banner`, `flag`, `timberFrame`.
 
