@@ -355,6 +355,28 @@ export function computeSandbars(t: Heights, field: FreshField, flowDir: Int8Arra
       for (let k = 1; k <= w; k++) mark(nx + px * k, nz + pz * k, k === w ? 1 : 0.6, level);
     }
   }
+  // Braided mouths: low dry tiles within 3 tiles of the open sea with fresh water on both sides
+  // (across x or z, up to 2 tiles away) become full bars between the channels.
+  const wetAt = (x: number, z: number): boolean =>
+    x >= 0 && z >= 0 && x < size && z < size && Number.isFinite(surf[z * size + x]!) && !sea[z * size + x];
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const i = z * size + x;
+      if (sea[i] || Number.isFinite(surf[i]!)) continue;
+      if (tileGround(t, x, z) > SEA_Y + 0.75) continue;
+      let nearSea = false;
+      for (let dz = -3; dz <= 3 && !nearSea; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const xx = x + dx, zz = z + dz;
+          if (xx >= 0 && zz >= 0 && xx < size && zz < size && sea[zz * size + xx]) { nearSea = true; break; }
+        }
+      }
+      if (!nearSea) continue;
+      const between = ((wetAt(x - 1, z) || wetAt(x - 2, z)) && (wetAt(x + 1, z) || wetAt(x + 2, z)))
+        || ((wetAt(x, z - 1) || wetAt(x, z - 2)) && (wetAt(x, z + 1) || wetAt(x, z + 2)));
+      if (between) out[i] = 1;
+    }
+  }
   return out;
 }
 
