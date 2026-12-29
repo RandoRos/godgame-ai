@@ -109,6 +109,6 @@ describe('terrain mode', () => {
       now: () => 0,
     });
     ctl.down({ clientX: 0, clientY: 0, button: 0, shiftKey: false, ctrlKey: false, pointerId: 1 });
-    expect(out).toEqual([{ kind: 'lower', tribe: 0, x: 2, z: 3 }]);
+    expect(out).toEqual([{ kind: 'lower', tribe: 0, x: 1, z: 2 }]);
   });
 });

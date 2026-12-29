@@ -4,13 +4,16 @@
 //   demo=raise|lower|swamp|earthquake|flood            pin the brush feedback next to the player village
 //   tip=<id>  show the power bar tooltip for a button   (raise, lower, swamp, earthquake, flood, volcano...)
 //   dist=N    camera distance                           open=1   expand the debug panel
+//   settings=1  open the visual settings panel           fresh=1  ignore stored render settings
 import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_COST } from '../sim';
 import type { PlayerAction, PowerId } from '../sim';
 import { createWorldView } from '../render';
 import { groundY } from '../render/worldView';
+import { DEFAULT_SETTINGS, PRESETS, type RenderSettings } from '../render/settings';
 import {
   createCameraController, createPicker, attachInput, createHud, createPowerBar, createDebugPanel,
-  advanceClock, createMinimap, createBrushFeedback, brushModeOf, applyGodCursor,
+  advanceClock, createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
+  SETTINGS_STORAGE_KEY,
 } from './index';
 
 const q = new URLSearchParams(location.search);
@@ -71,11 +74,23 @@ let paused = false;
 let fps = 60;
 const clock = { acc: 0 };
 if (q.get('open') === '1') localStorage.setItem('gg.debugPanel', JSON.stringify({ open: true, speed: 1 }));
+// applySettings is being added to WorldView concurrently; call it only if present.
+const applySettings = (patch: Partial<RenderSettings>): void => {
+  (view as { applySettings?: (p: Partial<RenderSettings>) => void }).applySettings?.(patch);
+};
+if (q.get('fresh') === '1') localStorage.removeItem(SETTINGS_STORAGE_KEY);
+const settings = createSettingsPanel(container, {
+  initial: DEFAULT_SETTINGS,
+  presets: PRESETS,
+  onChange: applySettings,
+  getFps: () => fps,
+  ...(q.get('settings') === '1' ? { open: true } : {}),
+});
 const debug = createDebugPanel(container, {
   onSpeed: (m) => { speed = m; },
   onPause: (p) => { paused = p; },
   onStep: () => tickWorld(world, rng),
-  onQuality: (ql) => view.setQuality(ql),
+  onOpenSettings: () => settings.toggle(),
 });
 
 // Demo: pin the feedback two tiles from the village centre.
@@ -83,9 +98,9 @@ const demo = q.get('demo');
 if (demo) {
   if (demo === 'lower') powerBar.setTerrainMode('lower');
   else if (demo !== 'raise') powerBar.select(demo as PowerId);
-  const vx = Math.round(home.x + 2);
-  const vz = Math.round(home.z + 1);
-  brush.setPick({ vertex: { x: vx, z: vz }, tile: { x: vx, z: vz }, point: { x: vx, z: vz } });
+  const tx = Math.floor(home.x + num('dx', 2));
+  const tz = Math.floor(home.z + num('dz', 1));
+  brush.setPick({ vertex: { x: tx, z: tz }, tile: { x: tx, z: tz }, point: { x: tx + 0.5, z: tz + 0.5 } });
 }
 const tip = q.get('tip');
 if (tip) {
@@ -123,4 +138,4 @@ view.renderer.setAnimationLoop((now: number) => {
   view.render();
 });
 
-Object.assign(window, { __gg: { world, camCtl, powerBar, brush, minimap, input } });
+Object.assign(window, { __gg: { world, camCtl, powerBar, brush, minimap, input, settings } });
