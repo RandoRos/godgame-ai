@@ -54,7 +54,7 @@ Targets: `docs/art/reference-target.jpg` and `docs/art/reference-target-2.jpg` (
 - Merging and verification happen in the `verify` worktree on branch `integration` (dev server on port 5181). Don't switch branches in the main repo folder.
 - One git worktree and branch per agent: `/Users/rrostok/Development/godgame-ai-worktrees/<branch>`.
 - Stay inside your module's folder. If you need a change elsewhere, report it; don't make it.
-- The orchestrator merges branches into `integration`, then `integration` into `main` after review and tests pass.
+- The orchestrator merges branches into `integration` (or a round branch such as `next`); those reach `main` only through a reviewed pull request.
 - Small commits with an imperative subject line, e.g. `Add flood power to sim`.
 - Never force-push, rewrite `main`, or delete branches or worktrees you didn't create.
 
@@ -79,9 +79,15 @@ Targets: `docs/art/reference-target.jpg` and `docs/art/reference-target-2.jpg` (
 - Tester: edits only `tests/**`. Reports bugs with a minimal repro instead of fixing `src/`. Browser checks use `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`; screenshots go to `/tmp`.
 - Runner: runs commands and reports output. Doesn't change code.
 
-## Known issues (from the first review)
-- Houses aren't removed when their land is flooded or tilted.
-- The sim's water check reads one tile corner; `isFlat` reads four.
-- Terrain edits from the brush run outside `tickWorld`, which breaks replay. Plan: queue player actions and apply them in the tick.
-- Brush: a second `pointerdown` leaks the repeat timer; `pointercancel` isn't handled.
-- No HMR dispose in `main.ts`; bloom composer rebuilt on every resize.
+## GitHub
+Repo: https://github.com/RandoRos/godgame-ai (public). Applies to every agent, including Gemini.
+- Never push to `main`. A ruleset enforces it: pull request required, no force push, no deletion. Changes reach `main` only by a pull request that the user merges.
+- Push feature or round branches, then open a pull request. Base it on `main`, or on the branch it builds on (stacked PRs). Say so in the description.
+- Pull request description: what changed and why, how it was verified (commands, browser checks, backends), and what was not verified. Link issues with `Fixes #N` or `Refs #N`.
+- Known bugs, open questions and follow-ups go in the issue tracker, not in this file or in code comments. Search before filing to avoid duplicates. One problem per issue, with `file:line` pointers, repro steps and the expected result.
+- Labels: `bug`, `enhancement`, `design` (needs a user decision), `sim`, `render`, `ui`, `art`, `performance`, `tech-debt`, `dev-tools`, `build`, `documentation`.
+- Don't merge pull requests, close other people's issues, or change repo settings unless the user asks.
+- Authentication: pushes and API calls use a fine-grained token scoped to this repo (Contents, Pull requests, Issues), stored in the macOS Keychain as `godgame-ai-gh`. Read it only at the point of use; never print it, log it, commit it, or put it in a command line or a file.
+
+## Known issues
+Tracked in GitHub issues: https://github.com/RandoRos/godgame-ai/issues
