@@ -7,7 +7,7 @@ import {
 import type { Terrain, WorldState } from '../src/sim';
 
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] });
 
 function stepRuleHolds(t: Terrain): boolean {
   const n = t.size + 1;

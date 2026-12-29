@@ -18,7 +18,7 @@ function earlyGame(): WorldState {
  * so entity counts stay roughly constant while the benchmark runs.
  */
 export function lateGame(): WorldState {
-  const w: WorldState = { tick: 0, terrain: flat(128), walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
+  const w: WorldState = { tick: 0, terrain: flat(128), walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] };
   let id = 1;
   for (let i = 0; i < 300; i++) {
     const x = 3 * (i % 20), z = 3 * Math.floor(i / 20);

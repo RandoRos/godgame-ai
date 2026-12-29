@@ -123,7 +123,7 @@ class FakeTerrain implements Terrain {
 export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
   const terrain = new FakeTerrain();
-  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
+  const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] };
   PREVIEW_HOUSES.forEach((s, i) => world.houses.push({ id: i * 4, tribe: s.tribe, x: s.x + 0.5, z: s.z + 0.5, level: s.level }));
   // Walkers commute between pairs of houses of their own village (?walkers=N, default 80; perf=1 gives 240).
   const qs = new URLSearchParams(location.search);

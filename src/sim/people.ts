@@ -2,6 +2,7 @@
 // population up to a level-based capacity and release a walker only when full; houses upgrade one level at
 // a time while the flat land around them supports a higher level, and downgrade when that land is disturbed.
 // Pure TS, deterministic given the rng passed in. Tile (tx,tz) = (floor(x), floor(z)); walkers sit at tile centres.
+import { emitEvent } from './events';
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
 import {
   type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, hasHouse, hasSwamp, houseWithin, peekIndex,
@@ -104,6 +105,8 @@ function triggerSwamp(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz
   if (!s || s.tribe === w.tribe) return false;
   world.swamps.splice(world.swamps.indexOf(s), 1);
   removeSwampTile(ix, tx, tz);
+  emitEvent(world, { kind: 'swampConsumed', tick: world.tick, tribe: s.tribe, x: tx, z: tz, reason: 'triggered' });
+  emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'swamp' });
   return true;
 }
 
@@ -133,15 +136,22 @@ export function removeInvalidHouses(world: WorldState): number[] {
   for (const s of world.swamps) if (isWater(world, s.x, s.z)) { swampsGone = true; break; }
   if (swampsGone) {
     let k = 0;
-    for (const s of world.swamps) if (!isWater(world, s.x, s.z)) world.swamps[k++] = s;
+    for (const s of world.swamps) {
+      if (!isWater(world, s.x, s.z)) world.swamps[k++] = s;
+      else emitEvent(world, { kind: 'swampConsumed', tick: world.tick, tribe: s.tribe, x: s.x, z: s.z, reason: 'flooded' });
+    }
     world.swamps.length = k;
   }
   const ix = syncIndex(world);
   if (evict) {
     for (const h of evict) {
+      emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z));
       const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h)));
-      if (spot) addWalker(world, h.tribe, spot[0], spot[1], strength);
+      if (spot) {
+        const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
+        emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
+      }
     }
   }
   return removed;
@@ -251,7 +261,8 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
 /** Release `strength` people from a house as one walker on its tile (they step off on their next move). */
 function release(world: WorldState, h: HouseState, strength: number): void {
   h.pop -= strength;
-  addWalker(world, h.tribe, Math.floor(h.x), Math.floor(h.z), strength);
+  const w = addWalker(world, h.tribe, Math.floor(h.x), Math.floor(h.z), strength);
+  emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'release' });
 }
 
 /** Advance all people by one tick. */
@@ -269,7 +280,11 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   for (let i = 0; i < n; i++) {
     const w = walkers[i]!;
     let tx = Math.floor(w.x), tz = Math.floor(w.z);
-    if (!inBounds(world, tx, tz) || isWater(world, tx, tz)) { dead[i] = 1; anyDead = true; continue; } // drown
+    if (!inBounds(world, tx, tz) || isWater(world, tx, tz)) {
+      dead[i] = 1; anyDead = true;
+      emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'drown' });
+      continue;
+    } // drown
     if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
     if (canSettle(world, ix, tx, tz)) {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
@@ -278,6 +293,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0 };
       world.houses.push(h);
       addHouseTile(ix, h.x, h.z);
+      emitEvent(world, { kind: 'houseBuilt', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       w.strength -= pop; // people beyond the tent's capacity keep walking
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
@@ -306,6 +322,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < PACING.mergeChance) {
       other.strength += w.strength;
       merged[i] = 1; anyMerged = true;
+      emitEvent(world, { kind: 'walkerMerged', tick: world.tick, survivorId: other.id, absorbedId: w.id, tribe: w.tribe, x: other.x, z: other.z, strength: other.strength });
     } else if (!other) { ix.mergeGen[slot] = gen; ix.mergeSlot[slot] = i; }
   }
   if (anyMerged) compactMarked(walkers, merged);
@@ -323,9 +340,17 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     // and is lost when the house downgrades.
     if (supported > h.level) {
       h.decay = 0;
-      if (++h.build >= PACING.upgradeTicks[h.level + 1]!) { h.level++; h.build = 0; }
+      if (++h.build >= PACING.upgradeTicks[h.level + 1]!) {
+        const from = h.level;
+        h.level++; h.build = 0;
+        emitEvent(world, { kind: 'houseUpgraded', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, from, to: h.level });
+      }
     } else if (supported < h.level) {
-      if (++h.decay >= PACING.downgradeTicks) { h.level--; h.decay = 0; h.build = 0; }
+      if (++h.decay >= PACING.downgradeTicks) {
+        const from = h.level;
+        h.level--; h.decay = 0; h.build = 0;
+        emitEvent(world, { kind: 'houseDowngraded', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, from, to: h.level });
+      }
     } else h.decay = 0;
 
     const cap = houseCapacity(h.level);

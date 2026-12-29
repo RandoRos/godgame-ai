@@ -16,7 +16,7 @@ function run(terrainSeed: number, worldSeed: number, ticks: number, each?: (w: W
 }
 
 const snapshot = (w: WorldState) =>
-  JSON.stringify({ tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, swamps: w.swamps, actions: w.actions, heights: Array.from(w.terrain.heights) });
+  JSON.stringify({ tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, swamps: w.swamps, actions: w.actions, events: w.events, heights: Array.from(w.terrain.heights) });
 
 function stepRuleHolds(t: Terrain): boolean {
   const n = t.size + 1;

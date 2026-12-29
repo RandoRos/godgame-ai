@@ -1,4 +1,4 @@
-import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_COST } from './sim';
+import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST } from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import { groundY } from './render/worldView';
@@ -71,11 +71,12 @@ addEventListener('resize', onResize);
 let last = performance.now();
 const housesByLevel = [0, 0, 0, 0, 0];
 view.renderer.setAnimationLoop((now: number) => {
-  const dt = Math.min(now - last, 250);
+  const dt = Math.max(0, Math.min(now - last, 250));
   last = now;
   fps += (1000 / Math.max(dt, 1) - fps) * 0.1;
   const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
   for (let i = 0; i < steps; i++) tickWorld(world, rng);
+  const events = drainEvents(world);
   housesByLevel.fill(0);
   for (const h of world.houses) housesByLevel[h.level - 1]++;
   debug.update({
@@ -83,7 +84,7 @@ view.renderer.setAnimationLoop((now: number) => {
     housesByLevel, mana: [world.mana[0], world.mana[1]],
   });
   camCtl.update(dt / 1000);
-  view.update(world);
+  view.update(world, events);
   const mode = brushModeOf(powerBar);
   brush.setMode(mode);
   cursor.set(mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');

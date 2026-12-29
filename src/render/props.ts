@@ -486,9 +486,10 @@ function cow(): THREE.BufferGeometry {
 export interface PropsLayer {
   /**
    * Re-lays out when houses/terrain/swamps changed; animates animals and sails every call.
+   * Pass `dirty` when driven by sim events to skip per-frame state hashing.
    * Returns true if the static (shadow-casting) props were rebuilt.
    */
-  update(world: LayoutWorld, time: number, ground: (x: number, z: number) => number): boolean;
+  update(world: LayoutWorld, time: number, ground: (x: number, z: number) => number, dirty?: boolean): boolean;
   /** Per frame: chunk culling by distance. Returns true if shadow casters changed. */
   updateView(cameraPos: THREE.Vector3): boolean;
   /** Fields, animals, fences, mills... on/off (chore villagers stay). */
@@ -638,13 +639,21 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
 
   return {
     villagers,
-    update(world, time, ground) {
-      const k = stateKey(world);
+    update(world, time, ground, dirty) {
       let rebuilt = false;
-      if (k !== key) {
-        key = k;
-        rebuild(world, ground);
-        rebuilt = true;
+      if (dirty !== undefined) {
+        if (dirty || key === -1) {
+          key = 0;
+          rebuild(world, ground);
+          rebuilt = true;
+        }
+      } else {
+        const k = stateKey(world);
+        if (k !== key) {
+          key = k;
+          rebuild(world, ground);
+          rebuilt = true;
+        }
       }
       animate(time, ground);
       return rebuilt && enabled;

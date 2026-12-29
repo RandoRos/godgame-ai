@@ -503,8 +503,11 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
 // ---------------------------------------------------------------------------------------------
 
 export interface VegetationLayer {
-  /** Re-scatters when terrain, houses, swamps or density changed. `time` (seconds) drives wind. */
-  update(world: WorldState, terrainChanged: boolean, time: number): void;
+  /**
+   * Re-scatters when terrain, houses, swamps or density changed. `time` (seconds) drives wind.
+   * Pass `stateChanged` when driven by sim events to skip per-frame house/swamp hashing.
+   */
+  update(world: WorldState, terrainChanged: boolean, time: number, stateChanged?: boolean): void;
   /** Per frame: chunk LOD and distance culling. Returns true if shadow casters changed. */
   updateView(cameraPos: THREE.Vector3): boolean;
   /** 0..1.5; below 1 drops a stable hash-selected fraction, above 1 adds extra grass and bushes. */
@@ -611,8 +614,16 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   }
 
   return {
-    update(world, terrainChanged, t) {
+    update(world, terrainChanged, t, stateChanged) {
       time.value = t;
+      if (stateChanged !== undefined) {
+        if (terrainChanged || dirty || stateChanged || world.terrain.size !== size || key === -1) {
+          key = 0;
+          dirty = false;
+          rebuild(world);
+        }
+        return;
+      }
       const k = stateKey(world);
       if (terrainChanged || dirty || k !== key || world.terrain.size !== size) {
         key = k;

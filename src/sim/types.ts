@@ -59,6 +59,24 @@ export interface Swamp {
   tribe: TribeId;
 }
 
+/**
+ * Discrete simulation events emitted during tickWorld (and direct sim calls).
+ * Consumers (render, audio, UI) drain `world.events` via `drainEvents(world)`.
+ * Tile edits and swamps use integer tile coords (0..size-1); houses, walkers and powers use world coords.
+ */
+export type SimEvent =
+  | { kind: 'tileEdited'; tick: number; tribe: TribeId; op: 'raise' | 'lower'; x: number; z: number }
+  | { kind: 'powerCast'; tick: number; tribe: TribeId; power: PowerId; x: number; z: number }
+  | { kind: 'houseBuilt'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
+  | { kind: 'houseUpgraded'; tick: number; id: number; tribe: TribeId; x: number; z: number; from: number; to: number }
+  | { kind: 'houseDowngraded'; tick: number; id: number; tribe: TribeId; x: number; z: number; from: number; to: number }
+  | { kind: 'houseDestroyed'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
+  | { kind: 'walkerSpawned'; tick: number; id: number; tribe: TribeId; x: number; z: number; strength: number; reason: 'release' | 'evict' }
+  | { kind: 'walkerMerged'; tick: number; survivorId: number; absorbedId: number; tribe: TribeId; x: number; z: number; strength: number }
+  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' }
+  | { kind: 'swampCreated'; tick: number; tribe: TribeId; x: number; z: number }
+  | { kind: 'swampConsumed'; tick: number; tribe: TribeId; x: number; z: number; reason: 'triggered' | 'flooded' };
+
 export interface WorldState {
   tick: number;
   terrain: Terrain;
@@ -68,4 +86,6 @@ export interface WorldState {
   /** FIFO queue drained at the start of each tick. */
   actions: PlayerAction[];
   swamps: Swamp[];
+  /** FIFO event log emitted by the sim and drained by external consumers (render, audio, UI). */
+  events: SimEvent[];
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WATER_LEVEL } from '../sim/types';
-import type { WorldState } from '../sim/types';
+import type { SimEvent, WorldState } from '../sim/types';
 import { createHeightField, HF_RES } from './heightField';
 import type { TerrainUniforms } from './terrainLook';
 import { createOcean } from './water';
@@ -26,7 +26,11 @@ export interface WorldView {
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
   terrainMesh: THREE.Mesh;
-  update(world: WorldState): void;
+  /**
+   * Sync render state with `world`. Pass the drained `events` from the sim tick to avoid
+   * per-frame hashing of terrain, houses and swamps (omitting `events` falls back to diffing).
+   */
+  update(world: WorldState, events?: readonly SimEvent[]): void;
   render(): void;
   resize(): void;
   dispose(): void;
@@ -204,13 +208,19 @@ export function createWorldView(container: HTMLElement): WorldView {
   const SWAMP_B = new THREE.Color('#5e5630');
   const SWAMP_C = new THREE.Color('#34502c');
 
-  function updateSwamps(world: WorldState): void {
+  function updateSwamps(world: WorldState, force = false): void {
     warnCap('swamps', world.swamps.length, MAX_SWAMPS);
     const count = Math.min(world.swamps.length, MAX_SWAMPS);
-    let key = `${terrainHash}:${count}`;
-    for (let i = 0; i < count; i++) key += `|${world.swamps[i].x},${world.swamps[i].z}`;
-    if (key === swampKey) return;
-    swampKey = key;
+    if (!force) {
+      let key = `${terrainHash}:${count}`;
+      for (let i = 0; i < count; i++) key += `|${world.swamps[i].x},${world.swamps[i].z}`;
+      if (key === swampKey) return;
+      swampKey = key;
+    } else if (count === 0 && !swampMesh.visible) {
+      return;
+    } else {
+      swampKey = '';
+    }
     const t = world.terrain;
     const G = TERRAIN_SUB + 1; // [render-builder wiring] one vertex per terrain sub-vertex, so the patch drapes the smooth surface
     const pos = new Float32Array(count * G * G * 3);
@@ -306,20 +316,69 @@ export function createWorldView(container: HTMLElement): WorldView {
     }
   }
 
-  function update(world: WorldState): void {
+  let initialized = false;
+
+  function update(world: WorldState, events?: readonly SimEvent[]): void {
     const now = performance.now() / 1000;
     const dt = lastUpdate < 0 ? 0 : Math.min(0.1, now - lastUpdate);
     lastUpdate = now;
-    const hsh = hashHeights(world.terrain.heights);
-    if (hsh !== terrainHash || world.terrain.size !== terrainSize) {
-      terrainHash = hsh;
-      buildTerrain(world);
+
+    if (events === undefined) {
+      const hsh = hashHeights(world.terrain.heights);
+      if (hsh !== terrainHash || world.terrain.size !== terrainSize) {
+        terrainHash = hsh;
+        buildTerrain(world);
+      }
+      updateEntities(world, dt);
+      updateSwamps(world);
+      // [render-builder wiring] vegetation + trampled ground around houses.
+      terrainR.setHouses(world.houses, world.terrain.size);
+      vegetation.update(world, terrainChanged, now);
+      if (terrainChanged) shadowDirty = true;
+      terrainChanged = false;
+      initialized = true;
+      return;
     }
-    updateEntities(world, dt);
-    updateSwamps(world);
-    // [render-builder wiring] vegetation + trampled ground around houses.
-    terrainR.setHouses(world.houses, world.terrain.size);
-    vegetation.update(world, terrainChanged, now);
+
+    let terrainDirty = !initialized || world.terrain.size !== terrainSize;
+    let housesDirty = terrainDirty;
+    let swampsDirty = terrainDirty;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i]!;
+      switch (e.kind) {
+        case 'tileEdited':
+          terrainDirty = true;
+          break;
+        case 'powerCast':
+          if (e.power === 'earthquake' || e.power === 'flood') terrainDirty = true;
+          break;
+        case 'houseBuilt':
+        case 'houseUpgraded':
+        case 'houseDowngraded':
+        case 'houseDestroyed':
+          housesDirty = true;
+          break;
+        case 'swampCreated':
+        case 'swampConsumed':
+          swampsDirty = true;
+          break;
+      }
+    }
+    initialized = true;
+
+    if (terrainDirty) {
+      buildTerrain(world);
+      terrainHash++;
+    }
+    const layoutDirty = terrainChanged || housesDirty || swampsDirty;
+    entities.update(world, dt, (x, z) => groundY(world.terrain, x, z), terrainChanged, housesDirty, layoutDirty);
+    if (swampsDirty || (terrainChanged && world.swamps.length > 0)) {
+      updateSwamps(world, true);
+    }
+    if (housesDirty || terrainChanged) {
+      terrainR.setHouses(world.houses, world.terrain.size);
+    }
+    vegetation.update(world, terrainChanged, now, layoutDirty);
     if (terrainChanged) shadowDirty = true;
     terrainChanged = false;
   }
@@ -416,20 +475,15 @@ export function createWorldView(container: HTMLElement): WorldView {
     rig.dispose();
     ocean.dispose();
     clouds.dispose(); // [landscape]
-    scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      m.geometry?.dispose?.();
-      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-      else mat?.dispose?.();
-    });
+    scene.remove(swampMesh);
+    swampMesh.geometry.dispose();
+    swampMat.dispose();
     // [render-builder wiring]
     entities.dispose();
     vegetation.dispose();
     terrainR.dispose();
     terrainTextures.dispose();
     heightField.dispose();
-    sun.shadow.map?.dispose();
     renderer.dispose();
     renderer.domElement.remove();
   }

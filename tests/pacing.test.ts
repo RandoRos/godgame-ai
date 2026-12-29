@@ -9,7 +9,7 @@ import type { House, Terrain, WorldState } from '../src/sim';
 const SEC = 10; // ticks per second at 1x
 const MIN = 60 * SEC;
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] });
 const SEEDS = [[1, 1], [2, 7], [42, 3], [3, 5]] as const;
 
 /** Bumpy land (no flat tile: checkerboard vertices 1/2) with a flat 7x7-tile plateau at height 3, tiles 8..14. */

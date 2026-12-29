@@ -1,4 +1,5 @@
 // Player/AI action queue. Actions are queued by UI or AI and applied only inside tickWorld.
+import { emitEvent } from './events';
 import { castPower } from './powers';
 import { lowerTile, raiseTile } from './terrain';
 import type { PlayerAction, WorldState } from './types';
@@ -17,9 +18,18 @@ export function applyAction(world: WorldState, action: PlayerAction, rng: () => 
   const { x, z } = action;
   switch (action.kind) {
     case 'raise':
-      return raiseTile(world.terrain, x, z);
-    case 'lower':
-      return lowerTile(world.terrain, x, z);
+    case 'lower': {
+      const t = world.terrain;
+      if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= t.size || z >= t.size) return false;
+      const n = t.size + 1;
+      const i = z * n + x;
+      const c0 = t.heights[i]!, c1 = t.heights[i + 1]!, c2 = t.heights[i + n]!, c3 = t.heights[i + n + 1]!;
+      const ok = action.kind === 'raise' ? raiseTile(t, x, z) : lowerTile(t, x, z);
+      if (ok && (t.heights[i] !== c0 || t.heights[i + 1] !== c1 || t.heights[i + n] !== c2 || t.heights[i + n + 1] !== c3)) {
+        emitEvent(world, { kind: 'tileEdited', tick: world.tick, tribe: action.tribe, op: action.kind, x, z });
+      }
+      return ok;
+    }
     case 'power':
       return castPower(world, action.tribe, action.power, x, z, rng);
     default:

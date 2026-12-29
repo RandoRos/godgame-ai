@@ -515,8 +515,18 @@ export interface EntityWorld {
 }
 
 export interface EntityLayer {
-  /** `terrainChanged`: heights changed since the last call (houses are re-placed on the ground). */
-  update(world: EntityWorld, dt: number, ground: (x: number, z: number) => number, terrainChanged?: boolean): void;
+  /**
+   * `terrainChanged`: heights changed since the last call (houses are re-placed on the ground).
+   * Pass `housesDirty` / `layoutDirty` when driven by sim events to skip per-frame house/prop hashing.
+   */
+  update(
+    world: EntityWorld,
+    dt: number,
+    ground: (x: number, z: number) => number,
+    terrainChanged?: boolean,
+    housesDirty?: boolean,
+    layoutDirty?: boolean,
+  ): void;
   /** Per frame: chunk LOD / distance culling. Returns true if shadow casters changed. */
   updateView(cameraPos: THREE.Vector3): boolean;
   /** Settlement props (fields, animals, fences, mills...) on/off. */
@@ -601,7 +611,14 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     return k >>> 0;
   }
 
-  function update(world: EntityWorld, dt: number, ground: (x: number, z: number) => number, terrainChanged = false): void {
+  function update(
+    world: EntityWorld,
+    dt: number,
+    ground: (x: number, z: number) => number,
+    terrainChanged = false,
+    housesDirty?: boolean,
+    layoutDirty?: boolean,
+  ): void {
     frame++;
     time += dt;
     if (world.terrain.size !== size) {
@@ -614,9 +631,18 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       console.warn(`[render] ${world.houses.length} houses exceeds render cap ${maxHouses}; extra houses are not drawn.`);
     }
     const hc = Math.min(world.houses.length, maxHouses);
-    const hk = houseStateKey(world, hc);
-    if (hk !== houseKey || terrainChanged) {
-      houseKey = hk;
+    let rebuildHouses = false;
+    if (housesDirty !== undefined) {
+      rebuildHouses = housesDirty || terrainChanged || houseKey === -1;
+      if (rebuildHouses) houseKey = 0;
+    } else {
+      const hk = houseStateKey(world, hc);
+      if (hk !== houseKey || terrainChanged) {
+        houseKey = hk;
+        rebuildHouses = true;
+      }
+    }
+    if (rebuildHouses) {
       for (const l of allHouseLayers) l.begin();
       for (let i = 0; i < hc; i++) {
         const h = world.houses[i];
@@ -632,7 +658,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       version++;
     }
 
-    if (props.update(world, time, ground)) version++;
+    if (props.update(world, time, ground, layoutDirty)) version++;
 
     if (world.walkers.length > maxWalkers && !warned.walkers) {
       warned.walkers = true;

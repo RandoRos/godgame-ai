@@ -6,7 +6,7 @@ import {
 import type { PlayerAction, Terrain, WorldState } from '../src/sim';
 
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] });
 
 /** Height-2 plain with bumps next to the house at tile (8,8). */
 function bumpy(): WorldState {

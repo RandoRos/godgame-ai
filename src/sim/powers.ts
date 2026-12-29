@@ -1,5 +1,6 @@
 // Divine powers. Pure TS, deterministic given the rng passed in.
 // Powers are applied only from tickWorld (via the action queue), never directly by UI code.
+import { emitEvent } from './events';
 import { addSwampTile, hasHouse, hasSwamp, syncIndex } from './spatial';
 import { WATER_LEVEL, type PowerId, type Swamp, type TribeId, type WorldState } from './types';
 
@@ -48,7 +49,10 @@ export function castPower(
     case 'flood': ok = flood(world); break;
     default: return false;
   }
-  if (ok) world.mana[tribe] -= POWER_COST[power];
+  if (ok) {
+    world.mana[tribe] -= POWER_COST[power];
+    emitEvent(world, { kind: 'powerCast', tick: world.tick, tribe, power, x, z });
+  }
   return ok;
 }
 
@@ -88,6 +92,7 @@ function swamp(world: WorldState, tribe: TribeId, x: number, z: number, rng: () 
     const s: Swamp = { x: sx, z: sz, tribe };
     world.swamps.push(s);
     addSwampTile(ix, sx, sz);
+    emitEvent(world, { kind: 'swampCreated', tick: world.tick, tribe, x: sx, z: sz });
   }
   return true;
 }
