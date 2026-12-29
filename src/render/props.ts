@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ChunkedInstances } from './instanceChunks';
 import { Kit, MAT, C, barrel, woodpile, fence, crate, banner, flag, gableRoof, TRIBE_COLORS } from './propsKit';
 
 /**
@@ -483,8 +484,15 @@ function cow(): THREE.BufferGeometry {
 // ---------------------------------------------------------------------------------------------
 
 export interface PropsLayer {
-  /** Re-lays out when houses/terrain/swamps changed; animates animals and sails every call. */
-  update(world: LayoutWorld, time: number, ground: (x: number, z: number) => number): void;
+  /**
+   * Re-lays out when houses/terrain/swamps changed; animates animals and sails every call.
+   * Returns true if the static (shadow-casting) props were rebuilt.
+   */
+  update(world: LayoutWorld, time: number, ground: (x: number, z: number) => number): boolean;
+  /** Per frame: chunk culling by distance. Returns true if shadow casters changed. */
+  updateView(cameraPos: THREE.Vector3): boolean;
+  /** Fields, animals, fences, mills... on/off (chore villagers stay). */
+  setEnabled(on: boolean): void;
   /** Chore villagers of the current layout (drawn by the entity layer with the walker meshes). */
   readonly villagers: readonly VillagerSlot[];
   dispose(): void;
@@ -499,26 +507,31 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
     fieldGreen: () => field(false), fieldGold: () => field(true), haystack, woodpile: woodpileProp, barrels, well, cart, pen,
     watchtower, windmill, bannerPole,
   };
-  const mk = (name: string, geo: THREE.BufferGeometry, cap: number, dynamic: boolean): THREE.InstancedMesh => {
-    const m = new THREE.InstancedMesh(geo, material, cap);
-    m.name = name;
-    m.castShadow = true;
-    m.receiveShadow = true;
-    m.frustumCulled = false;
-    m.count = 0;
-    if (dynamic) m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.setColorAt(0, TRIBE_COLORS[0]);
-    scene.add(m);
-    return m;
+  const geos: THREE.BufferGeometry[] = [];
+  // 32-tile chunks: props are few per kind, so bigger chunks keep the draw-call count down.
+  const chunked = (name: string, geo: THREE.BufferGeometry, castShadow: boolean, dynamic: boolean): ChunkedInstances => {
+    geos.push(geo);
+    return new ChunkedInstances(scene, { name, geometry: geo, material, chunk: 32, castShadow, dynamic, maxDistance: dynamic ? 120 : Infinity });
   };
-  const statics = {} as Record<StaticKind, THREE.InstancedMesh>;
-  for (const kind of STATIC_KINDS) statics[kind] = mk(`props-${kind}`, builders[kind](), CAP_STATIC, false);
+  const statics = {} as Record<StaticKind, ChunkedInstances>;
   // Fields barely cast useful shadows and are numerous: skip them in the shadow pass.
-  statics.fieldGreen.castShadow = false;
-  statics.fieldGold.castShadow = false;
-  const sheepMesh = mk('props-sheep', sheep(), CAP_ANIMALS, true);
-  const cowMesh = mk('props-cow', cow(), CAP_ANIMALS, true);
-  const sailMesh = mk('props-sails', sails(), CAP_SAILS, true);
+  for (const kind of STATIC_KINDS) statics[kind] = chunked(`props-${kind}`, builders[kind](), kind !== 'fieldGreen' && kind !== 'fieldGold', false);
+  // Animals move every frame; casting would force a shadow-map update per frame.
+  const sheepLayer = chunked('props-sheep', sheep(), false, true);
+  const cowLayer = chunked('props-cow', cow(), false, true);
+  const sailGeo = sails();
+  const sailMesh = new THREE.InstancedMesh(sailGeo, material, CAP_SAILS);
+  sailMesh.name = 'props-sails';
+  sailMesh.castShadow = false;
+  sailMesh.receiveShadow = true;
+  sailMesh.frustumCulled = false;
+  sailMesh.count = 0;
+  sailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sailMesh.setColorAt(0, TRIBE_COLORS[0]);
+  scene.add(sailMesh);
+  const allLayers = [...Object.values(statics), sheepLayer, cowLayer];
+  let enabled = true;
+  let size = -1;
 
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -545,39 +558,40 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
 
   function rebuild(world: LayoutWorld, ground: (x: number, z: number) => number): void {
     layout = layoutSettlements(world);
+    if (world.terrain.size !== size) {
+      size = world.terrain.size;
+      for (const l of allLayers) l.setMapSize(size);
+    }
     const counts = {} as Record<StaticKind, number>;
-    for (const kind of STATIC_KINDS) counts[kind] = 0;
+    for (const kind of STATIC_KINDS) {
+      counts[kind] = 0;
+      statics[kind].begin();
+    }
     mills.length = 0;
     for (const pr of layout.props) {
-      const mesh = statics[pr.kind];
-      const i = counts[pr.kind];
-      if (i >= CAP_STATIC) continue;
-      counts[pr.kind] = i + 1;
+      if (counts[pr.kind] >= CAP_STATIC) continue;
+      counts[pr.kind]++;
       const y = ground(pr.x, pr.z);
       p.set(pr.x, y, pr.z);
       q.setFromAxisAngle(up, pr.rot);
       m4.compose(p, q, one);
-      mesh.setMatrixAt(i, m4);
-      mesh.setColorAt(i, TRIBE_COLORS[pr.tribe]);
+      statics[pr.kind].push(m4.elements, TRIBE_COLORS[pr.tribe]);
       if (pr.kind === 'windmill' && mills.length < CAP_SAILS) mills.push({ x: pr.x, z: pr.z, rot: pr.rot, y });
     }
-    for (const kind of STATIC_KINDS) {
-      const mesh = statics[kind];
-      mesh.count = counts[kind];
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
+    for (const kind of STATIC_KINDS) statics[kind].end();
     villagers.length = 0;
     for (const v of layout.villagers) villagers.push(v);
   }
 
   function animate(time: number, ground: (x: number, z: number) => number): void {
-    if (!layout) return;
+    if (!layout || !enabled) return;
     let ns = 0, nc = 0;
     const an = layout.animals;
+    sheepLayer.begin();
+    cowLayer.begin();
     for (let i = 0; i < an.length; i++) {
       const a = an[i];
-      const mesh = a.kind === 'sheep' ? sheepMesh : cowMesh;
+      const layer = a.kind === 'sheep' ? sheepLayer : cowLayer;
       const idx = a.kind === 'sheep' ? ns : nc;
       if (idx >= CAP_ANIMALS) continue;
       if (a.kind === 'sheep') ns++;
@@ -601,12 +615,10 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
       p.set(x, animalY[slot], z);
       q.setFromAxisAngle(up, yaw);
       m4.compose(p, q, one);
-      mesh.setMatrixAt(idx, m4);
+      layer.push(m4.elements, TRIBE_COLORS[0]);
     }
-    sheepMesh.count = ns;
-    cowMesh.count = nc;
-    sheepMesh.instanceMatrix.needsUpdate = true;
-    cowMesh.instanceMatrix.needsUpdate = true;
+    sheepLayer.end();
+    cowLayer.end();
     for (let i = 0; i < mills.length; i++) {
       const m = mills[i];
       const c = Math.cos(m.rot), s = Math.sin(m.rot);
@@ -618,25 +630,43 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
       sailMesh.setMatrixAt(i, m4);
     }
     sailMesh.count = mills.length;
-    sailMesh.instanceMatrix.needsUpdate = true;
+    const im = sailMesh.instanceMatrix;
+    im.clearUpdateRanges();
+    im.addUpdateRange(0, mills.length * 16);
+    im.needsUpdate = mills.length > 0;
   }
 
   return {
     villagers,
     update(world, time, ground) {
       const k = stateKey(world);
+      let rebuilt = false;
       if (k !== key) {
         key = k;
         rebuild(world, ground);
+        rebuilt = true;
       }
       animate(time, ground);
+      return rebuilt && enabled;
+    },
+    updateView(cam) {
+      let changed = false;
+      for (const l of allLayers) if (l.updateView(cam)) changed = true;
+      return changed;
+    },
+    setEnabled(on) {
+      if (on === enabled) return;
+      enabled = on;
+      for (const l of allLayers) l.setEnabled(on);
+      sailMesh.visible = on;
+      key = -1; // shadow casters changed; also re-sync after being off
     },
     dispose() {
-      for (const m of [...Object.values(statics), sheepMesh, cowMesh, sailMesh]) {
-        scene.remove(m);
-        m.geometry.dispose();
-        m.dispose();
-      }
+      for (const l of allLayers) l.dispose();
+      for (const g of geos) g.dispose();
+      scene.remove(sailMesh);
+      sailGeo.dispose();
+      sailMesh.dispose();
     },
   };
 }

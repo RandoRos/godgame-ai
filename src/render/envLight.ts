@@ -13,6 +13,8 @@ export interface SunRig {
   /** Per frame: colour/intensity from elevation, refit the shadow camera. */
   update(): void;
   setShadowQuality(q: 'low' | 'high'): void;
+  /** Shadow map resolution; softer filter radius at lower sizes. Rebuilds the map on change. */
+  setShadowMapSize(size: number): void;
   dispose(): void;
 }
 
@@ -94,10 +96,12 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       fitShadow();
     },
     setShadowQuality(q) {
-      const s = q === 'high' ? 4096 : 2048;
+      this.setShadowMapSize(q === 'high' ? 4096 : 2048);
+    },
+    setShadowMapSize(s) {
       if (sun.shadow.mapSize.x === s) return;
       sun.shadow.mapSize.set(s, s);
-      sun.shadow.radius = q === 'high' ? 2.5 : 1.5;
+      sun.shadow.radius = s >= 4096 ? 2.5 : s >= 2048 ? 1.5 : 1;
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     },

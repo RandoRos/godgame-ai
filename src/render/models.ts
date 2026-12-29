@@ -5,6 +5,7 @@ import {
 } from './propsKit';
 import type { MatId } from './propsKit';
 import { createPropsLayer } from './props';
+import { ChunkedInstances } from './instanceChunks';
 
 export { MAT, Kit, TRIBE_COLORS } from './propsKit';
 export type { AnimUniforms } from './propsKit';
@@ -446,24 +447,30 @@ export function makeHouseGeometries(tribe: Tribe = 0): THREE.BufferGeometry[] {
  * silhouette reads from the game camera. Variant 0: tunic, belt and trousers; variant 1: long dress with an
  * apron and a headscarf. Tribe-tagged parts take the instance colour; legs/arms carry aSwing for the walk cycle.
  */
-export function makeWalkerGeometry(variant = 0): THREE.BufferGeometry {
+export function makeWalkerGeometry(variant = 0, lo = false): THREE.BufferGeometry {
+  // `lo`: distance LOD (~1/6 of the triangles): fewer segments, no face details or small trims.
   const k = new Kit();
   const hip = 0.1, shoulder = 0.19;
   for (const s of [-1, 1]) {
     const legSwing: [number, number] = [s, hip];
-    k.add(new THREE.CapsuleGeometry(0.019, 0.06, 2, 6), C.trousers, [s * 0.024, 0.055, 0], [0, 0, 0], { mat: MAT.CLOTH, swing: legSwing });
-    k.box(0.034, 0.024, 0.05, s * 0.024, 0, 0.008, C.boots, { mat: MAT.PLAIN, swing: legSwing }, 0, 0.009);
+    k.add(new THREE.CapsuleGeometry(0.019, 0.06, lo ? 1 : 2, lo ? 4 : 6), C.trousers, [s * 0.024, 0.055, 0], [0, 0, 0], { mat: MAT.CLOTH, swing: legSwing });
+    if (!lo) k.box(0.034, 0.024, 0.05, s * 0.024, 0, 0.008, C.boots, { mat: MAT.PLAIN, swing: legSwing }, 0, 0.009);
     const armSwing: [number, number] = [-s, shoulder];
-    k.add(new THREE.CapsuleGeometry(0.016, 0.06, 2, 6), C.white, [s * 0.064, shoulder - 0.046, 0], [0, 0, s * 0.14], { mat: MAT.CLOTH, tribe: true, swing: armSwing });
-    k.sphere(0.016, s * 0.071, shoulder - 0.094, 0, C.skin, { mat: MAT.PLAIN, swing: armSwing }, 6, 4);
+    k.add(new THREE.CapsuleGeometry(0.016, 0.06, lo ? 1 : 2, lo ? 4 : 6), C.white, [s * 0.064, shoulder - 0.046, 0], [0, 0, s * 0.14], { mat: MAT.CLOTH, tribe: true, swing: armSwing });
+    if (!lo) k.sphere(0.016, s * 0.071, shoulder - 0.094, 0, C.skin, { mat: MAT.PLAIN, swing: armSwing }, 6, 4);
   }
   const prof = (variant === 0
     ? [[0.0, 0.085], [0.054, 0.082], [0.057, 0.1], [0.05, 0.15], [0.056, 0.185], [0.04, 0.205], [0.0, 0.212]]
     : [[0.0, 0.03], [0.066, 0.03], [0.058, 0.08], [0.048, 0.14], [0.054, 0.185], [0.04, 0.205], [0.0, 0.212]]
   ).map(([r, y]) => new THREE.Vector2(r, y));
-  const body = new THREE.LatheGeometry(prof, 10);
+  const body = new THREE.LatheGeometry(lo ? prof.filter((_, i) => i !== 2 && i !== 4) : prof, lo ? 6 : 10);
   body.scale(1, 1, 0.8);
   k.add(body, C.white, [0, 0, 0], [0, 0, 0], { mat: MAT.CLOTH, tribe: true });
+  if (lo) {
+    k.sphere(0.042, 0, 0.25, 0.002, C.skin, { mat: MAT.PLAIN }, 6, 4, 1.04);
+    k.add(new THREE.SphereGeometry(0.046, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.55), variant === 0 ? C.hair : '#e8dcc0', [0, 0.255, -0.006], [-0.35, 0, 0], { mat: variant === 0 ? MAT.PLAIN : MAT.CLOTH });
+    return k.build(1, 0);
+  }
   if (variant === 0) {
     k.cyl(0.052, 0.054, 0.013, 10, 0, 0.12, 0, C.leather, { mat: MAT.PLAIN }).scale(1, 1, 1);
     k.box(0.016, 0.016, 0.004, 0, 0.119, 0.043, '#d8b050', { mat: MAT.METAL });
@@ -508,7 +515,15 @@ export interface EntityWorld {
 }
 
 export interface EntityLayer {
-  update(world: EntityWorld, dt: number, ground: (x: number, z: number) => number): void;
+  /** `terrainChanged`: heights changed since the last call (houses are re-placed on the ground). */
+  update(world: EntityWorld, dt: number, ground: (x: number, z: number) => number, terrainChanged?: boolean): void;
+  /** Per frame: chunk LOD / distance culling. Returns true if shadow casters changed. */
+  updateView(cameraPos: THREE.Vector3): boolean;
+  /** Settlement props (fields, animals, fences, mills...) on/off. */
+  setProps(on: boolean): void;
+  /** Bumped when shadow-casting instances (houses, static props) change. */
+  readonly version: number;
+  stats(): Record<string, [number, number, number]>;
   dispose(): void;
 }
 
@@ -523,111 +538,108 @@ export function houseBaseY(x: number, z: number, ground: (x: number, z: number) 
   return Math.min(ground(tx, tz), ground(tx + 1, tz), ground(tx, tz + 1), ground(tx + 1, tz + 1));
 }
 
+/** Walkers switch to the low-poly villager beyond this distance (world units). */
+const WALKER_LOD_DISTANCE = 18;
+/** ...and are not drawn at all beyond this (a villager is under ~2 px there at 1080p). */
+const WALKER_MAX_DISTANCE = 160;
+
 export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalkers: number): EntityLayer {
   const houseMat = makeEntityMaterial(false);
   const walkerMat = makeEntityMaterial(true);
-  const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, cap: number): THREE.InstancedMesh => {
-    const m = new THREE.InstancedMesh(geo, mat, cap);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    m.frustumCulled = false;
-    m.count = 0;
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.setColorAt(0, TRIBE_COLORS[0]);
-    m.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-    scene.add(m);
-    return m;
-  };
-  // houseMeshes[tribe][level - 1]
-  const houseMeshes = ([0, 1] as const).map((tribe) =>
-    makeHouseGeometries(tribe).map((g, i) => {
-      const m = mk(g, houseMat, maxHouses);
-      m.name = `houses-${i + 1}-${tribe ? 'red' : 'blue'}`;
-      return m;
-    }),
+  // houseLayers[tribe][level - 1]; static (re-filled only when houses or terrain change).
+  // 32-tile chunks: ten house meshes would otherwise cost many small draws.
+  const houseGeos = ([0, 1] as const).map((tribe) => makeHouseGeometries(tribe));
+  const houseLayers = ([0, 1] as const).map((tribe) =>
+    houseGeos[tribe].map((g, i) => new ChunkedInstances(scene, { name: `houses-${i + 1}-${tribe ? 'red' : 'blue'}`, geometry: g, material: houseMat, chunk: 32 })),
   );
   const WV = 2; // walker variants
-  const walkAttrs: THREE.InstancedBufferAttribute[] = [];
-  const walkerMeshes = Array.from({ length: WV }, (_, v) => {
-    const geo = makeWalkerGeometry(v);
-    const attr = new THREE.InstancedBufferAttribute(new Float32Array(maxWalkers * 2), 2);
-    attr.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('aWalk', attr);
-    walkAttrs.push(attr);
-    const m = mk(geo, walkerMat, maxWalkers);
-    m.name = `walkers-${v}`;
-    return m;
-  });
+  const walkerGeos = Array.from({ length: WV }, (_, v) => [makeWalkerGeometry(v), makeWalkerGeometry(v, true)]);
+  // Walkers don't cast shadows: they are tiny, move every frame (which would force a shadow-map
+  // re-render each frame) and the AO pass already grounds them.
+  const walkerLayers = walkerGeos.map(([hi, lo], v) => new ChunkedInstances(scene, {
+    name: `walkers-${v}`, geometry: hi, lodGeometry: lo, lodDistance: WALKER_LOD_DISTANCE, maxDistance: WALKER_MAX_DISTANCE,
+    material: walkerMat, chunk: 16, castShadow: false, dynamic: true, extras: { aWalk: 2 },
+  }));
   const props = createPropsLayer(scene, houseMat);
+  const allHouseLayers = [...houseLayers[0], ...houseLayers[1]];
+  const allLayers = [...allHouseLayers, ...walkerLayers];
 
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const p = new THREE.Vector3();
   const s = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  const perLevel = [new Int32Array(5), new Int32Array(5)];
+  const walkExtra = new Float32Array(2);
   const perVariant = new Int32Array(WV);
   const vis = new Map<number, WalkerVis>();
   let frame = 0;
   let time = 0;
+  let size = -1;
+  let houseKey = -1;
+  let version = 0;
   const warned = { houses: false, walkers: false };
 
   function putWalker(x: number, y: number, z: number, yaw: number, sc: number, tribe: 0 | 1, phase: number, amount: number, variant: number): void {
     const v = variant % WV;
-    const i = perVariant[v];
-    if (i >= maxWalkers) return;
-    perVariant[v] = i + 1;
-    const mesh = walkerMeshes[v];
+    if (perVariant[v] >= maxWalkers) return;
+    perVariant[v]++;
     p.set(x, y, z);
     q.setFromAxisAngle(up, yaw);
     s.set(sc, sc, sc);
     m4.compose(p, q, s);
-    mesh.setMatrixAt(i, m4);
-    mesh.setColorAt(i, TRIBE_COLORS[tribe]);
-    const wa = walkAttrs[v].array as Float32Array;
-    wa[i * 2] = phase;
-    wa[i * 2 + 1] = amount;
+    walkExtra[0] = phase;
+    walkExtra[1] = amount;
+    walkerLayers[v].push(m4.elements, TRIBE_COLORS[tribe], walkExtra, sc);
   }
 
-  function update(world: EntityWorld, dt: number, ground: (x: number, z: number) => number): void {
+  function houseStateKey(world: EntityWorld, hc: number): number {
+    let k = Math.imul(hc + 1, 2654435761);
+    for (let i = 0; i < hc; i++) {
+      const h = world.houses[i];
+      k = Math.imul(k ^ (h.id * 31 + Math.round(h.x * 64) * 73856093 + Math.round(h.z * 64) * 19349663 + Math.round(h.level) * 83492791 + h.tribe * 7), 16777619);
+    }
+    return k >>> 0;
+  }
+
+  function update(world: EntityWorld, dt: number, ground: (x: number, z: number) => number, terrainChanged = false): void {
     frame++;
     time += dt;
+    if (world.terrain.size !== size) {
+      size = world.terrain.size;
+      for (const l of allLayers) l.setMapSize(size);
+      houseKey = -1;
+    }
     if (world.houses.length > maxHouses && !warned.houses) {
       warned.houses = true;
       console.warn(`[render] ${world.houses.length} houses exceeds render cap ${maxHouses}; extra houses are not drawn.`);
     }
-    perLevel[0].fill(0);
-    perLevel[1].fill(0);
     const hc = Math.min(world.houses.length, maxHouses);
-    for (let i = 0; i < hc; i++) {
-      const h = world.houses[i];
-      const li = Math.min(4, Math.max(0, Math.round(h.level) - 1));
-      const tribe = h.tribe === 1 ? 1 : 0;
-      const mesh = houseMeshes[tribe][li];
-      const k = perLevel[tribe][li]++;
-      p.set(h.x, houseBaseY(h.x, h.z, ground), h.z);
-      q.setFromAxisAngle(up, houseYaw(h.id));
-      s.set(1, 1, 1);
-      m4.compose(p, q, s);
-      mesh.setMatrixAt(k, m4);
-      mesh.setColorAt(k, TRIBE_COLORS[h.tribe]);
-    }
-    for (let tribe = 0; tribe < 2; tribe++) {
-      for (let li = 0; li < 5; li++) {
-        const mesh = houseMeshes[tribe][li];
-        mesh.count = perLevel[tribe][li];
-        mesh.instanceMatrix.needsUpdate = true;
-        mesh.instanceColor!.needsUpdate = true;
+    const hk = houseStateKey(world, hc);
+    if (hk !== houseKey || terrainChanged) {
+      houseKey = hk;
+      for (const l of allHouseLayers) l.begin();
+      for (let i = 0; i < hc; i++) {
+        const h = world.houses[i];
+        const li = Math.min(4, Math.max(0, Math.round(h.level) - 1));
+        const tribe = h.tribe === 1 ? 1 : 0;
+        p.set(h.x, houseBaseY(h.x, h.z, ground), h.z);
+        q.setFromAxisAngle(up, houseYaw(h.id));
+        s.set(1, 1, 1);
+        m4.compose(p, q, s);
+        houseLayers[tribe][li].push(m4.elements, TRIBE_COLORS[h.tribe]);
       }
+      for (const l of allHouseLayers) l.end();
+      version++;
     }
 
-    props.update(world, time, ground);
+    if (props.update(world, time, ground)) version++;
 
     if (world.walkers.length > maxWalkers && !warned.walkers) {
       warned.walkers = true;
       console.warn(`[render] ${world.walkers.length} walkers exceeds render cap ${maxWalkers}; extra walkers are not drawn.`);
     }
     perVariant.fill(0);
+    for (const l of walkerLayers) l.begin();
     // Ease the drawn position toward the sim position (the sim moves in tick-sized steps),
     // face the direction of travel, and drive the limb swing from distance walked.
     const wc = Math.min(world.walkers.length, maxWalkers);
@@ -689,25 +701,35 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       putWalker(x, ground(x, z) + bobY, z, yaw, 1, c.tribe, phase, moving ? 1 : 0, c.variant);
     }
 
-    for (let v = 0; v < WV; v++) {
-      const mesh = walkerMeshes[v];
-      mesh.count = perVariant[v];
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor!.needsUpdate = true;
-      walkAttrs[v].needsUpdate = true;
-    }
+    for (const l of walkerLayers) l.end();
+  }
+
+  function updateView(cam: THREE.Vector3): boolean {
+    let changed = false;
+    for (const l of allLayers) if (l.updateView(cam)) changed = true;
+    if (props.updateView(cam)) changed = true;
+    if (changed) version++;
+    return changed;
+  }
+
+  function stats(): Record<string, [number, number, number]> {
+    const out: Record<string, [number, number, number]> = {};
+    houseLayers.forEach((ls, t) => ls.forEach((l, i) => (out[`house${i + 1}-${t}`] = l.stats())));
+    walkerLayers.forEach((l, v) => (out[`walker${v}`] = l.stats()));
+    return out;
   }
 
   function dispose(): void {
     props.dispose();
-    for (const m of [...houseMeshes[0], ...houseMeshes[1], ...walkerMeshes]) {
-      scene.remove(m);
-      m.geometry.dispose();
-      m.dispose();
-    }
+    for (const l of allLayers) l.dispose();
+    for (const g of [...houseGeos[0], ...houseGeos[1], ...walkerGeos.flat()]) g.dispose();
     houseMat.dispose();
     walkerMat.dispose();
   }
 
-  return { update, dispose };
+  return {
+    update, updateView, stats, dispose,
+    setProps: (on) => props.setEnabled(on),
+    get version() { return version; },
+  };
 }
