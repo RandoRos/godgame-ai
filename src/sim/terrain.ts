@@ -67,7 +67,9 @@ export function tileCornerHeights(
  */
 export function isWaterTile(t: Terrain, x: number, z: number): boolean {
   if (x < 0 || z < 0 || x >= t.size || z >= t.size) return true;
-  return Math.max(...tileCornerHeights(t, x, z)) <= WATER_LEVEL;
+  // Four reads, no temporary array: this runs several times per walker per tick.
+  return t.heightAt(x, z) <= WATER_LEVEL && t.heightAt(x + 1, z) <= WATER_LEVEL &&
+    t.heightAt(x, z + 1) <= WATER_LEVEL && t.heightAt(x + 1, z + 1) <= WATER_LEVEL;
 }
 
 export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
@@ -159,6 +161,11 @@ export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
     },
     isFlat(x, z) {
       if (x < 0 || z < 0 || x >= size || z >= size) return false;
+      if (Number.isInteger(x) && Number.isInteger(z)) { // hot path: direct reads, no temporary array
+        const i = z * n + x;
+        const a = heights[i];
+        return a > WATER_LEVEL && heights[i + 1] === a && heights[i + n] === a && heights[i + n + 1] === a;
+      }
       const [a, b, c, d] = tileCornerHeights(terrain, x, z);
       return a === b && b === c && c === d && a > WATER_LEVEL;
     },

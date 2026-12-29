@@ -1,6 +1,6 @@
 // Divine powers. Pure TS, deterministic given the rng passed in.
 // Powers are applied only from tickWorld (via the action queue), never directly by UI code.
-import { swampAt } from './people';
+import { addSwampTile, hasHouse, hasSwamp, syncIndex } from './spatial';
 import { WATER_LEVEL, type PowerId, type Swamp, type TribeId, type WorldState } from './types';
 
 /** Mana cost per power. Income is ~0.02 mana per tick for a starting village, ~0.3 for 100 housed people (see PACING). */
@@ -74,12 +74,12 @@ function earthquake(world: WorldState, x: number, z: number, rng: () => number):
 function swamp(world: WorldState, tribe: TribeId, x: number, z: number, rng: () => number): boolean {
   const t = world.terrain;
   const r = SWAMP_RADIUS;
+  const ix = syncIndex(world);
   const cands: Array<[number, number]> = [];
   for (let tz = Math.floor(z - r - 1); tz <= Math.floor(z + r); tz++)
     for (let tx = Math.floor(x - r - 1); tx <= Math.floor(x + r); tx++) {
       if ((tx + 0.5 - x) ** 2 + (tz + 0.5 - z) ** 2 > r * r) continue;
-      if (!t.isFlat(tx, tz) || swampAt(world, tx, tz)) continue;
-      if (world.houses.some((h) => Math.floor(h.x) === tx && Math.floor(h.z) === tz)) continue;
+      if (!t.isFlat(tx, tz) || hasSwamp(ix, tx, tz) || hasHouse(ix, tx, tz)) continue;
       cands.push([tx, tz]);
     }
   if (cands.length === 0) return false;
@@ -87,6 +87,7 @@ function swamp(world: WorldState, tribe: TribeId, x: number, z: number, rng: () 
     const [sx, sz] = cands.splice(Math.floor(rng() * cands.length), 1)[0]!;
     const s: Swamp = { x: sx, z: sz, tribe };
     world.swamps.push(s);
+    addSwampTile(ix, sx, sz);
   }
   return true;
 }

@@ -3,6 +3,10 @@
 // a time while the flat land around them supports a higher level, and downgrade when that land is disturbed.
 // Pure TS, deterministic given the rng passed in. Tile (tx,tz) = (floor(x), floor(z)); walkers sit at tile centres.
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
+import {
+  type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, hasHouse, hasSwamp, houseWithin, peekIndex,
+  removeMarks, removeSwampTile, setYards, syncIndex,
+} from './spatial';
 import { isWaterTile } from './terrain';
 import type { House, Swamp, TribeId, Walker, WorldState } from './types';
 
@@ -83,20 +87,23 @@ export function addWalker(world: WorldState, tribe: TribeId, tx: number, tz: num
 const inBounds = (world: WorldState, tx: number, tz: number) =>
   tx >= 0 && tz >= 0 && tx < world.terrain.size && tz < world.terrain.size;
 
-const houseAt = (world: WorldState, tx: number, tz: number) =>
-  world.houses.some((h) => Math.floor(h.x) === tx && Math.floor(h.z) === tz);
-
 /** See `isWaterTile`: water = all four corners at or below WATER_LEVEL. */
 const isWater = (world: WorldState, tx: number, tz: number) => isWaterTile(world.terrain, tx, tz);
 
+/** First swamp on tile (tx,tz), if any. Linear in swamps; the sim's hot paths use the spatial index. */
 export const swampAt = (world: WorldState, tx: number, tz: number): Swamp | undefined =>
   world.swamps.find((s) => s.x === tx && s.z === tz);
 
+/** swampAt behind an index check: the linear search runs only on tiles that hold a swamp. */
+const swampAtIx = (world: WorldState, ix: SimIndex, tx: number, tz: number): Swamp | undefined =>
+  hasSwamp(ix, tx, tz) ? swampAt(world, tx, tz) : undefined;
+
 /** If (tx,tz) holds a swamp owned by another tribe, consume it and return true (the walker dies). */
-function triggerSwamp(world: WorldState, w: Walker, tx: number, tz: number): boolean {
-  const s = swampAt(world, tx, tz);
+function triggerSwamp(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number): boolean {
+  const s = swampAtIx(world, ix, tx, tz);
   if (!s || s.tribe === w.tribe) return false;
   world.swamps.splice(world.swamps.indexOf(s), 1);
+  removeSwampTile(ix, tx, tz);
   return true;
 }
 
@@ -112,42 +119,43 @@ export const HOUSE_EVICT_RADIUS = 2;
 export function removeInvalidHouses(world: WorldState): number[] {
   const t = world.terrain;
   const removed: number[] = [];
-  const keep: House[] = [];
-  const evict: House[] = [];
-  for (const h of world.houses) {
-    if (t.isFlat(Math.floor(h.x), Math.floor(h.z))) keep.push(h);
-    else { evict.push(h); removed.push(h.id); }
+  const houses = world.houses;
+  // In-place compaction (keeps order); the evict list is only allocated when a house is lost.
+  let evict: House[] | null = null;
+  let j = 0;
+  for (let i = 0; i < houses.length; i++) {
+    const h = houses[i]!;
+    if (t.isFlat(Math.floor(h.x), Math.floor(h.z))) houses[j++] = h;
+    else { (evict ??= []).push(h); removed.push(h.id); }
   }
-  if (evict.length) {
-    world.houses = keep;
+  houses.length = j;
+  let swampsGone = false;
+  for (const s of world.swamps) if (isWater(world, s.x, s.z)) { swampsGone = true; break; }
+  if (swampsGone) {
+    let k = 0;
+    for (const s of world.swamps) if (!isWater(world, s.x, s.z)) world.swamps[k++] = s;
+    world.swamps.length = k;
+  }
+  const ix = syncIndex(world);
+  if (evict) {
     for (const h of evict) {
-      const spot = nearestLand(world, Math.floor(h.x), Math.floor(h.z));
+      const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z));
       const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h)));
       if (spot) addWalker(world, h.tribe, spot[0], spot[1], strength);
     }
   }
-  if (world.swamps.some((s) => isWater(world, s.x, s.z)))
-    world.swamps = world.swamps.filter((s) => !isWater(world, s.x, s.z));
   return removed;
 }
 
-function nearestLand(world: WorldState, tx: number, tz: number): [number, number] | null {
+function nearestLand(world: WorldState, ix: SimIndex, tx: number, tz: number): [number, number] | null {
   for (let r = 0; r <= HOUSE_EVICT_RADIUS; r++)
     for (let dz = -r; dz <= r; dz++)
       for (let dx = -r; dx <= r; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
         const x = tx + dx, z = tz + dz;
-        if (!isWater(world, x, z) && !houseAt(world, x, z)) return [x, z];
+        if (!isWater(world, x, z) && !hasHouse(ix, x, z)) return [x, z];
       }
   return null;
-}
-
-const tileKey = (tx: number, tz: number) => tz * 65536 + tx;
-
-function houseTiles(world: WorldState): Set<number> {
-  const s = new Set<number>();
-  for (const h of world.houses) s.add(tileKey(Math.floor(h.x), Math.floor(h.z)));
-  return s;
 }
 
 /**
@@ -159,20 +167,32 @@ function houseTiles(world: WorldState): Set<number> {
  *   manor   (4): cottage, and >= manorFree5x5 free tiles in the 5x5
  *   castle  (5): the whole 5x5 free (so no other house inside it)
  */
-export function houseLevelFor(world: WorldState, tx: number, tz: number, houses = houseTiles(world)): number {
-  const t = world.terrain;
-  if (!t.isFlat(tx, tz)) return 0;
-  const h = t.heightAt(tx, tz);
+export function houseLevelFor(world: WorldState, tx: number, tz: number): number {
+  const ix = syncIndex(world);
+  beginFlatPass(ix);
+  return levelFor(world, ix, tx, tz);
+}
+
+/** houseLevelFor against an index the caller has already synced. */
+function levelFor(world: WorldState, ix: SimIndex, tx: number, tz: number): number {
+  const h = flatHeight(world, ix, tx, tz);
+  if (Number.isNaN(h)) return 0;
+  // Tight loop over the 5x5 clipped to the grid (off-grid tiles are never flat, so clipping changes nothing).
+  const s = ix.size, gen = ix.flatGeneration;
+  const { flatGen, flatH, houseCount, swampCount } = ix;
+  const self = tz * s + tx;
   let in3 = 0, in5 = 0;
-  for (let dz = -2; dz <= 2; dz++)
-    for (let dx = -2; dx <= 2; dx++) {
-      const x = tx + dx, z = tz + dz;
-      const self = dx === 0 && dz === 0;
-      if (!t.isFlat(x, z) || t.heightAt(x, z) !== h) continue;
-      if (!self && (houses.has(tileKey(x, z)) || swampAt(world, x, z))) continue;
+  for (let z = Math.max(0, tz - 2), z1 = Math.min(s - 1, tz + 2); z <= z1; z++) {
+    const near3z = z >= tz - 1 && z <= tz + 1;
+    for (let x = Math.max(0, tx - 2), x1 = Math.min(s - 1, tx + 2); x <= x1; x++) {
+      const t = z * s + x;
+      const fh = flatGen[t] === gen ? flatH[t]! : flatHeight(world, ix, x, z);
+      if (fh !== h) continue; // NaN (not flat) never equals h
+      if (t !== self && (houseCount[t]! > 0 || swampCount[t]! > 0)) continue;
       in5++;
-      if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) in3++;
+      if (near3z && x >= tx - 1 && x <= tx + 1) in3++;
     }
+  }
   if (in5 >= PACING.castleFree5x5) return Math.min(5, MAX_HOUSE_LEVEL);
   if (in3 >= PACING.cottageFree3x3 && in5 >= PACING.manorFree5x5) return Math.min(4, MAX_HOUSE_LEVEL);
   if (in3 >= PACING.cottageFree3x3) return 3;
@@ -180,29 +200,27 @@ export function houseLevelFor(world: WorldState, tx: number, tz: number, houses 
   return 1;
 }
 
+const yardScratch: number[] = [];
+
 /**
  * Houses that keep their 5x5 yard free of new houses: cottages and better, and any house whose land already
  * supports a manor or castle (so land the player flattened for a castle is not filled with tents).
+ * Writes the yard coverage grid of the index; it stays fixed for the rest of the tick.
  */
-function claimedYards(world: WorldState, houses: Set<number>): Array<[number, number]> {
-  const yards: Array<[number, number]> = [];
+function claimYards(world: WorldState, ix: SimIndex): void {
+  yardScratch.length = 0;
   for (const h of world.houses) {
     const tx = Math.floor(h.x), tz = Math.floor(h.z);
-    if (h.level >= PACING.yardFromLevel || houseLevelFor(world, tx, tz, houses) >= 4) yards.push([tx, tz]);
+    if (h.level >= PACING.yardFromLevel || levelFor(world, ix, tx, tz) >= 4) yardScratch.push(tz * ix.size + tx);
   }
-  return yards;
+  setYards(ix, yardScratch, HOUSE_YARD_RADIUS);
 }
 
-interface SettleCtx { yards: Array<[number, number]> }
-
 /** A walker may found a house on (tx,tz): flat, no swamp, spaced from houses, outside cottage yards. */
-function canSettle(world: WorldState, ctx: SettleCtx, tx: number, tz: number): boolean {
-  if (!inBounds(world, tx, tz) || !world.terrain.isFlat(tx, tz) || swampAt(world, tx, tz)) return false;
-  for (const h of world.houses)
-    if (Math.max(Math.abs(Math.floor(h.x) - tx), Math.abs(Math.floor(h.z) - tz)) < MIN_HOUSE_SPACING) return false;
-  for (const [yx, yz] of ctx.yards)
-    if (Math.max(Math.abs(yx - tx), Math.abs(yz - tz)) <= HOUSE_YARD_RADIUS) return false;
-  return true;
+function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boolean {
+  if (!inBounds(world, tx, tz) || Number.isNaN(flatHeight(world, ix, tx, tz)) || hasSwamp(ix, tx, tz)) return false;
+  if (ix.yardCover[tz * ix.size + tx]! > 0) return false;
+  return !houseWithin(ix, tx, tz, MIN_HOUSE_SPACING - 1);
 }
 
 const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -210,20 +228,22 @@ const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1],
 /**
  * Pick the neighbouring tile with the best score (free building site, then flat land) plus rng noise.
  * Never steps onto water, houses, or the walker's own tribe's swamps. Enemy swamps are not seen.
+ * Returns the chosen direction index into DIRS, or -1 if no step is possible.
  */
-function chooseStep(world: WorldState, ctx: SettleCtx, w: Walker, tx: number, tz: number, rng: () => number): [number, number] | null {
-  let best: [number, number] | null = null;
+function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number, rng: () => number): number {
+  let best = -1;
   let bestScore = -Infinity;
-  for (const [dx, dz] of DIRS) {
+  for (let d = 0; d < DIRS.length; d++) {
+    const [dx, dz] = DIRS[d]!;
     const nx = tx + dx, nz = tz + dz;
     let score = rng() * 1.5; // always consume rng once per candidate => deterministic
-    if (!inBounds(world, nx, nz) || houseAt(world, nx, nz) || isWater(world, nx, nz)) continue;
-    if (swampAt(world, nx, nz)?.tribe === w.tribe) continue;
-    if (world.terrain.isFlat(nx, nz)) score += 2;
-    if (canSettle(world, ctx, nx, nz)) score += 1;
+    if (!inBounds(world, nx, nz) || hasHouse(ix, nx, nz) || isWater(world, nx, nz)) continue;
+    if (swampAtIx(world, ix, nx, nz)?.tribe === w.tribe) continue;
+    if (!Number.isNaN(flatHeight(world, ix, nx, nz))) score += 2;
+    if (canSettle(world, ix, nx, nz)) score += 1;
     // Bonus for flat neighbours of the target: drifts toward larger flat areas.
-    for (const [ex, ez] of DIRS) if (world.terrain.isFlat(nx + ex, nz + ez)) score += 0.4;
-    if (score > bestScore) { bestScore = score; best = [nx, nz]; }
+    for (const [ex, ez] of DIRS) if (!Number.isNaN(flatHeight(world, ix, nx + ex, nz + ez))) score += 0.4;
+    if (score > bestScore) { bestScore = score; best = d; }
   }
   return best;
 }
@@ -236,59 +256,69 @@ function release(world: WorldState, h: HouseState, strength: number): void {
 
 /** Advance all people by one tick. */
 export function stepPeople(world: WorldState, rng: () => number): void {
-  removeInvalidHouses(world);
-  const houses = houseTiles(world);
-  const ctx: SettleCtx = { yards: claimedYards(world, houses) };
-  const dead = new Set<number>();
-  const settlers: House[] = [];
+  removeInvalidHouses(world); // also syncs the spatial index
+  const ix = peekIndex(world);
+  beginFlatPass(ix); // terrain is fixed for the rest of this call
+  claimYards(world, ix);
 
-  // 1. Walkers: drown, settle, or wander.
-  for (const w of world.walkers) {
+  // 1. Walkers: drown, settle, or wander. Dead walkers are flagged by array index and compacted after.
+  const walkers = world.walkers;
+  const n = walkers.length;
+  const dead = removeMarks(ix, n);
+  let anyDead = false;
+  for (let i = 0; i < n; i++) {
+    const w = walkers[i]!;
     let tx = Math.floor(w.x), tz = Math.floor(w.z);
-    if (!inBounds(world, tx, tz) || isWater(world, tx, tz)) { dead.add(w.id); continue; } // drown
-    if (triggerSwamp(world, w, tx, tz)) { dead.add(w.id); continue; }
-    if (canSettle(world, ctx, tx, tz)) {
+    if (!inBounds(world, tx, tz) || isWater(world, tx, tz)) { dead[i] = 1; anyDead = true; continue; } // drown
+    if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
+    if (canSettle(world, ix, tx, tz)) {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
       if (rng() >= PACING.settleChance) continue;
       const pop = Math.min(w.strength, houseCapacity(1));
       const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0 };
       world.houses.push(h);
-      settlers.push(h);
+      addHouseTile(ix, h.x, h.z);
       w.strength -= pop; // people beyond the tent's capacity keep walking
-      if (w.strength <= 0) dead.add(w.id);
+      if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
     if ((world.tick + w.id) % PACING.walkerMoveTicks !== 0) continue;
-    const step = chooseStep(world, ctx, w, tx, tz, rng);
-    if (step) {
-      [tx, tz] = step; w.x = tx + 0.5; w.z = tz + 0.5;
-      if (triggerSwamp(world, w, tx, tz)) dead.add(w.id);
+    const d = chooseStep(world, ix, w, tx, tz, rng);
+    if (d >= 0) {
+      tx += DIRS[d]![0]; tz += DIRS[d]![1]; w.x = tx + 0.5; w.z = tz + 0.5;
+      if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; }
     }
   }
-  if (dead.size) world.walkers = world.walkers.filter((w) => !dead.has(w.id));
-  for (const h of settlers) houses.add(tileKey(Math.floor(h.x), Math.floor(h.z)));
+  if (anyDead) compactMarked(walkers, dead);
 
   // 2. Merge: same-tribe walkers sharing a tile combine strength (probabilistic, capped).
-  const byTile = new Map<string, Walker>();
-  const merged = new Set<number>();
-  for (const w of world.walkers) {
-    const key = `${w.tribe}:${Math.floor(w.x)}:${Math.floor(w.z)}`;
-    const other = byTile.get(key);
+  // Per tribe and tile, mergeSlot holds the first unmerged walker; generation stamps avoid clearing the grid.
+  const gen = ++ix.mergeGeneration;
+  const tiles = ix.size * ix.size;
+  const merged = removeMarks(ix, walkers.length);
+  let anyMerged = false;
+  for (let i = 0; i < walkers.length; i++) {
+    const w = walkers[i]!;
+    const t = tileIndexOf(ix, w);
+    if (t < 0) continue; // unreachable: off-grid walkers drowned in step 1
+    const slot = w.tribe * tiles + t;
+    const other = ix.mergeGen[slot] === gen ? walkers[ix.mergeSlot[slot]!]! : undefined;
     if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < PACING.mergeChance) {
       other.strength += w.strength;
-      merged.add(w.id);
-    } else if (!other) byTile.set(key, w);
+      merged[i] = 1; anyMerged = true;
+    } else if (!other) { ix.mergeGen[slot] = gen; ix.mergeSlot[slot] = i; }
   }
-  if (merged.size) world.walkers = world.walkers.filter((w) => !merged.has(w.id));
+  if (anyMerged) compactMarked(walkers, merged);
 
   // 3. Houses: upgrade/downgrade toward what the land supports, grow, release walkers when full.
-  const walkersOut: [number, number] = [0, 0];
-  for (const w of world.walkers) walkersOut[w.tribe]++;
+  let out0 = 0, out1 = 0;
+  for (const w of walkers) if (w.tribe === 0) out0++; else out1++;
+  const walkersOut: [number, number] = [out0, out1];
   for (const house of world.houses) {
     const h = state(house);
     const tx = Math.floor(h.x), tz = Math.floor(h.z);
     h.level = clampLevel(h.level);
-    const supported = houseLevelFor(world, tx, tz, houses);
+    const supported = levelFor(world, ix, tx, tz);
     // Build progress grows while the land supports more, pauses while it supports exactly the current level,
     // and is lost when the house downgrades.
     if (supported > h.level) {
@@ -313,5 +343,10 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     }
   }
 }
+
+const tileIndexOf = (ix: SimIndex, w: Walker) => {
+  const tx = Math.floor(w.x), tz = Math.floor(w.z);
+  return tx < 0 || tz < 0 || tx >= ix.size || tz >= ix.size ? -1 : tz * ix.size + tx;
+};
 
 export type { House };
