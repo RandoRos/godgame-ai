@@ -216,12 +216,16 @@ export function createPostPipeline(
     const baseColor = (antialiasOn ? traaPass : scenePassColor) as Node<'vec4'>;
     const litColor = makeLitNode(baseColor, aoOn) as Node<'vec4'>;
     let combined: Node<'vec4'> = litColor;
+    // The bloom input (lit node) changes with the graph, so each graph gets its own BloomNode. Free the
+    // previous one's render targets and materials; the old graph is never rendered again.
+    if (bloomPass) {
+      bloomPass.dispose();
+      bloomPass = null;
+    }
     if (bloomOn) {
       bloomPass = bloom(litColor, bloomStrength, 0.55, 1.1);
       bloomPass.setResolutionScale(0.25);
       combined = litColor.add(bloomPass) as Node<'vec4'>;
-    } else {
-      bloomPass = null;
     }
     renderPipeline.outputNode = applyGrade(combined);
     renderPipeline.needsUpdate = true;
@@ -295,6 +299,8 @@ export function createPostPipeline(
       scenePass.dispose();
       aoPass.dispose();
       traaPass.dispose();
+      bloomPass?.dispose();
+      bloomPass = null;
     },
   };
 }
