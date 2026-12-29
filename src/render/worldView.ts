@@ -15,6 +15,8 @@ import { createTerrainRenderer, groundY, TERRAIN_SUB } from './terrainMesh';
 import { createTerrainTextures } from './texturesTerrain';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
+import { DEFAULT_SETTINGS, PRESETS } from './settings';
+import type { RenderSettings } from './settings';
 
 /** Ground height on the rendered terrain surface; implementation lives in terrainMesh.ts. */
 export { groundY } from './terrainMesh';
@@ -37,7 +39,16 @@ export interface WorldView {
   setQuality(q: 'low' | 'high'): void;
   /** Convenience: place the sun by azimuth (radians, 0 = +x, towards +z) and elevation above the horizon. */
   setSunAngles?(azimuth: number, elevation: number): void;
+  /** Merges `s` into the current settings and applies every changed field live (see settings.ts). */
+  applySettings(s: Partial<RenderSettings>): void;
+  /** A copy of the current settings. */
+  getSettings(): RenderSettings;
+  /** Debug counters for the perf harness: LOD/culling state of the chunked layers. */
+  renderStats(): Record<string, unknown>;
 }
+
+/** Ocean fields of RenderSettings; forwarded to the ocean's own applySettings when it has one. */
+const OCEAN_KEYS = ['reflections', 'reflectionScale', 'waveHeight', 'waveChoppiness', 'waterClarity', 'foam'] as const;
 
 const MAX_HOUSES = 2048;
 const MAX_WALKERS = 4096;
@@ -51,6 +62,10 @@ const WATER_Y = WATER_LEVEL + 0.2;
 
 /** Exp2 aerial perspective: ~2% at the island, gone by the horizon. Colour follows the sky. */
 const FOG_DENSITY = 0.0024; // [landscape] a touch more aerial haze
+/** Re-render the cached shadow map once the sun has turned this far (radians). */
+const SHADOW_SUN_EPS = THREE.MathUtils.degToRad(0.25);
+/** Terrain LOD target: max geometric error in drawing-buffer pixels. */
+const TERRAIN_PIXEL_ERROR = 2;
 /** [landscape] Default sun: warm late morning from the left of the default camera (yaw 45 deg), a little
  * in front of it, so cliff faces toward the viewer catch light as in the reference. */
 const SUN_AZIMUTH = 2.0;
@@ -65,6 +80,9 @@ export function createWorldView(container: HTMLElement): WorldView {
   renderer.toneMappingExposure = 1.1;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // The shadow map is cached: it re-renders only when the sun, a shadow caster or a setting changes.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -165,7 +183,7 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   function updateEntities(world: WorldState, dt: number): void {
     const t = world.terrain;
-    entities.update(world, dt, (x, z) => groundY(t, x, z));
+    entities.update(world, dt, (x, z) => groundY(t, x, z), terrainChanged);
   }
 
   // Swamps: dark, slightly glossy patches draped over their tile just above the ground.
@@ -239,19 +257,22 @@ export function createWorldView(container: HTMLElement): WorldView {
   }
 
   // Post-processing: built lazily once, resized with setSize.
-  let quality: 'low' | 'high' = 'high';
   let post: PostPipeline | null = null;
+  const settings: RenderSettings = { ...DEFAULT_SETTINGS };
+  /** The composer is only needed for screen-space effects or the grade; otherwise render direct. */
+  const needsPost = (): boolean => settings.ao || settings.bloom || settings.cloudShadows || settings.godRays || settings.antialias || Math.abs(settings.saturation - 1) > 1e-3;
   function getPost(): PostPipeline {
     if (post) return post;
     post = createPostPipeline(renderer, scene, camera, clouds.uniforms); // [landscape] cloud shadows match the cloud layer
     post.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), renderer.getPixelRatio());
+    post.applySettings(settings);
     return post;
   }
 
   function resize(): void {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * settings.renderScale);
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -262,6 +283,28 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   const t0 = performance.now();
   const dirTmp = new THREE.Vector3();
+  const camPos = new THREE.Vector3();
+  const shadowSun = new THREE.Vector3(0, -2, 0);
+  const shadowFrustum = new Float64Array(5);
+  let casterVersion = -1;
+  let shadowDirty = true;
+  const bufSize = new THREE.Vector2();
+
+  /** Re-render the cached shadow map only if the sun, the map bounds or a caster changed. */
+  function updateShadowCache(): void {
+    if (!settings.shadows) return;
+    const cam = sun.shadow.camera;
+    const f = shadowFrustum;
+    const frustumMoved = Math.abs(f[0] - cam.left) + Math.abs(f[1] - cam.right) + Math.abs(f[2] - cam.top) + Math.abs(f[3] - cam.bottom) > 1e-3 || f[4] !== sun.shadow.mapSize.x;
+    const v = vegetation.version + entities.version * 4096;
+    if (shadowDirty || frustumMoved || v !== casterVersion || shadowSun.angleTo(dirTmp) > SHADOW_SUN_EPS || !sun.shadow.map) {
+      shadowDirty = false;
+      f[0] = cam.left; f[1] = cam.right; f[2] = cam.top; f[3] = cam.bottom; f[4] = sun.shadow.mapSize.x;
+      casterVersion = v;
+      shadowSun.copy(dirTmp);
+      renderer.shadowMap.needsUpdate = true;
+    }
+  }
 
   function update(world: WorldState): void {
     const now = performance.now() / 1000;
@@ -277,6 +320,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     // [render-builder wiring] vegetation + trampled ground around houses.
     terrainR.setHouses(world.houses, world.terrain.size);
     vegetation.update(world, terrainChanged, now);
+    if (terrainChanged) shadowDirty = true;
     terrainChanged = false;
   }
 
@@ -285,6 +329,13 @@ export function createWorldView(container: HTMLElement): WorldView {
     rig.update();
     dirTmp.copy(sun.position).sub(sun.target.position).normalize();
     camera.updateMatrixWorld();
+    // Per-view LOD and distance culling of terrain chunks and instanced layers.
+    camPos.setFromMatrixPosition(camera.matrixWorld);
+    renderer.getDrawingBufferSize(bufSize);
+    if (terrainR.updateLod(camera, bufSize.y, TERRAIN_PIXEL_ERROR)) shadowDirty = true;
+    vegetation.updateView(camPos);
+    entities.updateView(camPos);
+    updateShadowCache();
     env.update(dirTmp, camera, time);
     waterUniforms.uTime.value = time;
     waterUniforms.uSunDir.value.copy(dirTmp);
@@ -292,10 +343,12 @@ export function createWorldView(container: HTMLElement): WorldView {
     waterUniforms.uHorizon.value.copy(env.horizon);
     waterUniforms.uZenith.value.copy(env.zenith);
     clouds.update(time, dirTmp, waterUniforms.uSunColor.value, env.horizon, camera.position.y); // [landscape]
-    if (quality === 'high') {
-      ocean.renderReflection(renderer, scene, camera);
+    if (!settings.clouds) clouds.mesh.visible = false;
+    // The ocean skips this itself when reflections are off.
+    ocean.renderReflection(renderer, scene, camera);
+    if (needsPost()) {
       const pp = getPost();
-      pp.setClouds(dirTmp, time, true);
+      pp.setClouds(dirTmp, time, settings.cloudShadows);
       pp.render();
     } else {
       renderer.setRenderTarget(null);
@@ -304,10 +357,56 @@ export function createWorldView(container: HTMLElement): WorldView {
   }
 
   function setQuality(q: 'low' | 'high'): void {
-    quality = q;
-    renderer.shadowMap.enabled = true;
-    rig.setShadowQuality(q);
-    ocean.setReflections(q === 'high');
+    applySettings(PRESETS[q]);
+  }
+
+  /** Hands the ocean fields to the ocean. [ocean] The rebuilt ocean exposes applySettings. */
+  function applyOceanSettings(s: RenderSettings): void {
+    const o = ocean as unknown as { applySettings?: (s: Partial<RenderSettings>) => void; setReflections?: (on: boolean) => void };
+    const part: Partial<RenderSettings> = {};
+    for (const k of OCEAN_KEYS) (part as Record<string, unknown>)[k] = s[k];
+    if (o.applySettings) o.applySettings(part);
+    else o.setReflections?.(s.reflections);
+  }
+
+  function applySettings(patch: Partial<RenderSettings>): void {
+    const prev = { ...settings };
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined && k in settings) (settings as unknown as Record<string, unknown>)[k] = v;
+    const s = settings;
+    s.renderScale = Math.min(1, Math.max(0.25, s.renderScale));
+    const changed = (k: keyof RenderSettings): boolean => prev[k] !== s[k];
+    if (changed('renderScale')) resize();
+    if (changed('shadows')) {
+      // Toggling the light's castShadow changes the lights hash, so three recompiles materials.
+      sun.castShadow = s.shadows;
+      shadowDirty = true;
+    }
+    if (changed('shadowMapSize')) {
+      rig.setShadowMapSize(s.shadowMapSize);
+      shadowDirty = true;
+    }
+    post?.applySettings(s);
+    if (changed('vegetationDensity')) vegetation.setDensity(s.vegetationDensity);
+    if (changed('grass')) vegetation.setGrass(s.grass);
+    if (changed('props')) {
+      entities.setProps(s.props);
+      shadowDirty = true;
+    }
+    if (changed('fogDensity')) (scene.fog as THREE.FogExp2).density = FOG_DENSITY * s.fogDensity;
+    if (changed('exposure')) renderer.toneMappingExposure = s.exposure;
+    if (changed('sunAzimuth') || changed('sunElevation')) setSunAngles(s.sunAzimuth, Math.min(1.5, Math.max(0.05, s.sunElevation)));
+    if (OCEAN_KEYS.some(changed)) applyOceanSettings(s);
+  }
+
+  function getSettings(): RenderSettings {
+    return { ...settings };
+  }
+
+  function renderStats(): Record<string, unknown> {
+    const passes = post && needsPost()
+      ? post.composer.passes.map((p) => `${p.constructor.name}${p.enabled ? '' : ' (off)'}${'strength' in p ? ` strength=${(p as { strength: number }).strength.toFixed(3)}` : ''}`)
+      : ['direct render (no post)'];
+    return { terrain: terrainR.lodStats(), vegetation: vegetation.stats(), entities: entities.stats(), post: passes, shadowMapSize: sun.shadow.mapSize.x };
   }
 
   function dispose(): void {
@@ -336,6 +435,19 @@ export function createWorldView(container: HTMLElement): WorldView {
   }
 
   resize();
+  // Initial state: everything that differs from the construction defaults above.
+  sun.castShadow = settings.shadows;
+  rig.setShadowMapSize(settings.shadowMapSize);
+  renderer.toneMappingExposure = settings.exposure;
+  (scene.fog as THREE.FogExp2).density = FOG_DENSITY * settings.fogDensity;
+  vegetation.setDensity(settings.vegetationDensity);
+  vegetation.setGrass(settings.grass);
+  entities.setProps(settings.props);
+  applyOceanSettings(settings);
 
-  return { scene, camera, renderer, terrainMesh, update, render, resize, dispose, sun, setQuality, setSunAngles };
+  return {
+    scene, camera, renderer, terrainMesh, update, render, resize, dispose, sun, setQuality,
+    setSunAngles: (azimuth, elevation) => applySettings({ sunAzimuth: azimuth, sunElevation: elevation }),
+    applySettings, getSettings, renderStats,
+  };
 }

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { createWorldView, groundY } from './worldView';
+import { createPerfProbe } from './perfHarness';
+import { PRESETS } from './settings';
+import type { QualityPreset } from './settings';
 import { WATER_LEVEL } from '../sim/types';
 import type { Terrain, TribeId, WorldState } from '../sim/types';
 
@@ -202,6 +205,13 @@ export function startPreview(container: HTMLElement): () => void {
       return out.join('|');
     },
   });
+  // perf=1: expose the perf harness as window.__perf.run(frames, warmup) -> Promise<PerfReport>.
+  const probe = PERF ? createPerfProbe(view.renderer, view.scene, view.camera) : null;
+  if (probe) Object.assign(window as object, { __perf: probe });
+  // q=low|medium|high|ultra applies a settings preset.
+  const qual = q.get('q');
+  if (qual && qual in PRESETS) view.applySettings(PRESETS[qual as QualityPreset]);
+  Object.assign(window as object, { __presets: PRESETS });
   const sunT = q.has('sunT') ? Number(q.get('sunT')) : undefined;
   const t0 = performance.now();
   const loop = (): void => {
@@ -228,14 +238,21 @@ export function startPreview(container: HTMLElement): () => void {
     const cx = cam.x + Math.cos(ca) * cam.dist, cz = cam.z + Math.sin(ca) * cam.dist;
     view.camera.position.set(cx, Math.max(cam.height, groundY(terrain, cx, cz) + 0.8), cz);
     view.camera.lookAt(cam.x, cam.lookY, cam.z);
-    view.update(world);
-    if (hide.length) view.scene.traverse((o) => { if (hide.some((h) => o.name.startsWith(h))) o.visible = false; });
-    view.render();
+    const upd = (): void => {
+      view.update(world);
+      if (hide.length) view.scene.traverse((o) => { if (hide.some((h) => o.name.startsWith(h))) o.visible = false; });
+    };
+    if (probe) probe.frame(upd, () => view.render());
+    else {
+      upd();
+      view.render();
+    }
     raf = requestAnimationFrame(loop);
   };
   loop();
   return () => {
     cancelAnimationFrame(raf);
+    probe?.dispose();
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);
     view.dispose();

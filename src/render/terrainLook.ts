@@ -256,51 +256,11 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
             L.c = mix(L.c, fcol, fl * 0.85);
           }
 
-          TSamp D = tSample2(P.xz, 0.4, 1.0, 0.35);
-          D.c *= vec3(1.08, 0.98, 0.86);
           TSamp S = tSample(P.xz * 0.45, 2.0);
           S.c *= vec3(1.04, 1.0, 0.92);
 
-          // Rock detail, triplanar (used as grain/normal under the procedural strata).
-          vec3 bw = pow(abs(Ng), vec3(4.0));
-          bw /= dot(bw, vec3(1.0));
-          float rs = 0.3;
-          TSamp rx = tSample(P.zy * rs, 3.0);
-          TSamp ry = tSample(P.xz * rs, 3.0);
-          TSamp rz = tSample(P.xy * rs, 3.0);
-          TSamp R = tMix(tMix(rx, rz, bw.z / max(bw.x + bw.z, 1e-4)), ry, bw.y);
-          vec3 tX = vec3(rx.n * 0.5 + Ng.zy, Ng.x);
-          vec3 tY = vec3(ry.n * 0.5 + Ng.xz, Ng.y);
-          vec3 tZ = vec3(rz.n * 0.5 + Ng.xy, Ng.z);
-          vec3 rockN = normalize(tX.zyx * bw.x + tY.xzy * bw.y + tZ * bw.z);
-          rockN = normalize(mix(Ng, rockN, 0.15));
-
-          // Layered sedimentary strata: bands keyed on world height, wavy, with streaks and cracks.
           // Horizontal coordinate along the face (x+z or x-z, whichever runs along it).
           float hc = abs(Ng.x + Ng.z) > abs(Ng.x - Ng.z) ? P.x - P.z : P.x + P.z;
-          float yy = P.y + (tNoise(vec2(hc * 0.6, 3.0)) - 0.5) * 0.14 + (tNoise(vec2(hc * 2.3, 9.0)) - 0.5) * 0.05;
-          // Uneven bed thickness: ~3 beds per level.
-          float fb = yy * 4.5 + tNoise(vec2(yy * 1.7, hc * 0.05 + 2.0)) * 1.2;
-          float bid = floor(fb);
-          float bf = fract(fb);
-          float bh = tHash(vec2(bid, 7.31));
-          vec3 sA = vec3(0.36, 0.22, 0.12), sB = vec3(0.56, 0.38, 0.19), sC = vec3(0.6, 0.49, 0.34), sD = vec3(0.25, 0.16, 0.1);
-          vec3 strata = bh < 0.35 ? sA : bh < 0.68 ? sB : bh < 0.82 ? sC : sD;
-          float streak = tNoise(vec2(hc * 1.5, yy * 22.0)) * 0.5 + tNoise(vec2(hc * 4.0, yy * 45.0)) * 0.3 + tNoise(vec2(hc * 9.0, yy * 9.0)) * 0.2;
-          strata *= 0.72 + 0.5 * streak;
-          strata *= 0.85 + 0.3 * smoothstep(0.2, 0.8, tNoise(vec2(hc * 0.7, yy * 3.0)));
-          // Grooves between beds and vertical cracks.
-          float groove = smoothstep(0.0, 0.1, bf) * smoothstep(1.0, 0.88, bf);
-          float crack = smoothstep(0.8, 0.92, tNoise(vec2(hc * 4.0, yy * 0.9 + 4.0)));
-          strata *= mix(0.45, 1.0, groove) * (1.0 - 0.6 * crack);
-          // fine laminations inside each bed
-          strata *= 0.88 + 0.12 * sin(yy * 95.0 + streak * 4.0);
-          R.c = strata;
-          R.h = 0.4 + 0.4 * groove + 0.2 * R.h;
-          R.r = 0.9;
-          // Bed ledges catch light: tilt the face normal up at the top of each bed, down under it.
-          rockN = normalize(rockN * vec3(0.6, 1.0, 0.6) + Ng * 0.4 + vec3(0.0, (groove - 0.6) * 0.8 - crack * 0.2, 0.0));
-
           // Weights.
           float W = uWaterY;
           float lvl = P.y - floor(P.y - 1e-4);   // position within the current step, 0..1
@@ -317,6 +277,57 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
           float under = smoothstep(0.55, 0.8, lvl) * (1.0 - lip);
           float foot = 1.0 - smoothstep(0.0, 0.16, lvl);
           float wRock = cliff * (1.0 - lip * step(W + 0.3, P.y));
+
+          // [perf] Dirt and the rock/strata layer only where they get weight (big flat or grassy areas
+          // skip ~5 texture samples and ~15 noise evaluations). Output is unchanged: tHb() returns 0
+          // for weights <= 0.001, so skipped layers never contribute.
+          TSamp D = L;
+          if (wDirt > 0.001) {
+            D = tSample2(P.xz, 0.4, 1.0, 0.35);
+            D.c *= vec3(1.08, 0.98, 0.86);
+          }
+          TSamp R = L;
+          TSamp ry = L;
+          vec3 rockN = Ng;
+          if (wRock > 0.001 || wPeak * (1.0 - wSand) * (1.0 - cliff) > 0.001) {
+            // Rock detail, triplanar (used as grain/normal under the procedural strata).
+            vec3 bw = pow(abs(Ng), vec3(4.0));
+            bw /= dot(bw, vec3(1.0));
+            float rs = 0.3;
+            TSamp rx = tSample(P.zy * rs, 3.0);
+            ry = tSample(P.xz * rs, 3.0);
+            TSamp rz = tSample(P.xy * rs, 3.0);
+            R = tMix(tMix(rx, rz, bw.z / max(bw.x + bw.z, 1e-4)), ry, bw.y);
+            vec3 tX = vec3(rx.n * 0.5 + Ng.zy, Ng.x);
+            vec3 tY = vec3(ry.n * 0.5 + Ng.xz, Ng.y);
+            vec3 tZ = vec3(rz.n * 0.5 + Ng.xy, Ng.z);
+            rockN = normalize(tX.zyx * bw.x + tY.xzy * bw.y + tZ * bw.z);
+            rockN = normalize(mix(Ng, rockN, 0.15));
+
+            // Layered sedimentary strata: bands keyed on world height, wavy, with streaks and cracks.
+            float yy = P.y + (tNoise(vec2(hc * 0.6, 3.0)) - 0.5) * 0.14 + (tNoise(vec2(hc * 2.3, 9.0)) - 0.5) * 0.05;
+            // Uneven bed thickness: ~3 beds per level.
+            float fb = yy * 4.5 + tNoise(vec2(yy * 1.7, hc * 0.05 + 2.0)) * 1.2;
+            float bid = floor(fb);
+            float bf = fract(fb);
+            float bh = tHash(vec2(bid, 7.31));
+            vec3 sA = vec3(0.36, 0.22, 0.12), sB = vec3(0.56, 0.38, 0.19), sC = vec3(0.6, 0.49, 0.34), sD = vec3(0.25, 0.16, 0.1);
+            vec3 strata = bh < 0.35 ? sA : bh < 0.68 ? sB : bh < 0.82 ? sC : sD;
+            float streak = tNoise(vec2(hc * 1.5, yy * 22.0)) * 0.5 + tNoise(vec2(hc * 4.0, yy * 45.0)) * 0.3 + tNoise(vec2(hc * 9.0, yy * 9.0)) * 0.2;
+            strata *= 0.72 + 0.5 * streak;
+            strata *= 0.85 + 0.3 * smoothstep(0.2, 0.8, tNoise(vec2(hc * 0.7, yy * 3.0)));
+            // Grooves between beds and vertical cracks.
+            float groove = smoothstep(0.0, 0.1, bf) * smoothstep(1.0, 0.88, bf);
+            float crack = smoothstep(0.8, 0.92, tNoise(vec2(hc * 4.0, yy * 0.9 + 4.0)));
+            strata *= mix(0.45, 1.0, groove) * (1.0 - 0.6 * crack);
+            // fine laminations inside each bed
+            strata *= 0.88 + 0.12 * sin(yy * 95.0 + streak * 4.0);
+            R.c = strata;
+            R.h = 0.4 + 0.4 * groove + 0.2 * R.h;
+            R.r = 0.9;
+            // Bed ledges catch light: tilt the face normal up at the top of each bed, down under it.
+            rockN = normalize(rockN * vec3(0.6, 1.0, 0.6) + Ng * 0.4 + vec3(0.0, (groove - 0.6) * 0.8 - crack * 0.2, 0.0));
+          }
 
           float t;
           t = tHb(wDirt, L.h, D.h); L = tMix(L, D, t);
@@ -362,6 +373,6 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
         reflectedLight.indirectSpecular *= tAo;`,
       );
   };
-  mat.customProgramCacheKey = () => 'godgame-terrain-surface-v2';
+  mat.customProgramCacheKey = () => 'godgame-terrain-surface-v3';
   return mat;
 }

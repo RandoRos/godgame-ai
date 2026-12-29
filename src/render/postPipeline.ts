@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -10,20 +9,36 @@ import { CLOUD_GLSL } from './envClouds';
 import type { CloudUniforms } from './envClouds';
 
 /**
- * 'high' post chain: scene -> ambient occlusion + cloud shadows -> bloom -> colour grade -> tone map + sRGB -> SMAA.
+ * Post chain: scene -> ambient occlusion + cloud shadows -> bloom -> colour grade + god rays + tone map
+ * + sRGB (one pass) -> SMAA. Each effect can be switched off live (applySettings); a disabled pass
+ * costs nothing.
  *
  * three r188 ships no WebGL GTAOPass/SAOPass (only TSL nodes for WebGPU), so AO is our own
  * half-resolution scalable-AO style pass: view positions from the depth buffer, normals from depth
  * derivatives, 12 spiral samples with per-pixel rotation, then a depth-aware separable blur.
  */
+export interface PostSettings {
+  ao: boolean;
+  aoIntensity: number;
+  bloom: boolean;
+  bloomStrength: number;
+  godRays: boolean;
+  cloudShadows: boolean;
+  antialias: boolean;
+  saturation: number;
+}
+
 export interface PostPipeline {
   composer: EffectComposer;
+  applySettings(s: PostSettings): void;
   /** Per-frame inputs for the drifting cloud shadows composited with the AO. */
   setClouds(sunDir: THREE.Vector3, timeSec: number, on: boolean): void;
   render(): void;
   setSize(width: number, height: number, pixelRatio: number): void;
   dispose(): void;
 }
+
+const BLOOM_STRENGTH = 0.18;
 
 const FS_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -107,6 +122,7 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform float uTime;
   uniform float uCloudOn;
+  uniform float uAoOn;
   uniform float uCloudY;
   uniform float uCloudDark;
   uniform float uCloudTime;
@@ -117,8 +133,10 @@ const COMPOSITE_FRAG = /* glsl */ `
 
   void main() {
     vec4 c = texture2D(tDiffuse, vUv);
-    float ao = texture2D(tAo, vUv).x;
-    c.rgb *= mix(1.0, ao, uStrength);
+    if (uAoOn > 0.5) {
+      float ao = texture2D(tAo, vUv).x;
+      c.rgb *= mix(1.0, ao, uStrength);
+    }
     // Cloud shadows: project the surface point along the sun onto a drifting noise layer.
     float d = texture2D(tDepth, vUv).x;
     if (uCloudOn > 0.5 && d < 0.99999 && uSunDir.y > 0.05) {
@@ -137,6 +155,8 @@ const COMPOSITE_FRAG = /* glsl */ `
 class AmbientOcclusionPass extends Pass {
   /** Cloud-shadow controls, shared with the pipeline. */
   readonly clouds: { sunDir: THREE.Vector3; time: number; on: boolean };
+  /** AO on/off; the pass stays for cloud shadows, but skips the AO and blur sub-passes. */
+  aoOn = true;
   private camera: THREE.PerspectiveCamera;
   private aoRT: THREE.WebGLRenderTarget;
   private blurRT: THREE.WebGLRenderTarget;
@@ -186,6 +206,7 @@ class AmbientOcclusionPass extends Pass {
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
         uTime: { value: 0 },
         uCloudOn: { value: 1 },
+        uAoOn: { value: 1 },
         uCloudY: cloudU?.uCloudY ?? { value: 13 },
         uCloudDark: { value: cloudU ? 0.45 : 0 },
         uCloudTime: cloudU?.uCloudTime ?? { value: 0 },
@@ -214,7 +235,27 @@ class AmbientOcclusionPass extends Pass {
     u.uProjInv.value.copy(this.camera.projectionMatrixInverse);
     u.uProjScale.value = this.camera.projectionMatrix.elements[5] * 0.5;
     const res = u.uAoRes.value as THREE.Vector2;
+    const cu = this.compMat.uniforms;
+    cu.uAoOn.value = this.aoOn ? 1 : 0;
+    if (this.aoOn) this.renderAo(renderer, res);
 
+    this.quad.material = this.compMat;
+    cu.tDiffuse.value = readBuffer.texture;
+    cu.tDepth.value = readBuffer.depthTexture;
+    cu.uProjInv.value.copy(this.camera.projectionMatrixInverse);
+    cu.uViewInv.value.copy(this.camera.matrixWorld);
+    cu.uSunDir.value.copy(this.clouds.sunDir);
+    cu.uTime.value = this.clouds.time;
+    cu.uCloudOn.value = this.clouds.on ? 1 : 0;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.quad.render(renderer);
+  }
+
+  setIntensity(k: number): void {
+    this.aoMat.uniforms.uIntensity.value = 1.6 * k;
+  }
+
+  private renderAo(renderer: THREE.WebGLRenderer, res: THREE.Vector2): void {
     this.quad.material = this.aoMat;
     renderer.setRenderTarget(this.aoRT);
     this.quad.render(renderer);
@@ -228,18 +269,6 @@ class AmbientOcclusionPass extends Pass {
     this.blurMat.uniforms.uDir.value.set(0, 1 / res.y);
     renderer.setRenderTarget(this.aoRT);
     this.quad.render(renderer);
-
-    this.quad.material = this.compMat;
-    const cu = this.compMat.uniforms;
-    cu.tDiffuse.value = readBuffer.texture;
-    cu.tDepth.value = readBuffer.depthTexture;
-    cu.uProjInv.value.copy(this.camera.projectionMatrixInverse);
-    cu.uViewInv.value.copy(this.camera.matrixWorld);
-    cu.uSunDir.value.copy(this.clouds.sunDir);
-    cu.uTime.value = this.clouds.time;
-    cu.uCloudOn.value = this.clouds.on ? 1 : 0;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
-    this.quad.render(renderer);
   }
 
   dispose(): void {
@@ -252,11 +281,12 @@ class AmbientOcclusionPass extends Pass {
   }
 }
 
-/** Linear-light grade before tone mapping: cool shadows, warm highlights, a touch of saturation, vignette. */
-const GradeShader = {
-  name: 'GradeShader',
-  uniforms: {
-    tDiffuse: { value: null },
+/**
+ * Linear-light grade before tone mapping: cool shadows, warm highlights, a touch of saturation,
+ * vignette, plus the god rays. Spliced into three's OutputPass (tone map + sRGB) so grade and output
+ * cost one full-screen pass instead of two.
+ */
+const GRADE_UNIFORMS = {
     uShadowTint: { value: new THREE.Vector3(0.93, 0.98, 1.08) },
     uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.9) },
     uSaturation: { value: 1.1 },
@@ -265,10 +295,9 @@ const GradeShader = {
     uTime: { value: 0 },
     uRays: { value: 0.0 },
     uRayColor: { value: new THREE.Vector3(1.0, 0.86, 0.62) },
-  },
-  vertexShader: FS_VERT,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
+};
+
+const GRADE_PARS = /* glsl */ `
     uniform vec3 uShadowTint;
     uniform vec3 uHighTint;
     uniform float uSaturation;
@@ -277,10 +306,12 @@ const GradeShader = {
     uniform float uTime;
     uniform float uRays;
     uniform vec3 uRayColor;
-    varying vec2 vUv;
     float gHash(float x) { return fract(sin(x * 127.1) * 43758.5453); }
     float gNoise(float x) { float i = floor(x); float f = fract(x); return mix(gHash(i), gHash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
-    void main() {
+`;
+
+const GRADE_MAIN = /* glsl */ `
+    {
       vec4 t = texture2D(tDiffuse, vUv);
       vec3 c = t.rgb;
       // [landscape] Soft god rays fanning in from the top-left corner (screen space, no occlusion).
@@ -302,8 +333,22 @@ const GradeShader = {
       vec2 d = vUv - 0.5;
       c *= 1.0 - uVignette * smoothstep(0.15, 0.7, dot(d, d) * 2.0);
       gl_FragColor = vec4(c, t.a);
-    }`,
-};
+    }
+`;
+
+/** OutputPass with the grade spliced in before tone mapping. */
+function makeGradeOutputPass(): { pass: OutputPass; uniforms: typeof GRADE_UNIFORMS } {
+  const pass = new OutputPass();
+  const uniforms = THREE.UniformsUtils.clone(GRADE_UNIFORMS) as typeof GRADE_UNIFORMS;
+  Object.assign(pass.uniforms, uniforms);
+  Object.assign(pass.material.uniforms, uniforms);
+  const fs = pass.material.fragmentShader;
+  const read = 'gl_FragColor = texture2D( tDiffuse, vUv );';
+  if (!fs.includes(read) || !fs.includes('varying vec2 vUv;')) throw new Error('OutputShader layout changed; update makeGradeOutputPass');
+  pass.material.fragmentShader = fs.replace('varying vec2 vUv;', `varying vec2 vUv;\n${GRADE_PARS}`).replace(read, GRADE_MAIN);
+  pass.material.needsUpdate = true;
+  return { pass, uniforms };
+}
 
 export function createPostPipeline(
   renderer: THREE.WebGLRenderer,
@@ -317,22 +362,42 @@ export function createPostPipeline(
   composer.addPass(new RenderPass(scene, camera));
   const ao = new AmbientOcclusionPass(camera, cloudUniforms);
   composer.addPass(ao);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.18, 0.55, 1.1);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_STRENGTH, 0.55, 1.1);
+  // Bloom is a wide blur: start its mip chain at quarter instead of half resolution.
+  const bloomSetSize = bloom.setSize.bind(bloom);
+  bloom.setSize = (w: number, h: number) => bloomSetSize(Math.max(2, Math.round(w / 2)), Math.max(2, Math.round(h / 2)));
   composer.addPass(bloom);
-  const grade = new ShaderPass(GradeShader);
-  composer.addPass(grade);
-  composer.addPass(new OutputPass());
-  composer.addPass(new SMAAPass());
+  const { pass: output, uniforms: grade } = makeGradeOutputPass();
+  composer.addPass(output);
+  const smaa = new SMAAPass();
+  composer.addPass(smaa);
+  let godRays = true;
+  let cloudShadows = true;
+  let aoOn = true;
 
   return {
     composer,
+    applySettings(st) {
+      aoOn = st.ao;
+      ao.aoOn = st.ao;
+      ao.setIntensity(st.aoIntensity);
+      cloudShadows = st.cloudShadows;
+      ao.enabled = aoOn || cloudShadows;
+      bloom.enabled = st.bloom && st.bloomStrength > 0;
+      // Contract default 0.35 maps to the tuned look (UnrealBloom strength 0.18).
+      bloom.strength = BLOOM_STRENGTH * (st.bloomStrength / 0.35);
+      godRays = st.godRays;
+      smaa.enabled = st.antialias;
+      grade.uSaturation.value = st.saturation;
+    },
     setClouds(sunDir, timeSec, on) {
       ao.clouds.sunDir.copy(sunDir).normalize();
       ao.clouds.time = timeSec;
-      ao.clouds.on = on;
+      ao.clouds.on = on && cloudShadows;
+      ao.enabled = aoOn || ao.clouds.on;
       // [landscape] God rays: strongest with a high-ish sun, gone at dusk.
-      grade.uniforms.uTime.value = timeSec;
-      grade.uniforms.uRays.value = 0.3 * Math.min(1, Math.max(0, (sunDir.y - 0.1) / 0.4));
+      grade.uTime.value = timeSec;
+      grade.uRays.value = godRays ? 0.3 * Math.min(1, Math.max(0, (sunDir.y - 0.1) / 0.4)) : 0;
     },
     render() {
       composer.render();
@@ -340,7 +405,7 @@ export function createPostPipeline(
     setSize(w, h, pr) {
       composer.setPixelRatio(pr);
       composer.setSize(w, h);
-      grade.uniforms.uAspect.value = w / Math.max(1, h);
+      grade.uAspect.value = w / Math.max(1, h);
     },
     dispose() {
       for (const p of composer.passes) p.dispose();

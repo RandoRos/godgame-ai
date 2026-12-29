@@ -4,6 +4,7 @@ import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { surfaceHeight } from './terrainMesh';
 import { layoutSettlements, isClaimed } from './props';
+import { ChunkedInstances } from './instanceChunks';
 
 /**
  * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
@@ -140,20 +141,22 @@ function trunkColor(base: THREE.Color) {
   };
 }
 
-/** Spruce: tapering trunk and six jagged, slightly rotated dark cone tiers. ~1.3 tall. */
-function conifer(): THREE.BufferGeometry {
+/** Spruce: tapering trunk and six jagged, slightly rotated dark cone tiers. ~1.3 tall. `lo`: distance LOD. */
+function conifer(lo = false): THREE.BufferGeometry {
   const H = 1.3;
   const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.022, 0.04, 0.36, 7);
+  const trunk = new THREE.CylinderGeometry(0.022, 0.04, 0.36, lo ? 4 : 7);
   trunk.translate(0, 0.18, 0);
   parts.push(finish(trunk, trunkColor(lin('#4a3020')), (p) => (p.y / H) * 0.3));
   const dark = lin('#132a18'), mid = lin('#24492a'), light = lin('#4f7c40');
-  const TIERS = 6;
-  for (let i = 0; i < TIERS; i++) {
+  const TIERS = lo ? 3 : 6;
+  for (let i0 = 0; i0 < TIERS; i0++) {
+    // The LOD keeps every other tier, a little taller so the silhouette matches.
+    const i = lo ? i0 * 2 : i0;
     const r = 0.29 * (1 - i * 0.145);
-    const h = 0.33 * (1 - i * 0.07);
+    const h = 0.33 * (1 - i * 0.07) * (lo ? 1.45 : 1);
     const y = 0.15 + i * 0.165;
-    const cone = new THREE.ConeGeometry(r, h, 11, 2, true);
+    const cone = new THREE.ConeGeometry(r, h, lo ? 7 : 11, lo ? 1 : 2, true);
     const pos = cone.getAttribute('position');
     for (let k = 0; k < pos.count; k++) {
       const x = pos.getX(k), yy = pos.getY(k), z = pos.getZ(k);
@@ -178,7 +181,7 @@ function conifer(): THREE.BufferGeometry {
     }
     const cone2 = finish(cone, (p, nn, out) => {
       const rr = Math.hypot(p.x, p.z) / r; // 0 at the axis, 1 at the rim
-      out.copy(dark).lerp(mid, Math.min(1, rr * 1.1)).lerp(light, sstep(0.75, 1.05, rr) * 0.5 * Math.max(0, nn.y) + (i / TIERS) * 0.15);
+      out.copy(dark).lerp(mid, Math.min(1, rr * 1.1)).lerp(light, sstep(0.75, 1.05, rr) * 0.5 * Math.max(0, nn.y) + (i / 6) * 0.15);
       out.multiplyScalar(0.9 + 0.2 * hash3(p.x * 5, p.y * 5, p.z * 5) + Math.max(0, nn.y) * 0.05);
     }, (p) => Math.min(1, p.y / H));
     parts.push(cone2);
@@ -187,18 +190,20 @@ function conifer(): THREE.BufferGeometry {
 }
 
 /** Broadleaf (oak): stout trunk with branches and a big rounded canopy of clustered clumps. ~1.15 tall. */
-function oak(): THREE.BufferGeometry {
+function oak(lo = false): THREE.BufferGeometry {
   const H = 1.15;
   const parts: THREE.BufferGeometry[] = [];
   const bark = lin('#4e3626');
-  const trunk = new THREE.CylinderGeometry(0.036, 0.062, 0.52, 8, 3);
+  const trunk = new THREE.CylinderGeometry(0.036, 0.062, 0.52, lo ? 5 : 8, lo ? 1 : 3);
   trunk.translate(0, 0.26, 0);
   parts.push(finish(trunk, trunkColor(bark), (p) => (p.y / H) * 0.4));
   // Root flare.
-  const flare = new THREE.CylinderGeometry(0.06, 0.09, 0.05, 8);
-  flare.translate(0, 0.025, 0);
-  parts.push(finish(flare, trunkColor(bark), () => 0));
-  for (let i = 0; i < 4; i++) {
+  if (!lo) {
+    const flare = new THREE.CylinderGeometry(0.06, 0.09, 0.05, 8);
+    flare.translate(0, 0.025, 0);
+    parts.push(finish(flare, trunkColor(bark), () => 0));
+  }
+  for (let i = 0; i < (lo ? 0 : 4); i++) {
     const br = new THREE.CylinderGeometry(0.012, 0.022, 0.24, 5);
     br.translate(0, 0.12, 0);
     br.rotateZ(0.75);
@@ -212,17 +217,19 @@ function oak(): THREE.BufferGeometry {
     [0, 0.9, 0, 0.24], [0.21, 0.76, 0.05, 0.19], [-0.2, 0.78, 0.08, 0.19], [0.05, 0.74, 0.21, 0.18],
     [-0.04, 0.76, -0.21, 0.19], [0.15, 0.62, -0.13, 0.15], [-0.15, 0.62, -0.1, 0.15], [0.1, 1.04, 0.06, 0.14],
   ];
-  spots.forEach(([x, y, z, r], i) => {
-    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 3.1, 0.92, r > 0.17 ? 2 : 1), leafC, (p) => Math.min(1, p.y / H)));
+  // LOD: the five biggest clumps, one subdivision level lower.
+  (lo ? spots.filter(([, , , r]) => r >= 0.18) : spots).forEach(([x, y, z, r], i) => {
+    const detail = r > 0.17 ? 2 : 1;
+    parts.push(finish(blob(lo ? r * 1.08 : r, new THREE.Vector3(x, y, z), cc, i * 3.1, 0.92, lo ? detail - 1 : detail), leafC, (p) => Math.min(1, p.y / H)));
   });
   return merge(parts);
 }
 
 /** Birch: slender pale trunk with dark marks, narrow light-green canopy. ~0.95 tall. */
-function birch(): THREE.BufferGeometry {
+function birch(lo = false): THREE.BufferGeometry {
   const H = 0.95;
   const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.014, 0.024, 0.62, 7, 8);
+  const trunk = new THREE.CylinderGeometry(0.014, 0.024, 0.62, lo ? 4 : 7, lo ? 3 : 8);
   trunk.translate(0, 0.31, 0);
   const pale = lin('#e6e1d4'), mark = lin('#2e2a26');
   parts.push(finish(trunk, (p, _n, out) => {
@@ -234,21 +241,21 @@ function birch(): THREE.BufferGeometry {
   const spots: [number, number, number, number][] = [
     [0, 0.82, 0, 0.11], [0.07, 0.68, 0.03, 0.1], [-0.07, 0.66, -0.02, 0.1], [0.01, 0.56, 0.06, 0.09], [-0.02, 0.6, -0.07, 0.09],
   ];
-  spots.forEach(([x, y, z, r], i) => {
-    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, 1.35, 1), leafC, (p) => Math.min(1, p.y / H)));
+  (lo ? spots.slice(0, 3) : spots).forEach(([x, y, z, r], i) => {
+    parts.push(finish(blob(lo ? r * 1.15 : r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, 1.35, lo ? 0 : 1), leafC, (p) => Math.min(1, p.y / H)));
   });
   return merge(parts);
 }
 
 /** Bush: three or four low blobs, a few with blossoms. ~0.16 tall. */
-function bush(): THREE.BufferGeometry {
+function bush(lo = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const cc = new THREE.Vector3(0, 0.05, 0);
   const leafC = leafColor(lin('#22441a'), lin('#3f7428'), lin('#86b448'), 0.0, 0.18);
   const spots: [number, number, number, number][] = [[0, 0.07, 0, 0.085], [0.07, 0.05, 0.03, 0.068], [-0.05, 0.05, -0.04, 0.066]];
-  spots.forEach(([x, y, z, r], i) => parts.push(finish(blob(r * 1.35, new THREE.Vector3(x * 1.35, y * 1.2, z * 1.35), cc, i * 7.7 + 9, 0.85, 1), leafC, (p) => Math.min(1, p.y / 0.16) * 0.6)));
+  spots.forEach(([x, y, z, r], i) => parts.push(finish(blob(r * 1.35, new THREE.Vector3(x * 1.35, y * 1.2, z * 1.35), cc, i * 7.7 + 9, 0.85, lo ? 0 : 1), leafC, (p) => Math.min(1, p.y / 0.16) * 0.6)));
   const petal = lin('#f2eee4'), pink = lin('#e89ab8');
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < (lo ? 0 : 5); i++) {
     const a = i * 2.4, rr = 0.06 + (i % 3) * 0.015;
     const s = new THREE.IcosahedronGeometry(0.012, 0);
     s.translate(Math.cos(a) * rr, 0.1 + (i % 2) * 0.03, Math.sin(a) * rr);
@@ -496,10 +503,23 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
 // ---------------------------------------------------------------------------------------------
 
 export interface VegetationLayer {
-  /** Re-scatters when terrain, houses or swamps changed. `time` (seconds) drives wind. */
+  /** Re-scatters when terrain, houses, swamps or density changed. `time` (seconds) drives wind. */
   update(world: WorldState, terrainChanged: boolean, time: number): void;
+  /** Per frame: chunk LOD and distance culling. Returns true if shadow casters changed. */
+  updateView(cameraPos: THREE.Vector3): boolean;
+  /** 0..1.5; below 1 drops a stable hash-selected fraction, above 1 adds extra grass and bushes. */
+  setDensity(d: number): void;
+  setGrass(on: boolean): void;
+  /** Bumped when shadow-casting instances change. */
+  readonly version: number;
+  /** Debug: instances per kind as [near, far LOD, hidden]. */
+  stats(): Record<string, [number, number, number]>;
   dispose(): void;
 }
+
+/** Tree/bush LOD switch distance and grass draw radius (world units from the chunk bounds). */
+const VEG_LOD_DISTANCE = 26;
+const GRASS_RADIUS = 34;
 
 export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   const time = { value: 0 };
@@ -515,31 +535,23 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     tuft: tuft(false),
     flower: tuft(true),
   };
+  const loGeos: Partial<Record<Kind, THREE.BufferGeometry>> = { conifer: conifer(true), oak: oak(true), birch: birch(true), bush: bush(true) };
   const kinds = Object.keys(geos) as Kind[];
-  const meshes = {} as Record<Kind, THREE.InstancedMesh>;
-  let cap = 0;
-  const counts = {} as Record<Kind, number>;
-
-  function allocate(size: number): void {
-    cap = size * size;
-    for (const k of kinds) {
-      const old = meshes[k];
-      if (old) {
-        scene.remove(old);
-        old.dispose();
-      }
-      const c = k === 'tuft' ? cap * 6 : k === 'flower' ? cap * 2 : cap * 2;
-      const mat = k === 'rock' ? rockMat : k === 'tuft' || k === 'flower' ? tuftMat : treeMat;
-      const m = new THREE.InstancedMesh(geos[k], mat, c);
-      m.castShadow = k !== 'tuft' && k !== 'flower';
-      m.receiveShadow = true;
-      m.frustumCulled = false;
-      m.name = `veg-${k}`;
-      m.count = 0;
-      m.setColorAt(0, new THREE.Color(1, 1, 1));
-      scene.add(m);
-      meshes[k] = m;
-    }
+  const grassKinds = new Set<Kind>(['tuft', 'flower']);
+  const layers = {} as Record<Kind, ChunkedInstances>;
+  for (const k of kinds) {
+    const grass = grassKinds.has(k);
+    layers[k] = new ChunkedInstances(scene, {
+      name: `veg-${k}`,
+      geometry: geos[k],
+      lodGeometry: loGeos[k],
+      lodDistance: VEG_LOD_DISTANCE,
+      maxDistance: grass ? GRASS_RADIUS : Infinity,
+      material: k === 'rock' ? rockMat : grass ? tuftMat : treeMat,
+      // Grass is too small to cast useful shadows; rocks and bushes are tiny too but sit on slopes.
+      castShadow: !grass,
+      chunk: 16,
+    });
   }
 
   const m4 = new THREE.Matrix4();
@@ -550,36 +562,45 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   const tint = new THREE.Color();
   let key = -1;
   let size = -1;
+  let density = 1;
+  let dirty = false;
+  let grassOn = true;
+  let version = 0;
+
+  function put(kind: Kind, x: number, y: number, z: number, rot: number, scale: number): void {
+    q.setFromAxisAngle(up, rot);
+    pv.set(x, y, z);
+    // Slight non-uniform scale for variety.
+    const v = hash3(x, z, 1);
+    sv.set(scale * (0.92 + 0.16 * v), scale * (0.9 + 0.2 * hash3(x, z, 2)), scale * (0.92 + 0.16 * (1 - v)));
+    m4.compose(pv, q, sv);
+    const b = 0.86 + 0.28 * hash3(x, z, 3);
+    const warm = hash3(x, z, 4) - 0.5;
+    tint.setRGB(b * (1 + warm * 0.12), b, b * (1 - warm * 0.12));
+    layers[kind].push(m4.elements, tint, undefined, scale * 1.1);
+  }
 
   function rebuild(world: WorldState): void {
     if (world.terrain.size !== size) {
       size = world.terrain.size;
-      allocate(size);
+      for (const k of kinds) layers[k].setMapSize(size);
     }
-    for (const k of kinds) counts[k] = 0;
+    for (const k of kinds) layers[k].begin();
+    const h = world.terrain.heights;
     scatterVegetation(world, (p) => {
-      const m = meshes[p.kind];
-      const i = counts[p.kind];
-      if (i >= m.instanceMatrix.count) return;
-      counts[p.kind] = i + 1;
-      q.setFromAxisAngle(up, p.rot);
-      pv.set(p.x, p.y, p.z);
-      // Slight non-uniform scale for variety.
-      const v = hash3(p.x, p.z, 1);
-      sv.set(p.scale * (0.92 + 0.16 * v), p.scale * (0.9 + 0.2 * hash3(p.x, p.z, 2)), p.scale * (0.92 + 0.16 * (1 - v)));
-      m4.compose(pv, q, sv);
-      m.setMatrixAt(i, m4);
-      const b = 0.86 + 0.28 * hash3(p.x, p.z, 3);
-      const warm = hash3(p.x, p.z, 4) - 0.5;
-      tint.setRGB(b * (1 + warm * 0.12), b, b * (1 - warm * 0.12));
-      m.setColorAt(i, tint);
+      // Density < 1 keeps a stable, hash-selected subset.
+      if (density < 1 && hash3(p.x, p.z, 9) >= density) return;
+      put(p.kind, p.x, p.y, p.z, p.rot, p.scale);
+      // Density > 1: an extra, slightly offset grass tuft or bush next to some of them.
+      if (density > 1 && (p.kind === 'tuft' || p.kind === 'flower' || p.kind === 'bush') && hash3(p.x, p.z, 10) < density - 1) {
+        const a = hash3(p.x, p.z, 11) * Math.PI * 2, r = p.kind === 'bush' ? 0.22 : 0.18;
+        const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+        const y = surfaceHeight(h, size, x, z) - (p.kind === 'bush' ? 0.01 : 0.005);
+        if (y > WATER_LEVEL + 0.5) put(p.kind, x, y, z, p.rot + 2.1, p.scale * 0.85);
+      }
     });
-    for (const k of kinds) {
-      const m = meshes[k];
-      m.count = counts[k];
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
+    for (const k of kinds) layers[k].end();
+    version++;
   }
 
   function stateKey(world: WorldState): number {
@@ -593,19 +614,39 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     update(world, terrainChanged, t) {
       time.value = t;
       const k = stateKey(world);
-      if (terrainChanged || k !== key || world.terrain.size !== size) {
+      if (terrainChanged || dirty || k !== key || world.terrain.size !== size) {
         key = k;
+        dirty = false;
         rebuild(world);
       }
     },
+    updateView(cam) {
+      let changed = false;
+      for (const k of kinds) if (layers[k].updateView(cam)) changed = true;
+      if (changed) version++;
+      return changed;
+    },
+    setDensity(d) {
+      const v = Math.min(1.5, Math.max(0, d));
+      if (v === density) return;
+      density = v;
+      dirty = true;
+    },
+    setGrass(on) {
+      grassOn = on;
+      for (const k of grassKinds) layers[k].setEnabled(grassOn);
+    },
+    get version() { return version; },
+    stats() {
+      const out: Record<string, [number, number, number]> = {};
+      for (const k of kinds) out[k] = layers[k].stats();
+      return out;
+    },
     dispose() {
       for (const k of kinds) {
-        const m = meshes[k];
-        if (m) {
-          scene.remove(m);
-          m.dispose();
-        }
+        layers[k].dispose();
         geos[k].dispose();
+        loGeos[k]?.dispose();
       }
       treeMat.dispose();
       tuftMat.dispose();
