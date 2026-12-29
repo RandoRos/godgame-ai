@@ -29,6 +29,11 @@ export interface WaterUniforms extends TerrainUniforms {
   uSunColor: { value: THREE.Color };
   uHorizon: { value: THREE.Color };
   uZenith: { value: THREE.Color };
+  /**
+   * Estuary mask, one texel per tile (freshwaterField `estuaryMask`, written by rivers.ts): R = fresh share
+   * (the sea fades out over inland channels and across river mouths), G = sea share (freshwater fades out).
+   */
+  uFreshMask: { value: THREE.Texture };
 }
 
 export type OceanSettings = Pick<RenderSettings, 'reflections' | 'reflectionScale' | 'waveHeight' | 'waveChoppiness' | 'waterClarity' | 'foam'>;
@@ -119,6 +124,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   let shoreVersion = -1;
   let shoreF = new Float32Array(1);
   let surfF = new Float32Array(1);
+  const emptyMask = new THREE.DataTexture(new Uint16Array([0, 0]), 1, 1, THREE.RGFormat, THREE.HalfFloatType);
+  emptyMask.needsUpdate = true;
 
   const uniforms: WaterUniforms = {
     ...hf,
@@ -128,6 +135,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     uSunColor: { value: new THREE.Color(3, 2.6, 2.2) },
     uHorizon: { value: new THREE.Color(0.6, 0.7, 0.8) },
     uZenith: { value: new THREE.Color(0.15, 0.3, 0.6) },
+    uFreshMask: { value: emptyMask },
   };
 
   const windAngle = 0.62;
@@ -160,6 +168,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const normalMapNode = texture(normalMap);
   const foamTexNode = texture(foamTex);
   const reflTexNode = texture(reflRT.texture);
+  const freshMaskNode = texture(emptyMask);
 
   // Shared helper functions in TSL.
   const hfUv = (p: Node<'vec2'>) => p.mul(uHf.x).add(0.5).div(uHf.y);
@@ -372,6 +381,9 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const foamCol = vec3(0.9, 0.94, 0.95).mul(sunIrr.mul(float(0.55).add(sunFacing.mul(0.45))).add(ambient));
     col.assign(mix(col, foamCol, foam));
     alpha.assign(mix(alpha, 1.0, foam));
+    // Estuaries: step aside for freshwater over inland channels and across river mouths.
+    const freshShare = freshMaskNode.sample(p.div(uSize)).r.mul(inMap(p));
+    alpha.mulAssign(float(1.0).sub(freshShare));
 
     return vec4(col, alpha);
   })();
@@ -425,6 +437,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       heightTexNode.value = src;
       rebuildShore();
     }
+    if (freshMaskNode.value !== uniforms.uFreshMask.value) freshMaskNode.value = uniforms.uFreshMask.value;
     camPos.setFromMatrixPosition(camera.matrixWorld);
     camera.getWorldDirection(fwd);
     const h = Math.max(1, camPos.y - waterY);
@@ -567,6 +580,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       normalMap.dispose();
       foamTex.dispose();
       shoreTex.dispose();
+      emptyMask.dispose();
       reflRT.dispose();
     },
   };

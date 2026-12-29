@@ -12,21 +12,21 @@ At the waterline step the profile blends toward a soft ramp in places, which mak
 
 | Symbol | Value / signature | Meaning |
 |---|---|---|
-| [`TERRAIN_SUB`](../../src/render/terrainMesh.ts#L18) | 10 | Each tile is subdivided 10×10 in the mesh. |
-| [`TERRAIN_CHUNK`](../../src/render/terrainMesh.ts#L222) | 8 | Tiles per chunk side. Each chunk is its own mesh (frustum culled, LOD per chunk). |
-| [`LOD_STEPS`](../../src/render/terrainMesh.ts#L224) | `[1, 2, 5, 10]` | Vertex strides per LOD. Coarse chunks add border "curtains" so there are no cracks. |
-| [`CLIFF_HALF`](../../src/render/terrainMesh.ts#L109) | 0.15 | Half-width of the cliff ramp in level space. Smaller = steeper cliffs. |
-| [`groundY`](../../src/render/terrainMesh.ts#L217) | `(terrain, x, z) => y` | Height of the drawn surface at a continuous point. Entities, swamps, banners, brush and camera use it. Re-exported from `worldView.ts`. |
-| [`surfaceHeight`](../../src/render/terrainMesh.ts#L180) | `(heights, size, x, z)` | Same, from a raw height array. |
-| [`sampleSurfaceGrid`](../../src/render/terrainMesh.ts#L193) | | Samples the surface on a regular grid (used by the height field). |
-| [`createTerrainRenderer`](../../src/render/terrainMesh.ts#L307) | `(makeMaterial) => TerrainRenderer` | Builds the chunked mesh. |
+| [`TERRAIN_SUB`](../../src/render/terrainMesh.ts#L19) | 10 | Each tile is subdivided 10×10 in the mesh. |
+| [`TERRAIN_CHUNK`](../../src/render/terrainMesh.ts#L223) | 8 | Tiles per chunk side. Each chunk is its own mesh (frustum culled, LOD per chunk). |
+| [`LOD_STEPS`](../../src/render/terrainMesh.ts#L225) | `[1, 2, 5, 10]` | Vertex strides per LOD. Coarse chunks add border "curtains" so there are no cracks. |
+| [`CLIFF_HALF`](../../src/render/terrainMesh.ts#L110) | 0.15 | Half-width of the cliff ramp in level space. Smaller = steeper cliffs. |
+| [`groundY`](../../src/render/terrainMesh.ts#L218) | `(terrain, x, z) => y` | Height of the drawn surface at a continuous point. Entities, swamps, banners, brush and camera use it. Re-exported from `worldView.ts`. |
+| [`surfaceHeight`](../../src/render/terrainMesh.ts#L181) | `(heights, size, x, z)` | Same, from a raw height array. |
+| [`sampleSurfaceGrid`](../../src/render/terrainMesh.ts#L194) | | Samples the surface on a regular grid (used by the height field). |
+| [`createTerrainRenderer`](../../src/render/terrainMesh.ts#L313) | `(makeMaterial) => TerrainRenderer` | Builds the chunked mesh. |
 
-[`TerrainRenderer`](../../src/render/terrainMesh.ts#L229) methods: `update(terrain)` rebuilds only changed rows and returns true if anything
+[`TerrainRenderer`](../../src/render/terrainMesh.ts#L230) methods: `update(terrain)` rebuilds only changed rows and returns true if anything
 changed; `updateLod(camera, viewHeightPx, maxPixelError)` picks the coarsest LOD whose projected error stays under the target;
 `setForceLod(lod | null)` (used for the reflection pass); `setHouses` and `setEcology` fill the `uSettle` texture
 (one RGBA8 texel per tile: R trampled ground around houses, G moisture, B road wear, A river-bank wetness); `lodStats()`.
 
-`setEcology` writes only the channels whose source changed, through [`writeEcologySplat`](../../src/render/terrainMesh.ts#L268):
+`setEcology` writes only the channels whose source changed, through [`writeEcologySplat`](../../src/render/terrainMesh.ts#L274):
 G and A when `hydroVersion` changed, B when `ecoVersion` changed. The texture is flagged for upload only if a byte actually
 changed. three r188's WebGPU backend ignores `Texture.updateRanges`, so a changed texture is uploaded whole (16 KB at 64×64).
 Road wear on the ground therefore updates on the sim's `ecoVersion` cadence, up to 6 s late
@@ -41,6 +41,15 @@ colour, normal, roughness and AO come from one evaluated struct. Layers and thei
 - **Dirt** where `uSettle.r` (around houses) or road wear is high, and on moderate slopes.
 - **Sand** below `WATER_Y + 0.45..0.7` and only on gentle slopes, so steep coasts show rock; wet darkening near the waterline.
 - **Wet river banks** from `uSettle.a`.
+- **Freshwater beds** from the freshwater splat `uFresh` (RGBA half float, one texel per tile, written by
+  [`writeFreshSplat`](../../src/render/freshwaterField.ts#L389) on hydrology changes):
+
+  | Channel | Meaning | Used for |
+  |---|---|---|
+  | R | Water surface height (absolute; dry tiles take the nearest wet surface within 2 tiles, else ground − 3) | Depth under water: pebble and silt bed tint, dark wet band just under the waterline. |
+  | G | Wet mask (1 wet tile, 0 dry), filtered across tile borders | Bed outline (noisy edge near 0.5), darker soaked mud toward the edge. |
+  | B | Sandbar 0..1 ([`computeSandbars`](../../src/render/freshwaterField.ts#L311)): inner bends, pool shores, delta bars and bars between braided mouths | Pale sand. |
+  | A | Flow / 12, clamped to 1 | More pebbles on fast reaches, silt in slow water. |
 - **Rock / strata** on cliffs (`slope` 0.36..0.56): triplanar rock texture plus procedural sedimentary bands, streaks,
   grooves and cracks. A **grass lip** bends the normal up at the top of each step.
 - **Peaks**: rocky colour above height ~8.5..10.

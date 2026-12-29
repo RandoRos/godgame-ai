@@ -3,7 +3,7 @@ import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
   Fn, struct, attribute, reference, texture, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep,
-  max, abs, pow, sin, step, length, normalize, select, positionWorld, normalWorld,
+  max, abs, pow, sin, exp, step, length, normalize, select, positionWorld, normalWorld,
   transformNormalToView,
 } from 'three/tsl';
 import type { TerrainMeshUniforms } from './terrainMesh';
@@ -69,6 +69,20 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     enumerable: true,
   });
 
+  // Optional so hand-built uniform sets (tests) still work: default = no freshwater anywhere.
+  const uFresh = u.uFresh ?? { value: new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(-50), 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType) };
+  const freshNode = texture(uFresh.value);
+  let curFresh = uFresh.value;
+  Object.defineProperty(uFresh, 'value', {
+    get: () => curFresh,
+    set: (v: THREE.Texture) => {
+      curFresh = v;
+      freshNode.value = v;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+
   const aAo = attribute('aAo', 'float');
 
   const sampleLayer = (uvCoord: Node<'vec2'>, layerIdx: number) => {
@@ -107,6 +121,12 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const moist = ecoSample.g;
     const roadRaw = ecoSample.b;
     const riverWet = ecoSample.a;
+    // Freshwater splat (freshwaterField.ts): R = water surface height, G = wet mask, B = sandbar, A = flow speed.
+    const fresh = freshNode.sample(P.xz.div(uSize));
+    const fDepth = fresh.r.sub(P.y);
+    // Bed edge sits near the wet/dry tile border (g ~ 0.5 there), with an irregular noisy outline.
+    const fNear = smoothstep(0.3, 0.62, fresh.g.add(m3.sub(0.5).mul(0.25)));
+    const fUnder = smoothstep(-0.01, 0.04, fDepth).mul(fNear);
 
     // Grass base + meadow warmth + moisture biome modulation (emerald river valleys vs sun-dried ridges).
     const G = sample2(P.xz, 0.34, 0, 0.45);
@@ -177,10 +197,18 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     Lao.assign(mix(Lao, S.ao, ts));
     Lc.mulAssign(mix(1.0, 0.55, wWet));
     Lr.assign(mix(Lr, 0.22, wWet));
-    // Wet pebbles & darkened soil along flowing riverbanks.
-    const rBank = smoothstep(0.12, 0.7, riverWet);
-    Lc.mulAssign(mix(1.0, 0.68, rBank));
-    Lr.assign(mix(Lr, 0.28, rBank));
+    // Damp soil along riverbanks (A channel), lighter than before: beds get their own look below.
+    const rBank = smoothstep(0.12, 0.7, riverWet).mul(float(1.0).sub(fUnder));
+    Lc.mulAssign(mix(1.0, 0.8, rBank));
+    Lr.assign(mix(Lr, 0.35, rBank));
+    // Sandbars: inside of bends, delta bars and pool shores (B of the freshwater splat).
+    const bar = smoothstep(0.25, 0.6, fresh.b.add(m3.sub(0.5).mul(0.35)).add(Lh.sub(0.5).mul(0.2)))
+      .mul(float(1.0).sub(smoothstep(0.22, 0.42, slope))).mul(float(1.0).sub(smoothstep(0.35, 0.6, fDepth)));
+    const barC = mix(Sc.mul(vec3(1.02, 0.98, 0.9)), Sc.mul(vec3(0.66, 0.62, 0.55)), smoothstep(-0.35, 0.0, fDepth));
+    Lc.assign(mix(Lc, barC, bar));
+    Lh.assign(mix(Lh, S.h, bar));
+    Ln.assign(mix(Ln, S.n, bar));
+    Lr.assign(mix(Lr, mix(S.r, 0.3, smoothstep(-0.3, 0.0, fDepth)), bar));
 
     const topN = normalize(vec3(Ln.x.add(Ng.x), Ng.y, Ln.y.add(Ng.z))).toVar();
     const lipN = normalize(Ng.add(vec3(0.0, 1.6, 0.0)));
@@ -229,6 +257,27 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const peakC = mix(vec3(0.42, 0.37, 0.31), vec3(0.3, 0.25, 0.2), m3).mul(float(0.7).add(dot(ry.c, vec3(0.333)).mul(0.6)));
     Lc.assign(mix(Lc, peakC, tp));
     Lr.assign(mix(Lr, 0.9, tp));
+
+    // Freshwater beds: pebbles and silt under rivers, lakes and ponds, tinted with depth; a dark wet
+    // band just above the waterline (on rock too).
+    const pc = floor(P.xz.mul(6.5));
+    const pf = fract(P.xz.mul(6.5)).sub(0.5).sub(vec2(tHash(pc.add(2.7)), tHash(pc.add(8.1))).sub(0.5).mul(0.45));
+    const ph = tHash(pc.add(4.4));
+    const peb = float(1.0).sub(smoothstep(0.24, 0.4, length(pf))).mul(step(0.25, ph));
+    const pebC = mix(vec3(0.6, 0.55, 0.46), vec3(0.36, 0.34, 0.31), tHash(pc.add(9.9))).mul(float(0.85).add(ph.mul(0.3)));
+    const silt = mix(vec3(0.5, 0.46, 0.34), vec3(0.34, 0.36, 0.26), m2);
+    const pebAmt = smoothstep(0.0, 0.5, fresh.a).mul(0.55).add(0.35).mul(float(1.0).sub(bar.mul(0.7)));
+    // Darker wet mud toward the bed's outline, so the margin past the water reads as a soaked bank.
+    const bedEdge = mix(0.5, 1.0, smoothstep(0.5, 0.9, fresh.g));
+    const bedC = mix(mix(silt, Sc.mul(0.8), bar), pebC, peb.mul(pebAmt)).mul(bedEdge);
+    // Coloured transmission (the water layer blends with scalar alpha): red dies first, so beds and
+    // submerged walls go turquoise in the shallows and teal-blue deeper down.
+    const bedTint = exp(vec3(2.4, 0.75, 0.6).mul(max(fDepth, 0.0).mul(-1.5).sub(0.04)));
+    Lc.assign(mix(Lc, mix(bedC, Lc.mul(0.5), max(cliff, tr).mul(0.85)).mul(bedTint), fUnder));
+    Lr.assign(mix(Lr, 0.32, fUnder));
+    const band = smoothstep(float(-0.3).add(n1.mul(0.12)), -0.005, fDepth).mul(float(1.0).sub(fUnder)).mul(smoothstep(0.05, 0.4, fresh.g));
+    Lc.mulAssign(mix(1.0, 0.62, band));
+    Lr.assign(mix(Lr, 0.28, band));
 
     // Cliff under-lip shadow & foot crevice.
     Lc.mulAssign(float(1.0).sub(cliff.mul(under.mul(0.35).add(foot.mul(0.3)))));

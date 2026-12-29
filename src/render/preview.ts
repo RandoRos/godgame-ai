@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createWorldView, groundY } from './worldView';
 import { createPerfProbe } from './perfHarness';
 import { PRESETS } from './settings';
+import { createRiverFixture } from './freshwaterFixture';
 import type { QualityPreset } from './settings';
 import { WATER_LEVEL } from '../sim/types';
 import type { Terrain, TribeId, WorldState } from '../sim/types';
@@ -118,19 +119,23 @@ class FakeTerrain implements Terrain {
  * Render-only preview with a fake world.
  * Query params: angle, dist, height (camera y), x, z, lookY (camera target), sunT (freeze the sun at time t),
  * tier=1..5 (frame the blue house of that tier up close), red=1 (use the red one), view=village|red (high
- * three-quarter view of a whole village), walkers=N, perf=1 (four villages, 60 houses, 240 walkers, sun frozen unless sunT is given).
+ * three-quarter view of a whole village), view=river (freshwater fixture; shot=wide|falls|lake|meander|delta), walkers=N, perf=1 (four villages, 60 houses, 240 walkers, sun frozen unless sunT is given).
  */
 export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
-  const terrain = new FakeTerrain();
+  const qs = new URLSearchParams(location.search);
+  // view=river: hand-authored freshwater test world (great river, falls, lake, pond, delta), no villages.
+  const riverView = qs.get('view') === 'river';
+  const fixture = riverView ? createRiverFixture() : null;
+  const terrain: Terrain = fixture ? fixture.terrain : new FakeTerrain();
   const world: WorldState = {
     tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
     stances: ['settle', 'settle'], banners: [null, null], winner: null,
   };
-  PREVIEW_HOUSES.forEach((s, i) => world.houses.push({ id: i * 4, tribe: s.tribe, x: s.x + 0.5, z: s.z + 0.5, level: s.level }));
+  if (fixture) world.ecology = fixture.ecology;
+  if (!riverView) PREVIEW_HOUSES.forEach((s, i) => world.houses.push({ id: i * 4, tribe: s.tribe, x: s.x + 0.5, z: s.z + 0.5, level: s.level }));
   // Walkers commute between pairs of houses of their own village (?walkers=N, default 80; perf=1 gives 240).
-  const qs = new URLSearchParams(location.search);
-  const walkerN = qs.has('walkers') ? Number(qs.get('walkers')) : PERF ? 240 : 80;
+  const walkerN = riverView ? 0 : qs.has('walkers') ? Number(qs.get('walkers')) : PERF ? 240 : 80;
   const routes: [PreviewHouse, PreviewHouse][] = [];
   for (let i = 0; i < walkerN; i++) {
     const a = PREVIEW_HOUSES[i % PREVIEW_HOUSES.length];
@@ -139,7 +144,7 @@ export function startPreview(container: HTMLElement): () => void {
     routes.push([a, b]);
     world.walkers.push({ id: 100 + i, tribe: a.tribe, x: a.x + 0.5, z: a.z + 0.5, strength: 1 + (i % 5) });
   }
-  for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 27 + dx, z: 54 + dz, tribe: 1 });
+  if (!riverView) for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 27 + dx, z: 54 + dz, tribe: 1 });
 
   let raf = 0;
   let hq = true;
@@ -164,7 +169,19 @@ export function startPreview(container: HTMLElement): () => void {
   const vo = viewName === 'red' ? villageOrigins(PERF)[1] : viewName === 'village' ? villageOrigins(PERF)[0] : undefined;
   const vy = vo ? groundY(terrain, vo[0] + 10, vo[1] + 10) : 0;
   const tierDist = [0, 2.2, 2.6, 3.4, 4.6, 6.2];
-  const cam = vo
+  // view=river&shot=wide|falls|lake|meander|delta: framed shots of the freshwater fixture (other params override).
+  const RIVER_SHOTS: Record<string, [number, number, number, number, number, number]> = {
+    // angle, dist, height, x, z, lookY
+    wide: [1.95, 30, 34, 36, 33, 2],
+    falls: [2.2, 9, 11.5, 15, 30, 4.5],
+    lake: [1.7, 10, 10, 27, 32, 3.5],
+    meander: [1.75, 11, 10.5, 39, 36, 2.6],
+    delta: [1.95, 11, 9, 54, 33, 0.8],
+  };
+  const shot = riverView ? RIVER_SHOTS[q.get('shot') ?? 'wide'] ?? RIVER_SHOTS.wide! : undefined;
+  const cam = shot
+    ? { angle: num('angle', shot[0]), dist: num('dist', shot[1]), height: num('height', shot[2]), x: num('x', shot[3]), z: num('z', shot[4]), lookY: num('lookY', shot[5]) }
+    : vo
     ? { angle: q.has('angle') ? Number(q.get('angle')) : vo[2] ? -1.9 : 1.25, dist: num('dist', 13), height: num('height', vy + 13), x: num('x', vo[0] + 10), z: num('z', vo[1] + 9.5), lookY: num('lookY', vy) }
     : {
       angle: q.has('angle') ? Number(q.get('angle')) : focus ? 0.5 : undefined,

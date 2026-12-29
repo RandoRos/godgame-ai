@@ -10,15 +10,15 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect | Caveats |
 |---|---|---|---|---|
-| Length of one tick | [`TICK_MS`](../src/main.ts#L14) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
-| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L15) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
+| Length of one tick | [`TICK_MS`](../src/main.ts#L15) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
+| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L16) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
 | Speed slider range | [`SPEED_MIN`](../src/ui/debugPanelLogic.ts#L3), [`SPEED_MAX`](../src/ui/debugPanelLogic.ts#L4), [`SPEED_SNAPS`](../src/ui/debugPanelLogic.ts#L5) | 0.1×..20× | Debug panel speed control. | `tests/debugPanel.test.ts`. The chosen speed is stored in `gg.debugPanel`. |
 | All gameplay timings | [`PACING`](../src/sim/pacing.ts#L6) | see [pacing](sim/pacing.md) | Walker speed, build and growth times, mana, AI timing. | `tests/pacing.test.ts` checks: first house < 60 s; no house above cottage after 10 min idle; castle in 4..15 min; Swamp affordable in 3..8 min, Earthquake ≥ 1.5 min later, no Flood in 10 min. |
 | Walker step time | [`walkerMoveTicks`](../src/sim/pacing.ts#L11), [`marchMoveTicks`](../src/sim/pacing.ts#L13) | 15 (1.5 s), 10 (1 s) | Ticks per tile while settling / under orders. ×0.75 on roads (min 4). | `tests/pacing.test.ts` "walkers move at most one tile per walkerMoveTicks". |
-| House upgrade times | [`upgradeTicks`](../src/sim/pacing.ts#L60) | `[0, 0, 450, 900, 1800, 2400]` | Hut 45 s, cottage 1.5 min, manor 3 min, castle 4 min. | Castle total must stay in 4..15 min for the pacing test. Woodland nearby speeds up by up to 20%. |
-| Population growth | [`growthTicks`](../src/sim/pacing.ts#L66), [`capacity`](../src/sim/pacing.ts#L64) | `[0, 600, 500, 400, 320, 250]`, `[0, 3, 5, 8, 12, 18]` | Ticks per new person; cap per tier. | Affects mana income and thus power timing tests. |
-| Mana income | [`manaPerPop`](../src/sim/pacing.ts#L74), [`manaPerWalker`](../src/sim/pacing.ts#L76) | 0.0012, 0.0002 per tick | Income per housed person / walker strength. | Pacing test windows for Swamp/Earthquake/Flood. |
-| Mana cap | [`maxMana`](../src/sim/pacing.ts#L78) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
+| House upgrade times | [`upgradeTicks`](../src/sim/pacing.ts#L77) | `[0, 0, 450, 900, 1800, 2400]` | Hut 45 s, cottage 1.5 min, manor 3 min, castle 4 min. | Castle total must stay in 4..15 min for the pacing test. Woodland nearby speeds up by up to 20%. |
+| Population growth | [`growthTicks`](../src/sim/pacing.ts#L83), [`capacity`](../src/sim/pacing.ts#L80) | `[0, 600, 500, 400, 320, 250]`, `[0, 3, 5, 8, 12, 18]` | Ticks per new person; cap per tier. | Affects mana income and thus power timing tests. |
+| Mana income | [`manaPerPop`](../src/sim/pacing.ts#L91), [`manaPerWalker`](../src/sim/pacing.ts#L93) | 0.0012, 0.0002 per tick | Income per housed person / walker strength. | Pacing test windows for Swamp/Earthquake/Flood. |
+| Mana cap | [`maxMana`](../src/sim/pacing.ts#L95) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
 
 ## Powers
 
@@ -33,22 +33,26 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L85) | 75 ticks (7.5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
-| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L87) | 1 | How fast the AI flattens. |
-| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L89), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L91) | 8 min, 12 min | No powers / no Earthquake before these. |
-| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L93), [`aiPowerChance`](../src/sim/pacing.ts#L95), [`aiManaSpareFactor`](../src/sim/pacing.ts#L97) | 3 min, 0.4, 2.5× | Consider a power every 3 min, cast with 40% if mana ≥ 2.5× cost. |
-| Attack waves | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L101), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L103), [`aiRetreatWalkers`](../src/sim/pacing.ts#L105) | 7 min, 10, 4 | When it attacks and retreats. Also needs population ≥ 85% of the player's (literal in `stanceStep`). |
-| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L99) | 9 min | From then on it flattens 5×5 yards around cottages. |
-| Which powers | [`AI_POWERS`](../src/sim/ai.ts#L22) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
+| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L102) | 75 ticks (7.5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
+| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L104) | 1 | How fast the AI flattens. |
+| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L106), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L108) | 20 min, 25 min | No powers / no Earthquake before these. |
+| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L110), [`aiPowerChance`](../src/sim/pacing.ts#L112), [`aiManaSpareFactor`](../src/sim/pacing.ts#L114) | 3 min, 0.4, 2.5× | Consider a power every 3 min, cast with 40% if mana ≥ 2.5× cost. |
+| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L122), [`aiProvokeRadius`](../src/sim/pacing.ts#L124) | 20 min, 6 tiles | No wave before 20 min unless the player provokes (attack order, capture, power near rival houses, any Flood). |
+| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L128), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L126) | 1.2×, 10 | Needs 20% more people than the player and 10 walkers out. Raise the ratio for a calmer rival. |
+| Wave size | [`musterShare`](../src/sim/pacing.ts#L45)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L144) | 25%, 12 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
+| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L138), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L146), [`aiMaxDominance`](../src/sim/pacing.ts#L134), [`aiRetreatWalkers`](../src/sim/pacing.ts#L136) | 1 min, 6 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
+| Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L47), [`raidLevelDefence`](../src/sim/pacing.ts#L49), [`captureMinStrength`](../src/sim/pacing.ts#L54) | 3, 0.5, 6 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. |
+| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L116) | 9 min | From then on it flattens 5×5 yards around cottages. |
+| Which powers | [`AI_POWERS`](../src/sim/ai.ts#L24) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
 ## House tiers
 
 | What | Where | Current | Effect |
 |---|---|---|---|
 | Number of tiers | [`HOUSE_LEVELS`](../src/sim/types.ts#L31) | 5 | Contract constant. Changing it touches every level-indexed `PACING` array, `levelFor`, render models and UI names. |
-| Land per tier | [`hutFree3x3`](../src/sim/pacing.ts#L49), [`cottageFree3x3`](../src/sim/pacing.ts#L51), [`manorFree5x5`](../src/sim/pacing.ts#L53), [`castleFree5x5`](../src/sim/pacing.ts#L55) | 7, 9, 24, 25 | Free flat tiles needed. `tests/pacing.test.ts` "houseLevelFor follows the land". |
-| Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L41), [`yardFromLevel`](../src/sim/pacing.ts#L47), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L20) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
-| Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L62) | 50 (5 s) | Grace before a house loses a level after its land changes. |
+| Land per tier | [`hutFree3x3`](../src/sim/pacing.ts#L66), [`cottageFree3x3`](../src/sim/pacing.ts#L68), [`manorFree5x5`](../src/sim/pacing.ts#L70), [`castleFree5x5`](../src/sim/pacing.ts#L72) | 7, 9, 24, 25 | Free flat tiles needed. `tests/pacing.test.ts` "houseLevelFor follows the land". |
+| Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L58), [`yardFromLevel`](../src/sim/pacing.ts#L64), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L21) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
+| Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L79) | 50 (5 s) | Grace before a house loses a level after its land changes. |
 | Names | [`HOUSE_LEVEL_NAMES`](../src/ui/debugPanelLogic.ts#L12) | Tent..Castle | Debug panel labels. |
 | Model size per tier | [`TIER_SCALE`](../src/render/models.ts#L25) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Render only. |
 
@@ -58,7 +62,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 |---|---|---|---|
 | Default map size | [`GRID_SIZE`](../src/sim/types.ts#L2) | 64 tiles | Contract constant. Prefer passing `size` to `createTerrain` in `main.ts`. Render chunking, springs, camera bounds and minimap all read `terrain.size`. The render preview's `FakeTerrain` is fixed at 64. |
 | Terrain seed | `createTerrain(size, seed)` in [`main.ts`](../src/main.ts) | default 1 | Different island. |
-| Spawn/ecology seed | `createWorld(terrain, seed)` in `main.ts` | default 1 | Start positions, springs, forest. |
+| Spawn/ecology seed | `createWorld(terrain, seed)` in `main.ts` | default 1 | Start positions, stream springs, forest. Great rivers and lakes come from the terrain seed. |
 | Tick rng seed | `mulberry32(12345)` in `main.ts` | 12345 | All per-tick randomness. |
 | Height limits | [`MIN_HEIGHT`](../src/sim/terrain.ts#L3), [`MAX_HEIGHT`](../src/sim/terrain.ts#L4) | −4, 12 | Render colour bands and vegetation thresholds assume about this range. |
 
@@ -71,10 +75,22 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L13) | 95 / 255 | Density for the timber bonus. |
 | Ecology publish cadence | [`ECO_PUBLISH_PERIOD`](../src/sim/ecology.ts#L22) | 60 ticks (6 s) | How often visible forest/road changes bump `ecoVersion` (at most 100 bumps per 10-minute game). Lower = forest and roads show up sooner in the renderer, more vegetation re-scatters. Keep it a multiple of `ECO_PERIOD`; the check runs inside `stepEcology`. Terrain-edit forest clearing ignores it. Render only: sim results don't depend on it. See [ecology](sim/ecology.md#publishing-cadence). |
 | Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L178) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
-| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L277) | 0.85×..1.35× | Growth speed from soil moisture. |
-| Springs | [`seedSprings`](../src/sim/hydrology.ts#L58) | 2..4 (3 on 64), avg height ≥ 3 | Number and spacing of rivers. |
+| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L526) | 0.85×..1.35× | Growth speed from soil moisture. |
+| Springs | [`seedSprings`](../src/sim/hydrology.ts#L127) | great springs + lake springs + 1..4 streams (1 on 64 with 2 great rivers), avg height ≥ 3 | Number and spacing of streams. |
+| Great river size | [`GREAT_RIVER_DISCHARGE`](../src/sim/hydrology.ts#L57) | 6 | Flow of each great river; `riverWidth(6)` = 3.1 tiles, and the wet footprint covers sloped banks from flow 4. |
+| Flow → width | [`riverWidth`](../src/sim/hydrology.ts#L74) | `0.6 + 0.5 × (flow − 1)`, 0.6..4 tiles | Channel width renderers draw; also sets the wet footprint. |
+| Lake springs | [`LAKE_SPRING_DISCHARGE`](../src/sim/hydrology.ts#L59) | 1.5 | Outflow stream of each off-river lake. |
+| Wetted banks | [`RIVER_BANK_TOLERANCE`](../src/sim/hydrology.ts#L61) | 0.5 levels | How far up sloped banks a wide river reaches. Higher = wider wet strips, less land. |
+| Great rivers per island | [`GREAT_RIVER_COUNT`](../src/sim/terrain.ts#L227) | 2 | 0 disables valleys. Maps under [`GREAT_RIVER_MIN_SIZE`](../src/sim/terrain.ts#L225) (48) get none. |
+| Valley depth | [`RIVER_VALLEY_DEPTH`](../src/sim/terrain.ts#L246) | 1 level | Deeper = more dramatic valleys and fewer flat tiles (2 cost about another 10% of flat land and stalled villages in tests). |
+| Valley floor width | [`RIVER_FLOOR_HALF_WIDTH`](../src/sim/terrain.ts#L242) | 2.2 tiles | Flat, buildable floodplain each side of the channel. |
+| Bank steepness | [`RIVER_BANK_RUN`](../src/sim/terrain.ts#L244) | 1.2 tiles per level | Higher = gentler, wider banks. |
+| Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L248), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L250) | 2.6, 13 tiles | Sideways swing and bend spacing. |
+| Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L252), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L254) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
+| Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L256), [`RIVER_LAKE`](../src/sim/terrain.ts#L258), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L260)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L261) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
+| Start sites | [`START_MIN_FLAT`](../src/sim/world.ts#L25), [`START_SITE_RADIUS`](../src/sim/world.ts#L20) | 35 flat tiles within 4 | Higher = roomier starts but fewer candidates. The fixed-seed pacing tests are sensitive to it (30, 38, 40, 42 and 45 each failed one of them). |
 
-Tests: `tests/ecology.test.ts`.
+Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 
 ## Graphics presets and settings
 
@@ -87,7 +103,7 @@ Tests: `tests/ecology.test.ts`.
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L76) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L78) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L641), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L643), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L645) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
-| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L37) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
+| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L44) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
 | Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L614), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L610), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L612), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L638), [`GRASS_RADIUS`](../src/render/vegetation.ts#L639) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
@@ -96,10 +112,15 @@ Tests: `tests/ecology.test.ts`.
 |---|---|---|
 | Runtime knobs | settings `waveHeight`, `waveChoppiness`, `waterClarity`, `foam`, `reflections`, `reflectionScale` | 1, 1, 0.7, 1, on, 0.5 |
 | Wave spectrum | [`makeSpectrum`](../src/render/oceanWaves.ts#L24), [`WAVE_COUNT`](../src/render/oceanWaves.ts#L4) | 12 waves, wavelengths 15..0.7 |
-| Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L109)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
-| What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L59) | small props, grass, walkers, VFX excluded |
+| Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L114)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
+| What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L64) | small props, grass, walkers, VFX excluded |
 | Water height | [`WATER_Y`](../src/render/worldView.ts#L73) | `WATER_LEVEL + 0.2` |
-| River colours | `riverShade` in [`createRiverLayer`](../src/render/rivers.ts#L201) | |
+| Freshwater colours | `shallowC` / `midC` / `deepC` in [`createFreshwater`](../src/render/freshwater.ts#L49) | `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
+| Freshwater clarity | `uAbsorb` in `createFreshwater`, scaled by `lerp(1.8, 0.6, waterClarity)` | `(2.6, 0.85, 0.7)` per unit of depth |
+| Freshwater foam | `uFoamAmt` (the `foam` setting, 0..2); fall-face share of lip/plunge churn `face × 0.75` in the `cov` term | 1; churn kept at 25% on fall faces |
+| Channel depth look | [`riverLift`](../src/render/freshwaterField.ts#L51) | `min(0.28, 0.1 + 0.03 × (flow − 1))` above the sim surface |
+| Estuary blend | [`ESTUARY_TILES`](../src/render/freshwaterField.ts#L248) | 2.5 tiles from fresh to sea |
+| Bank rocks | [`MAX_BANK_ROCKS`](../src/render/riverProps.ts#L270); density in the bank-rock block of `rebuild` in rivers.ts | 768; hash < 0.6 per side, one per 0.3-tile cell |
 
 ## Lighting and time of day
 
@@ -153,7 +174,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L95) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L193) |
-| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L123) |
+| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L124) |
 
 Drag repeat: [`createInputController`](../src/ui/brush.ts#L87) `intervalMs` default 90 ms.
 

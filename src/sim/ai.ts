@@ -1,9 +1,11 @@
 // Rival AI: simple, deterministic. Queues actions only; they apply at the start of the next tick.
 import { queueAction } from './actions';
+import { aiMemory, isProvoked } from './aiState';
 import { PACING } from './pacing';
-import { tribePopulation } from './people';
+import { isRaider, tribePopulation } from './people';
 import { POWER_COST } from './powers';
 import { hasHouse, syncIndex } from './spatial';
+import { isWaterTile } from './terrain';
 import { WATER_LEVEL, type House, type PowerId, type TribeId, type WorldState } from './types';
 
 /** tickWorld runs the AI for AI_TRIBE every AI_PERIOD ticks. */
@@ -24,7 +26,8 @@ const AI_POWERS: readonly PowerId[] = ['earthquake', 'swamp'];
 /**
  * One AI decision step for `tribe`:
  * 1. Flatten: pick one of its houses/walkers (rng) and queue up to AI_EDITS_PER_STEP tile raise/lower edits.
- * 2. Stance: after `aiAttackGraceTicks`, toggle between 'attack' (when enough walkers are ready) and 'settle'.
+ * 2. Stance: launch and end attack waves (see `stanceStep`): no wave during the grace period unless provoked,
+ *    only when clearly stronger, sized by `PACING.musterShare`, with a cooldown between waves.
  * 3. Power (only when `allowPower`): with AI_POWER_CHANCE, if mana >= AI_MANA_SPARE_FACTOR * cost, queue the
  *    first affordable power in AI_POWERS (skipping earthquake when `allowEarthquake` is false) at the
  *    opponent's densest spot.
@@ -57,27 +60,112 @@ export function aiMayCastEarthquake(tick: number): boolean {
   return tick >= PACING.aiEarthquakeGraceTicks;
 }
 
+/** True when `tribe` may launch a wave at the current tick: grace over (or provoked) and cooldown over. */
+export function aiMayAttack(world: WorldState, tribe: TribeId): boolean {
+  if (world.tick < PACING.aiAttackGraceTicks && !isProvoked(world, tribe)) return false;
+  return world.tick >= aiMemory(world).cooldownUntil[tribe];
+}
+
+/**
+ * How clearly `tribe` outnumbers its opponent, in units of `aiAttackStrengthRatio`: population ratio / that
+ * ratio, clamped to [0, aiMaxDominance]. >= 1 means strong enough to attack. Waves last up to
+ * aiWaveMaxTicks x dominance and the cooldown after them is aiWaveCooldownTicks / dominance, so a much
+ * stronger rival presses harder and a weakened player is eventually overrun.
+ */
+export function aiDominance(world: WorldState, tribe: TribeId): number {
+  const mine = tribePopulation(world, tribe);
+  const theirs = tribePopulation(world, tribe === 0 ? 1 : 0);
+  if (theirs <= 0) return mine > 0 ? PACING.aiMaxDominance : 0;
+  return Math.min(PACING.aiMaxDominance, mine / theirs / PACING.aiAttackStrengthRatio);
+}
+
+/**
+ * Attack waves: settle -> attack when `aiMayAttack`, at least `aiAttackMinWalkers` walkers are out and the
+ * tribe's population is at least `aiAttackStrengthRatio` x the opponent's. The banner and the stance are
+ * queued back to back (an atomic order) on a land tile from `attackTarget`. Houses then muster only up to
+ * `PACING.musterShare` of the tribe's people. The wave ends (clear banner, settle, start the cooldown) when
+ * its raiders drop to `aiRetreatWalkers` or it has lasted `aiWaveMaxTicks` x `aiDominance`; the cooldown is
+ * `aiWaveCooldownTicks` / `aiDominance`.
+ */
 function stanceStep(world: WorldState, tribe: TribeId): void {
-  if (world.tick < PACING.aiAttackGraceTicks) return;
-  const opponent: TribeId = tribe === 0 ? 1 : 0;
+  const mem = aiMemory(world);
   let myWalkers = 0;
   for (const w of world.walkers) if (w.tribe === tribe) myWalkers++;
   const cur = world.stances[tribe];
-  if (cur !== 'attack' && myWalkers >= PACING.aiAttackMinWalkers && tribePopulation(world, tribe) >= tribePopulation(world, opponent) * 0.85) {
-    const target = densestSpot(world, opponent);
-    if (target) {
-      queueAction(world, { kind: 'placeBanner', tribe, x: Math.floor(target[0]), z: Math.floor(target[1]) });
-    }
+  if (cur !== 'attack') {
+    mem.waveStart[tribe] = -1;
+    mem.waveDominance[tribe] = -1;
+    if (!aiMayAttack(world, tribe) || myWalkers < PACING.aiAttackMinWalkers) return;
+    if (aiDominance(world, tribe) < 1) return;
+    const target = attackTarget(world, tribe);
+    if (!target) return;
+    queueAction(world, { kind: 'placeBanner', tribe, x: target[0], z: target[1] });
     queueAction(world, { kind: 'setStance', tribe, stance: 'attack' });
-  } else if (cur === 'attack' && myWalkers <= PACING.aiRetreatWalkers) {
+    mem.waveStart[tribe] = world.tick;
+    mem.waveDominance[tribe] = aiDominance(world, tribe);
+    return;
+  }
+  if (mem.waveStart[tribe] < 0) { // attack set from outside (tests, cloned world)
+    mem.waveStart[tribe] = world.tick;
+    mem.waveDominance[tribe] = aiDominance(world, tribe);
+  }
+  // Fighters of the wave: raiders when only part of the tribe goes to war, otherwise every walker.
+  let fighters = 0;
+  const partial = PACING.musterShare[tribe]! < 1;
+  for (const w of world.walkers) if (w.tribe === tribe && (!partial || isRaider(w))) fighters++;
+  const age = world.tick - mem.waveStart[tribe];
+  // Houses need a moment to muster the first raiders, so the fighter count is checked from the second step on.
+  const beaten = fighters <= PACING.aiRetreatWalkers && (!partial || age >= 2 * PACING.aiPeriod);
+  // The wave's length is fixed by the dominance at launch: a player bleeding during the wave doesn't prolong it.
+  if (beaten || age >= PACING.aiWaveMaxTicks * Math.max(1, mem.waveDominance[tribe])) {
+    const d = aiDominance(world, tribe);
     queueAction(world, { kind: 'clearBanner', tribe });
     queueAction(world, { kind: 'setStance', tribe, stance: 'settle' });
-  } else if (cur === 'attack' && world.banners[tribe] === null) {
-    const target = densestSpot(world, opponent);
-    if (target) {
-      queueAction(world, { kind: 'placeBanner', tribe, x: Math.floor(target[0]), z: Math.floor(target[1]) });
+    mem.waveStart[tribe] = -1;
+    mem.waveDominance[tribe] = -1;
+    mem.cooldownUntil[tribe] = world.tick + Math.round(PACING.aiWaveCooldownTicks / Math.max(1, d));
+  } else if (world.banners[tribe] === null) {
+    const target = attackTarget(world, tribe);
+    if (target) queueAction(world, { kind: 'placeBanner', tribe, x: target[0], z: target[1] });
+  }
+}
+
+/**
+ * Banner tile for an attack wave: the opponent's house nearest to the centroid of `tribe`'s houses (its
+ * frontier, so waves erode the border instead of striking the heart), falling back to `densestSpot` when
+ * `tribe` has no houses or the opponent none. The tile is always on the grid and not water, so the atomic
+ * banner + stance order is never dropped; null when no such tile exists within 3 tiles of the pick.
+ */
+export function attackTarget(world: WorldState, tribe: TribeId): [number, number] | null {
+  const opponent: TribeId = tribe === 0 ? 1 : 0;
+  let sx = 0, sz = 0, n = 0;
+  for (const h of world.houses) if (h.tribe === tribe) { sx += h.x; sz += h.z; n++; }
+  let pick: [number, number] | null = null;
+  if (n > 0) {
+    const cx = sx / n, cz = sz / n;
+    let best = Infinity;
+    for (const h of world.houses) {
+      if (h.tribe !== opponent) continue;
+      const d = (h.x - cx) ** 2 + (h.z - cz) ** 2;
+      if (d < best) { best = d; pick = [h.x, h.z]; }
     }
   }
+  pick ??= densestSpot(world, opponent);
+  if (!pick) return null;
+  return nearestLandTile(world, Math.floor(pick[0]), Math.floor(pick[1]), 3);
+}
+
+/** The on-grid non-water tile nearest (rings of growing Chebyshev radius, row-major within a ring) to (tx, tz). */
+function nearestLandTile(world: WorldState, tx: number, tz: number, maxR: number): [number, number] | null {
+  const size = world.terrain.size;
+  for (let r = 0; r <= maxR; r++)
+    for (let z = tz - r; z <= tz + r; z++)
+      for (let x = tx - r; x <= tx + r; x++) {
+        if (Math.max(Math.abs(x - tx), Math.abs(z - tz)) !== r) continue;
+        if (x < 0 || z < 0 || x >= size || z >= size) continue;
+        if (!isWaterTile(world.terrain, x, z)) return [x, z];
+      }
+  return null;
 }
 
 function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void {

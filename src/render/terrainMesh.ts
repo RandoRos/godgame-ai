@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { House, Terrain, WorldEcology } from '../sim/types';
+import { buildFreshField, computeSandbars, writeFreshSplat } from './freshwaterField';
 
 /**
  * High-resolution terrain surface.
@@ -255,6 +256,11 @@ export interface TerrainRenderer {
 export interface TerrainMeshUniforms {
   /** RGBA8 texture, one texel per tile: R = trampled ground, G = soil moisture, B = road wear, A = river bank wetness. */
   uSettle: { value: THREE.Texture };
+  /**
+   * RGBA half-float texture, one texel per tile (freshwater banks and beds, see freshwaterField.ts):
+   * R = water surface height, G = wet mask, B = sandbar, A = flow speed.
+   */
+  uFresh?: { value: THREE.Texture };
   uSize: { value: number };
 }
 
@@ -307,7 +313,10 @@ export function writeEcologySplat(
 export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => THREE.Material): TerrainRenderer {
   let settleData = new Uint8Array([0, 90, 0, 0]);
   let settleTex = new THREE.DataTexture(settleData, 1, 1, THREE.RGBAFormat);
-  const uniforms: TerrainMeshUniforms = { uSettle: { value: settleTex }, uSize: { value: 1 } };
+  let freshData = new Uint16Array([THREE.DataUtils.toHalfFloat(-50), 0, 0, 0]);
+  let freshF = new Float32Array(4);
+  let freshTex = new THREE.DataTexture(freshData, 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  const uniforms: TerrainMeshUniforms = { uSettle: { value: settleTex }, uFresh: { value: freshTex }, uSize: { value: 1 } };
   const geo0 = new THREE.BufferGeometry();
   const surfaceMat = makeMaterial(uniforms);
   // The proxy keeps the old single-mesh API (picking, bounds); chunks below do the drawing.
@@ -363,6 +372,17 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     settleTex.minFilter = THREE.LinearFilter;
     settleTex.needsUpdate = true;
     uniforms.uSettle.value = settleTex;
+    freshF = new Float32Array(s * s * 4);
+    freshData = new Uint16Array(s * s * 4);
+    for (let i = 0; i < s * s; i++) freshData[i * 4] = THREE.DataUtils.toHalfFloat(-50);
+    freshTex.dispose();
+    freshTex = new THREE.DataTexture(freshData, s, s, THREE.RGBAFormat, THREE.HalfFloatType);
+    freshTex.magFilter = THREE.LinearFilter;
+    freshTex.minFilter = THREE.LinearFilter;
+    freshTex.wrapS = freshTex.wrapT = THREE.ClampToEdgeWrapping;
+    freshTex.generateMipmaps = false;
+    freshTex.needsUpdate = true;
+    uniforms.uFresh!.value = freshTex;
     houseKey = -1;
     ecoHydroVer = -1;
     ecoVer = -1;
@@ -694,11 +714,21 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
   let ecoHydroVer = -1;
   let ecoVer = -1;
   /**
-   * Ground splat from ecology: G = moisture, A = river wetness (hydrology), B = road wear (ecology).
+   * Ground splat from ecology: G = moisture, A = river wetness (hydrology), B = road wear (ecology),
+   * plus the freshwater splat (`uFresh`) on hydrology changes.
    * Only the channels whose source version changed are rewritten, and the texture is re-uploaded
    * only if a byte actually changed. (three r188's WebGPU backend ignores Texture.updateRanges, so
    * a changed texture is uploaded whole; at 64x64 RGBA that is 16 KB.)
    */
+  /** Freshwater bank / bed splat from the hydrology (surface heights, wet mask, sandbars, flow speed). */
+  function writeFresh(eco: WorldEcology, terrain: Terrain): void {
+    const field = buildFreshField(terrain, eco);
+    const bars = computeSandbars(terrain, field, eco.flowDir, eco.flow);
+    writeFreshSplat(freshF, terrain, field, bars, eco.flow);
+    for (let i = 0; i < freshF.length; i++) freshData[i] = THREE.DataUtils.toHalfFloat(freshF[i]!);
+    freshTex.needsUpdate = true;
+  }
+
   function setEcology(eco: WorldEcology | undefined): void {
     if (!eco || eco.size !== size) return;
     const hydro = eco.hydroVersion !== ecoHydroVer;
@@ -707,6 +737,7 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     ecoHydroVer = eco.hydroVersion;
     ecoVer = eco.ecoVersion;
     if (writeEcologySplat(settleData, size, eco, hydro, roadsChanged)) settleTex.needsUpdate = true;
+    if (hydro && terrainRef) writeFresh(eco, terrainRef);
   }
 
   function update(terrain: Terrain): boolean {
@@ -796,6 +827,7 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     (mesh.material as THREE.Material).dispose();
     surfaceMat.dispose();
     settleTex.dispose();
+    freshTex.dispose();
   }
 
   return { mesh, material: surfaceMat, update, updateLod, setForceLod, lodStats, setHouses, setEcology, dispose };

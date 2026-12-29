@@ -34,7 +34,7 @@ There is also an interactive page, [`docs.html`](../docs.html), that imports the
      [input logic](ui/input-logic.md), [power bar](ui/power-bar.md), [command bar](ui/command-bar.md),
      [HUD](ui/hud.md), [minimap](ui/minimap.md), [alerts](ui/alerts.md), [game over](ui/game-over.md),
      [cursor](ui/cursor.md), [theme and icons](ui/theme-and-icons.md), [debug panel](ui/debug-panel.md),
-     [settings panel](ui/settings-panel.md).
+     [settings panel](ui/settings-panel.md), [loading screen](ui/loading-screen.md).
 4. [Technologies and workflow](technologies.md) and the [glossary](glossary.md).
 
 Project rules (module boundaries, determinism, workflow) live in [`AGENTS.md`](../AGENTS.md).
@@ -107,11 +107,11 @@ Pages served by the dev server:
 | Page | Entry | Purpose |
 |---|---|---|
 | `/` (`index.html`) | [`src/main.ts`](../src/main.ts) | The game. |
-| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L123) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
+| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L124) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
 | `/ui-preview.html` | [`src/ui/previewMain.ts`](../src/ui/previewMain.ts) | Real sim world with every HUD widget, for screenshots. |
 | `/docs.html` | [`src/docs/main.ts`](../src/docs/main.ts) | Interactive live reference (no three.js, no game). |
 
-`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L123):
+`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L124):
 
 | Param | Effect |
 |---|---|
@@ -119,6 +119,8 @@ Pages served by the dev server:
 | `sunT` | Freeze the animated sun at time `t` seconds. |
 | `tier=1..5` | Frame the blue house of that tier up close. Add `red=1` for the red one. |
 | `view=village` / `view=red` | High three-quarter view over the blue / red village. |
+| `view=river` | The freshwater fixture map ([rivers](render/rivers.md#fixture-and-preview)) instead of the village world. |
+| `shot=wide\|falls\|lake\|meander\|delta` | With `view=river`: framed camera on the whole map, the tiered cascade, the lake, the meander or the braided delta. Camera params override it. |
 | `walkers=N` | Number of preview walkers (default 80, 240 with `perf=1`). |
 | `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). The sun is frozen at `t = 0` unless `sunT` is given. |
 | `q=low\|medium\|high\|ultra` | Apply a render preset. |

@@ -2,6 +2,7 @@
 // population up to a level-based capacity and release a walker only when full; houses upgrade one level at
 // a time while the flat land around them supports a higher level, and downgrade when that land is disturbed.
 // Pure TS, deterministic given the rng passed in. Tile (tx,tz) = (floor(x), floor(z)); walkers sit at tile centres.
+import { type AiMemory, aiMemory, noteProvocation } from './aiState';
 import { isRoadTile, recordRoadStep, timberMultiplier } from './ecology';
 import { emitEvent } from './events';
 import { fertilityMultiplier, isRiverTile } from './hydrology';
@@ -11,7 +12,7 @@ import {
   removeMarks, removeSwampTile, setYards, syncIndex,
 } from './spatial';
 import { isWaterTile } from './terrain';
-import type { House, Swamp, TribeId, Walker, WorldState } from './types';
+import type { House, Swamp, TribeId, TribeStance, Walker, WorldState } from './types';
 
 export { MAX_HOUSE_LEVEL } from './pacing';
 export const MAX_STRENGTH = PACING.maxStrength;
@@ -65,6 +66,64 @@ export function tribePopulation(world: WorldState, tribe: TribeId): number {
   for (const w of world.walkers) if (w.tribe === tribe) n += w.strength;
   return n;
 }
+
+/**
+ * Sim-private walker state, stored as an extra field on Walker objects like HouseState. `raider` marks a
+ * fighter mustered under an Attack order by a tribe whose `PACING.musterShare` is below 1 (the rival).
+ * For such a tribe only raiders follow the Attack order; its other walkers keep settling.
+ */
+interface WalkerState extends Walker {
+  raider?: boolean;
+}
+
+/** True when `w` is a raider of the current attack wave (see WalkerState). */
+export function isRaider(w: Walker): boolean {
+  return (w as WalkerState).raider === true;
+}
+
+/** True when `tribe` sends only part of its people to war (PACING.musterShare < 1). */
+const partialWaves = (tribe: TribeId) => PACING.musterShare[tribe]! < 1;
+
+/** The stance walker `w` acts on: its tribe's stance, except non-raiders of a partial-wave tribe settle. */
+function stanceOf(world: WorldState, w: Walker): TribeStance {
+  const s = world.stances[w.tribe];
+  return s === 'attack' && partialWaves(w.tribe) && !isRaider(w) ? 'settle' : s;
+}
+
+/**
+ * Under an Attack order, a partial-wave tribe drafts a fixed budget per wave: musterShare of its people (taken
+ * when the first raiders are drafted) and at most aiWaveMaxRaiders walkers, counted over the whole wave.
+ * Walkers already out are called up first (array order); houses muster the rest. Fallen raiders are not
+ * replaced, so a wave that loses its raiders ends instead of draining the tribe. The draft resets when the
+ * tribe leaves 'attack'.
+ */
+function recruitRaiders(world: WorldState): void {
+  const mem = aiMemory(world);
+  for (const tribe of [0, 1] as const) {
+    if (world.stances[tribe] !== 'attack' || !partialWaves(tribe)) {
+      mem.draftBudget[tribe] = -1; mem.draftStrength[tribe] = 0; mem.draftCount[tribe] = 0;
+      continue;
+    }
+    if (mem.draftBudget[tribe] < 0) {
+      mem.draftBudget[tribe] = PACING.musterShare[tribe]! * tribePopulation(world, tribe);
+      mem.draftStrength[tribe] = 0; mem.draftCount[tribe] = 0;
+      for (const w of world.walkers) if (w.tribe === tribe && isRaider(w)) { mem.draftCount[tribe]++; mem.draftStrength[tribe] += w.strength; }
+    }
+    for (const w of world.walkers) {
+      if (!mayDraft(mem, tribe)) break;
+      if (w.tribe !== tribe || isRaider(w)) continue;
+      (w as WalkerState).raider = true;
+      mem.draftCount[tribe]++; mem.draftStrength[tribe] += w.strength;
+    }
+  }
+}
+
+/** True while the current wave of `tribe` may draft another walker (see recruitRaiders). */
+const mayDraft = (mem: AiMemory, tribe: TribeId) =>
+  mem.draftCount[tribe] < PACING.aiWaveMaxRaiders && mem.draftStrength[tribe] < mem.draftBudget[tribe];
+
+/** Walkers that start fights: those under a Gather or Attack order. Settlers only defend themselves. */
+const isFighting = (world: WorldState, w: Walker) => stanceOf(world, w) !== 'settle';
 
 const clampLevel = (l: number) => Math.min(MAX_HOUSE_LEVEL, Math.max(1, Math.round(l) || 1));
 
@@ -257,10 +316,11 @@ export function combatPower(strength: number, dh: number): number {
  * or -1 when the walker should hold position (engaged in combat/raid or rallied at banner).
  */
 function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): number {
-  const stance = world.stances[w.tribe];
+  const stance = stanceOf(world, w);
   const banner = world.banners[w.tribe];
   if (stance === 'settle') {
-    if (!banner) return 0;
+    // Settlers left at home during a partial wave ignore the attack banner (it is not a settle rally point).
+    if (!banner || world.stances[w.tribe] !== 'settle') return 0;
     targetScratch[0] = banner.x;
     targetScratch[1] = banner.z;
     return 0.9;
@@ -328,7 +388,7 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
 function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number, rng: () => number): number {
   const pull = stanceGoal(world, w, tx, tz);
   if (pull < 0) return -1;
-  const stance = world.stances[w.tribe];
+  const stance = stanceOf(world, w);
   const noiseScale = stance === 'settle' ? 1.5 : 0.45;
   const curDist = pull > 0 ? Math.abs(targetScratch[0]! - tx) + Math.abs(targetScratch[1]! - tz) : 0;
   const curH = stance === 'attack' ? world.terrain.heightAt(tx, tz) : 0;
@@ -363,15 +423,17 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
 }
 
 /** Release `strength` people from a house as one walker on its tile (they step off on their next move). */
-function release(world: WorldState, h: HouseState, strength: number): void {
+function release(world: WorldState, h: HouseState, strength: number, raider = false): void {
   h.pop -= strength;
   const w = addWalker(world, h.tribe, Math.floor(h.x), Math.floor(h.z), strength);
+  if (raider) (w as WalkerState).raider = true;
   emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'release' });
 }
 
 /** Advance all people by one tick. */
 export function stepPeople(world: WorldState, rng: () => number): void {
   removeInvalidHouses(world); // also syncs the spatial index
+  recruitRaiders(world);
   const ix = peekIndex(world);
   beginFlatPass(ix); // terrain is fixed for the rest of this call
   claimYards(world, ix);
@@ -390,7 +452,9 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       continue;
     } // drown
     if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
-    if (world.stances[w.tribe] === 'settle' && canSettle(world, ix, tx, tz)) {
+    const stance = stanceOf(world, w);
+    if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
+    if (stance === 'settle' && canSettle(world, ix, tx, tz)) {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
       if (rng() >= PACING.settleChance) continue;
       const pop = Math.min(w.strength, houseCapacity(1));
@@ -402,7 +466,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
-    const baseMovePeriod = world.stances[w.tribe] === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    const baseMovePeriod = stance === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
     const movePeriod = isRoadTile(world, tx, tz) ? Math.max(4, Math.round(baseMovePeriod * 0.75)) : baseMovePeriod;
     if ((world.tick + w.id) % movePeriod !== 0) continue;
     const d = chooseStep(world, ix, w, tx, tz, rng);
@@ -427,7 +491,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (t < 0) continue; // unreachable: off-grid walkers drowned in step 1
     const slot = w.tribe * tiles + t;
     const other = ix.mergeGen[slot] === gen ? walkers[ix.mergeSlot[slot]!]! : undefined;
-    const chance = world.stances[w.tribe] === 'gather' ? PACING.gatherMergeChance : PACING.mergeChance;
+    const chance = stanceOf(world, w) === 'gather' ? PACING.gatherMergeChance : PACING.mergeChance;
     if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < chance) {
       other.strength += w.strength;
       merged[i] = 1; anyMerged = true;
@@ -447,8 +511,23 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   }
 
   // 3. Houses: upgrade/downgrade toward what the land supports, grow, release walkers when full.
+  // Muster accounting. Under an Attack order a partial-wave tribe drafts against its wave budget (see
+  // recruitRaiders); otherwise every walker out counts against musterMaxWalkers and musterShare.
   let out0 = 0, out1 = 0;
-  for (const w of walkers) if (w.tribe === 0) out0++; else out1++;
+  const fighters: [number, number] = [0, 0];
+  const fighterStrength: [number, number] = [0, 0];
+  const people: [number, number] = [0, 0];
+  for (const w of walkers) {
+    if (w.tribe === 0) out0++; else out1++;
+    people[w.tribe] += w.strength;
+    fighters[w.tribe]++; fighterStrength[w.tribe] += w.strength;
+  }
+  for (const house of world.houses) people[house.tribe] += housePopulation(house);
+  const mem = aiMemory(world);
+  const drafting = (tribe: TribeId) => partialWaves(tribe) && world.stances[tribe] === 'attack';
+  const mayMuster = (tribe: TribeId) => drafting(tribe)
+    ? mayDraft(mem, tribe)
+    : fighters[tribe] < PACING.musterMaxWalkers && fighterStrength[tribe] < PACING.musterShare[tribe]! * people[tribe];
   const walkersOut: [number, number] = [out0, out1];
   for (const house of world.houses) {
     const h = state(house);
@@ -488,13 +567,19 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     } else if (
       world.stances[h.tribe] !== 'settle' &&
       Math.floor(h.pop) >= 2 &&
-      walkersOut[h.tribe] < PACING.musterMaxWalkers &&
-      (world.tick + h.id) % PACING.musterPeriodTicks === 0
+      walkersOut[h.tribe] < PACING.maxWalkersPerTribe &&
+      (world.tick + h.id) % PACING.musterPeriodTicks === 0 &&
+      mayMuster(h.tribe)
     ) {
-      // Under Gather/Attack orders, populated houses muster fighters while keeping >= 1 caretaker at home.
+      // Under Gather/Attack orders, populated houses muster fighters while keeping >= 1 caretaker at home,
+      // until the tribe's walkers carry musterShare of its people, or (partial waves) the wave budget is drafted.
       const send = Math.min(MAX_STRENGTH, Math.max(1, Math.floor((Math.floor(h.pop) - 1) / 2)));
-      release(world, h, send);
+      const raider = drafting(h.tribe);
+      release(world, h, send, raider);
       walkersOut[h.tribe]++;
+      fighters[h.tribe]++;
+      fighterStrength[h.tribe] += send;
+      if (raider) { mem.draftCount[h.tribe]++; mem.draftStrength[h.tribe] += send; }
     }
   }
 }
@@ -504,7 +589,10 @@ const tileIndexOf = (ix: SimIndex, w: Walker) => {
   return tx < 0 || tz < 0 || tx >= ix.size || tz >= ix.size ? -1 : tz * ix.size + tx;
 };
 
-/** Resolve melee clashes between opposing walkers within Manhattan distance 1 (same or adjacent tile). */
+/**
+ * Resolve melee clashes between opposing walkers within Manhattan distance 1 (same or adjacent tile). A clash
+ * needs at least one walker under a Gather or Attack order (`isFighting`); two settlers never fight.
+ */
 function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
   const n = walkers.length;
@@ -529,6 +617,7 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
       if (b.tribe !== 1) continue;
       const bx = Math.floor(b.x), bz = Math.floor(b.z);
       if (Math.abs(ax - bx) + Math.abs(az - bz) > 1) continue;
+      if (!isFighting(world, a) && !isFighting(world, b)) continue; // settlers pass each other in peace
       fought[i] = 1;
       fought[j] = 1;
       const hA = world.terrain.heightAt(ax, az);
@@ -557,7 +646,21 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
   if (anyDead) compactMarked(walkers, dead);
 }
 
-/** Resolve raids by walkers standing orthogonally adjacent to an enemy house; empty houses are captured. */
+/** Total strength of `tribe`'s attacking walkers standing orthogonally adjacent to house tile (hx, hz). */
+function siegeStrength(world: WorldState, tribe: TribeId, hx: number, hz: number): number {
+  let s = 0;
+  for (const w of world.walkers) {
+    if (w.tribe !== tribe || w.strength <= 0 || stanceOf(world, w) !== 'attack') continue;
+    const dx = Math.abs(Math.floor(w.x) - hx), dz = Math.abs(Math.floor(w.z) - hz);
+    if (dx + dz === 1) s += w.strength;
+  }
+  return s;
+}
+
+/**
+ * Resolve raids by walkers under an Attack order (raiders, for a partial-wave tribe) standing orthogonally
+ * adjacent to an enemy house; empty houses are captured. Settlers never raid.
+ */
 function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
   const n = walkers.length;
@@ -565,6 +668,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
   let anyDead = false;
   for (let i = 0; i < n; i++) {
     const w = walkers[i]!;
+    if (stanceOf(world, w) !== 'attack') continue; // only walkers under an Attack order raid houses
     const wx = Math.floor(w.x), wz = Math.floor(w.z);
     for (let d = 0; d < DIRS.length; d++) {
       const nx = wx + DIRS[d]![0], nz = wz + DIRS[d]![1];
@@ -577,12 +681,15 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
       const hs = state(target);
       const dh = world.terrain.heightAt(wx, wz) - world.terrain.heightAt(nx, nz);
       const attPow = combatPower(w.strength, dh);
-      const garBase = Math.max(1, housePopulation(target)) * (1 + 0.15 * (target.level - 1));
+      const garBase = Math.max(PACING.raidMinGarrison, housePopulation(target)) * (1 + PACING.raidLevelDefence * (target.level - 1));
       const garPow = combatPower(garBase, -dh);
       if (rng() * (attPow + garPow) < attPow) {
-        hs.pop = Math.max(0, hs.pop - 1);
+        // The last defender only falls (and the house is captured) to a siege of captureMinStrength people.
+        const lastStand = hs.pop - 1 < 1 && siegeStrength(world, w.tribe, nx, nz) < PACING.captureMinStrength;
+        hs.pop = lastStand ? 1 : Math.max(0, hs.pop - 1);
         if (hs.pop < 1) {
           const fromTribe = target.tribe;
+          noteProvocation(world, fromTribe);
           target.tribe = w.tribe;
           hs.pop = 1;
           hs.build = 0;

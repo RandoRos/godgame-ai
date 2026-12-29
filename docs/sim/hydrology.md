@@ -1,60 +1,115 @@
 # Hydrology (`src/sim/hydrology.ts`)
 
-**Purpose.** Highland springs, rivers that flow downhill, small highland pools, and soil moisture.
-Moisture makes houses grow faster ([`fertilityMultiplier`](../../src/sim/hydrology.ts#L277)), and river tiles block settling.
-Pure and deterministic.
+**Purpose.** Springs, rivers that flow downhill, lakes that fill to their spill height, wide great-river channels,
+delta mouths, freshwater surface heights, and soil moisture. Moisture makes houses grow faster
+([`fertilityMultiplier`](../../src/sim/hydrology.ts#L526)), and river tiles block settling. Pure and deterministic.
 
 ## Data
 
-Stored in `world.ecology` ([`WorldEcology`](../../src/sim/types.ts#L77)), arrays of `size × size` tiles, index `z * size + x`:
+Stored in `world.ecology` ([`WorldEcology`](../../src/sim/types.ts#L82)), arrays of `size × size` tiles, index `z * size + x`:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `springs` | `Spring[]` | Spring tiles. |
-| `flow` | `Float32Array` | Water discharge per tile (0 = dry). |
-| `flowDir` | `Int8Array` | Downstream direction 0..7 into [`FLOW_DIRS`](../../src/sim/hydrology.ts#L8), or −1. |
+| `springs` | `Spring[]` | Spring tiles. `discharge` (default 1) is the water each spring adds; great rivers use [`GREAT_RIVER_DISCHARGE`](../../src/sim/hydrology.ts#L57) (6). |
+| `flow` | `Float32Array` | Water discharge per tile (0 = dry). Sums the discharge of every spring upstream. |
+| `flowDir` | `Int8Array` | Downstream direction 0..7 into [`FLOW_DIRS`](../../src/sim/hydrology.ts#L9), or −1 for lake tiles (and map-border tiles that drain off the edge). |
+| `waterSurface` | `Float32Array` | Absolute freshwater surface height per tile, NaN where dry. Never rises along `flowDir`; every lake has one flat level. |
 | `moisture` | `Float32Array` | Soil moisture/fertility in [0, 1]. |
 | `hydroVersion` | number | Bumped on every recompute. Render rebuilds rivers and vegetation when it changes. |
+
+Sea tiles ([`isWaterTile`](../../src/sim/terrain.ts#L68)) are never freshwater: `flow` 0, `waterSurface` NaN.
 
 ## Exports
 
 | Symbol | Signature | What it does |
 |---|---|---|
-| [`createEmptyEcology`](../../src/sim/hydrology.ts#L37) | `(size) => WorldEcology` | Zeroed arrays, `flowDir` −1. |
-| [`seedSprings`](../../src/sim/hydrology.ts#L58) | `(terrain, rng) => Spring[]` | Picks springs (rules below). |
-| [`recomputeHydrology`](../../src/sim/hydrology.ts#L147) | `(world, emit = false)` | Re-traces rivers and moisture; emits `riversUpdated` if `emit`. |
-| [`fertilityMultiplier`](../../src/sim/hydrology.ts#L277) | `(world, tx, tz) => number` | 0.85 at moisture 0, 1.0 at 0.35, up to 1.35 at 1.0. Multiplies house growth. 1 without ecology. |
-| [`isRiverTile`](../../src/sim/hydrology.ts#L288) | `(world, tx, tz) => boolean` | `flow > 0`. Walkers can't settle on river tiles. |
-| [`tileAvgHeight`](../../src/sim/hydrology.ts#L20), [`tileSlope`](../../src/sim/hydrology.ts#L28) | `(terrain, tx, tz) => number` | Average of the 4 corners; max − min. |
-| [`FLOW_DIRS`](../../src/sim/hydrology.ts#L8) | 8 × `[dx, dz, dist]` | Clockwise from +X. |
+| [`createEmptyEcology`](../../src/sim/hydrology.ts#L38) | `(size) => WorldEcology` | Zeroed arrays, `flowDir` −1, `waterSurface` NaN. |
+| [`seedSprings`](../../src/sim/hydrology.ts#L127) | `(terrain, rng) => Spring[]` | Feature springs, then mountain streams (rules below). |
+| [`featureSprings`](../../src/sim/hydrology.ts#L89) | `(terrain) => Spring[]` | Great springs at carved valley heads and one spring per off-river lake, from [`terrainFeatures`](terrain.md#great-rivers-and-lakes). No rng. |
+| [`featureWaterMask`](../../src/sim/hydrology.ts#L106) | `(terrain) => Uint8Array \| null` | Tiles the feature springs wet. `createWorld` uses it to keep start sites out of river beds. |
+| [`recomputeHydrology`](../../src/sim/hydrology.ts#L450) | `(world, emit = false)` | Re-routes rivers, lakes, `waterSurface` and moisture; emits `riversUpdated` if `emit`. |
+| [`riverWidth`](../../src/sim/hydrology.ts#L74) | `(flow) => number` | Channel width in tiles for a flow (below). Renderers should use this mapping. |
+| [`riverWidthAt`](../../src/sim/hydrology.ts#L80) | `(eco, tx, tz) => number` | `riverWidth` of a tile's flow; 0 off the map or without ecology. |
+| [`fertilityMultiplier`](../../src/sim/hydrology.ts#L526) | `(world, tx, tz) => number` | 0.85 at moisture 0, 1.0 at 0.35, up to 1.35 at 1.0. Multiplies house growth. 1 without ecology. |
+| [`isRiverTile`](../../src/sim/hydrology.ts#L537) | `(world, tx, tz) => boolean` | `flow > 0` (rivers, banks, lakes). Walkers can't settle on river tiles. They can walk on them. |
+| [`tileAvgHeight`](../../src/sim/hydrology.ts#L21), [`tileSlope`](../../src/sim/hydrology.ts#L29) | `(terrain, tx, tz) => number` | Average of the 4 corners; max − min. |
+| [`FLOW_DIRS`](../../src/sim/hydrology.ts#L9) | 8 × `[dx, dz, dist]` | Clockwise from +X. |
+
+Tunables (see also [tuning](../tuning.md#ecology-and-hydrology)):
+
+| Constant | Value | Meaning |
+|---|---|---|
+| [`GREAT_RIVER_DISCHARGE`](../../src/sim/hydrology.ts#L57) | 6 | Discharge of each great spring (`riverWidth` 3.1 tiles). |
+| [`LAKE_SPRING_DISCHARGE`](../../src/sim/hydrology.ts#L59) | 1.5 | Discharge of the spring in each off-river lake; its outflow is a stream. |
+| [`RIVER_BANK_TOLERANCE`](../../src/sim/hydrology.ts#L61) | 0.5 | A wide channel wets sloped neighbours at most this much higher than its water. |
+| [`RIVER_BANK_FLOW_SHARE`](../../src/sim/hydrology.ts#L63) | 0.5 | Flow on a wetted bank tile, as a fraction of its channel tile's flow. |
+| [`RIVER_MAX_WIDTH`](../../src/sim/hydrology.ts#L65) | 4 | Cap of `riverWidth`. |
 
 ## Springs (`seedSprings`)
 
-Candidates: land tiles at least `min(5, floor(size / 6))` from the edge with average height ≥ 3.0, sorted highest first
-(rng breaks ties). Target count `clamp(round(size / 20), 2, 4)` (3 on a 64 map), at least `max(8, floor(size / 5))`
-tiles apart. Flat or low maps may get fewer or none.
+1. `featureSprings`: one great spring (discharge 6) at each carved river source, one discharge-1.5 spring at the
+   centre of each off-river lake. None on terrains without features (small maps, test fakes).
+2. Mountain streams (discharge 1). Candidates: land tiles at least `min(5, floor(size / 6))` from the edge with average
+   height ≥ 3.0, sorted highest first (rng breaks ties). Count `clamp(round(size / 20), 2, 4)` (3 on a 64 map), minus
+   one per great river (at least 1). Each is at least `max(8, floor(size / 5))` tiles from every other spring.
+   Flat or low maps may get fewer or none.
 
-## Rivers and moisture (`recomputeHydrology`)
+## Routing (`recomputeHydrology`)
 
-1. From each spring, walk up to `size × 3` steps. Each visited tile gets `flow += 1`. The next tile is the steepest
-   descent (`dh / dist`, plus 0.35 if it already has flow so streams merge). If nothing is lower, a bounded BFS
-   (radius 6) looks for a spill direction across flat ground. If still trapped, the tile becomes a pool (`flow += 1.2`).
-   The walk stops when it reaches a water tile.
-2. Base moisture: water tiles 0.65, river tiles 1.0, otherwise `clamp(0.38 − h × 0.032, 0.08, 0.42)`, at least 0.44
-   next to the sea, at least 0.92 on swamps.
-3. Five diffusion passes: each tile takes the max of itself and `0.8 ×` each orthogonal neighbour.
-4. `hydroVersion++`.
+1. **Priority flood** (Barnes et al. 2014) over tile average heights, seeded from every sea tile and the map border.
+   It gives each tile a *filled* height (where water would pool before spilling: the ground, or a basin's spill height)
+   and a *receiver*, the neighbour it drains to, whose filled height is never higher. Flats drain breadth-first toward
+   their exit. Equal heights pop in push order, so the result is deterministic.
+2. **Trace** each spring along receivers, adding its discharge to `flow`. A tile whose filled height is above its
+   ground is in a lake: the 8-connected tiles at that same filled level. The lake gets the spring's discharge once,
+   and the trace continues at the lake's spill tile. The trace stops at the sea or the map border.
+3. **Delta split.** When a trace reaches a great river's delta apex (or a tile next to it), its flow splits evenly into
+   the carved mouths whose tiles still run downhill to the sea. If the player has raised every mouth, the river keeps
+   its receiver chain instead.
+4. **Lakes**: every lake tile gets `flow` = total inflow, `flowDir` −1, `waterSurface` = spill level.
+5. **Wide channels.** A channel tile with `riverWidth(flow) > 2` also wets neighbours whose centres are closer than
+   `riverWidth / 2` (orthogonal from flow 4, diagonal from about flow 5). A neighbour is wetted only if it is sloped
+   (not `isFlat`), its average height is at most 0.5 above the channel's water, and its lowest corner is under it. It
+   gets half the channel's flow, `flowDir` pointing to the channel tile, and the channel's surface. Flat tiles stay
+   dry, so valley floors remain buildable.
+6. **Moisture**: water tiles 0.65, river tiles 1.0, otherwise `clamp(0.38 − h × 0.032, 0.08, 0.42)`, at least 0.44
+   next to the sea, at least 0.92 on swamps. Then five passes where each tile takes the max of itself and
+   `0.8 ×` each orthogonal neighbour, so river banks and lake shores are fertile.
+7. `hydroVersion++`.
 
-It runs from [`initEcology`](../../src/sim/ecology.ts#L70) and after terrain-changing actions ([actions](actions.md)).
-It does not run on its own every tick.
+`waterSurface`: channel tiles = their filled height (the tile's average ground height), lake tiles = spill level,
+wetted banks = their channel's surface, delta mouths = their filled height. Following `flowDir` it never rises.
+
+It runs from [`initEcology`](../../src/sim/ecology.ts#L70) and after terrain-changing actions, at most once per tick
+([actions](actions.md)). It does not run on its own every tick. One recompute on the 64 map takes about 0.8 ms.
+
+### Flow to width (for renderers)
+
+`riverWidth(flow) = clamp(0.6 + 0.5 × (flow − 1), 0.6, 4)` tiles; 0 when dry. A stream (flow 1) is 0.6 tiles wide, a
+great river (6) 3.1, flow 8 or more (after tributaries join) 4. Draw the ribbon along channel tiles (the ones with the
+largest flow across the section). Wetted bank tiles carry half their channel's flow and point at it, so they lie
+inside the ribbon. Lakes (`flowDir` −1) are flat sheets at `waterSurface`.
+
+### Player edits
+
+- Raising a wall of tiles across a valley makes the ground upstream a basin: it fills to the wall's height (a lake),
+  and the river continues from the lowest point of the wall.
+- Lowering a tile next to a river makes a hollow that fills to the river's level (a pond), or opens a new path if it
+  leads lower.
+- Tests: `tests/rivers.test.ts` (damming, lowering, monotonic surfaces, flat lakes, widths, determinism, playable map)
+  and `tests/ecology.test.ts`.
+
+### Walkability
+
+River, bank and lake tiles are land (some corner above `WATER_LEVEL`), so walkers cross them anywhere; the sim has no
+fords or bridges. Only sea tiles block walkers, including the short sea-level estuary channels of the delta mouths.
 
 ## What to change
 
 | Goal | Where |
 |---|---|
-| More/fewer rivers | `target` and `minDist` in `seedSprings`; the 3.0 height threshold. |
-| River meandering/merging | `mergeBonus` 0.35, spill radius 6. |
+| Bigger/smaller great rivers | `GREAT_RIVER_DISCHARGE`; the valleys themselves are in [terrain](terrain.md#great-rivers-and-lakes). |
+| Wider/narrower wet footprint | `riverWidth` formula, `RIVER_BANK_TOLERANCE`. |
+| More/fewer streams | `seedSprings`: `target`, `minDist`, the 3.0 height threshold. |
 | Fertility spread | Diffusion factor 0.8 and pass count 5; base moisture formula. |
 | Fertility effect on growth | `fertilityMultiplier` breakpoints. |
-
-Tests: `tests/ecology.test.ts`.
