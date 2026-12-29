@@ -499,35 +499,103 @@ export function makeHouseLodGeometries(tribe: Tribe = 0): THREE.BufferGeometry[]
 }
 
 /**
- * Villager. Origin at the feet, facing +Z, ~0.3 tall. Chunky proportions (big head, broad shoulders) so the
- * silhouette reads from the game camera. Variant 0: tunic, belt and trousers; variant 1: long dress with an
- * apron and a headscarf. Tribe-tagged parts take the instance colour; legs/arms carry aSwing for the walk cycle.
+ * Villager / Castle Soldier. Origin at the feet, facing +Z, ~0.3 tall. Chunky proportions (big head, broad shoulders)
+ * so the silhouette reads from the game camera.
+ * - Variant 0: tunic, belt and trousers (settler)
+ * - Variant 1: long dress with an apron and a headscarf (settler)
+ * - Variant 2: Castle Soldier — steel kettle helmet, breastplate over tribe surcoat, buckler shield & iron spear
+ *   (distinct from regular settlers and from the separate Knight mechanic).
+ * Tribe-tagged parts take the instance colour; legs/arms carry aSwing for the walk cycle.
  */
 export function makeWalkerGeometry(variant = 0, lo = false): THREE.BufferGeometry {
   // `lo`: distance LOD (~1/6 of the triangles): fewer segments, no face details or small trims.
   const k = new Kit();
+  const soldier = variant === 2;
   const hip = 0.1, shoulder = 0.19;
   for (const s of [-1, 1]) {
     const legSwing: [number, number] = [s, hip];
-    k.add(new THREE.CapsuleGeometry(0.019, 0.06, lo ? 1 : 2, lo ? 4 : 6), C.trousers, [s * 0.024, 0.055, 0], [0, 0, 0], { mat: MAT.CLOTH, swing: legSwing });
+    k.add(
+      new THREE.CapsuleGeometry(0.019, 0.06, lo ? 1 : 2, lo ? 4 : 6),
+      soldier ? '#4c535c' : C.trousers,
+      [s * 0.024, 0.055, 0],
+      [0, 0, 0],
+      { mat: soldier ? MAT.METAL : MAT.CLOTH, swing: legSwing },
+    );
     if (!lo) k.box(0.034, 0.024, 0.05, s * 0.024, 0, 0.008, C.boots, { mat: MAT.PLAIN, swing: legSwing }, 0, 0.009);
     const armSwing: [number, number] = [-s, shoulder];
-    k.add(new THREE.CapsuleGeometry(0.016, 0.06, lo ? 1 : 2, lo ? 4 : 6), C.white, [s * 0.064, shoulder - 0.046, 0], [0, 0, s * 0.14], { mat: MAT.CLOTH, tribe: true, swing: armSwing });
-    if (!lo) k.sphere(0.016, s * 0.071, shoulder - 0.094, 0, C.skin, { mat: MAT.PLAIN, swing: armSwing }, 6, 4);
+    k.add(
+      new THREE.CapsuleGeometry(0.016, 0.06, lo ? 1 : 2, lo ? 4 : 6),
+      soldier ? '#7d8691' : C.white,
+      [s * 0.064, shoulder - 0.046, 0],
+      [0, 0, s * 0.14],
+      { mat: soldier ? MAT.METAL : MAT.CLOTH, tribe: !soldier, swing: armSwing },
+    );
+    if (!lo) k.sphere(0.016, s * 0.071, shoulder - 0.094, 0, soldier ? '#5a5046' : C.skin, { mat: MAT.PLAIN, swing: armSwing }, 6, 4);
+    if (soldier) {
+      // Shoulder pauldron
+      k.sphere(0.024, s * 0.062, shoulder - 0.005, 0, '#96a0ac', { mat: MAT.METAL, swing: armSwing }, lo ? 5 : 8, lo ? 3 : 5);
+    }
   }
-  const prof = (variant === 0
-    ? [[0.0, 0.085], [0.054, 0.082], [0.057, 0.1], [0.05, 0.15], [0.056, 0.185], [0.04, 0.205], [0.0, 0.212]]
-    : [[0.0, 0.03], [0.066, 0.03], [0.058, 0.08], [0.048, 0.14], [0.054, 0.185], [0.04, 0.205], [0.0, 0.212]]
+  if (soldier) {
+    // Left arm (-1): round buckler shield with steel rim and tribe-colored centre.
+    const shieldSwing: [number, number] = [1, shoulder];
+    k.add(
+      new THREE.CylinderGeometry(0.062, 0.062, 0.014, lo ? 6 : 10),
+      '#8b95a2',
+      [-0.088, shoulder - 0.055, 0.03],
+      [Math.PI / 2, 0, 0.35],
+      { mat: MAT.METAL, swing: shieldSwing },
+    );
+    k.add(
+      new THREE.CylinderGeometry(0.046, 0.046, 0.018, lo ? 6 : 10),
+      C.white,
+      [-0.09, shoulder - 0.055, 0.032],
+      [Math.PI / 2, 0, 0.35],
+      { mat: MAT.WOOD, tribe: true, swing: shieldSwing },
+    );
+    // Right arm (+1): infantry spear held angled forward.
+    const spearSwing: [number, number] = [-1, shoulder];
+    k.add(
+      new THREE.CylinderGeometry(0.006, 0.007, 0.34, lo ? 4 : 6),
+      '#6b4a2b',
+      [0.078, shoulder + 0.02, 0.045],
+      [0.24, 0, -0.08],
+      { mat: MAT.WOOD, swing: spearSwing },
+    );
+    k.add(
+      new THREE.ConeGeometry(0.014, 0.062, lo ? 4 : 6),
+      '#cfd8e2',
+      [0.088, shoulder + 0.21, 0.09],
+      [0.24, 0, -0.08],
+      { mat: MAT.METAL, swing: spearSwing },
+    );
+  }
+  const prof = (variant === 1
+    ? [[0.0, 0.03], [0.066, 0.03], [0.058, 0.08], [0.048, 0.14], [0.054, 0.185], [0.04, 0.205], [0.0, 0.212]]
+    : [[0.0, 0.085], [0.054, 0.082], [0.057, 0.1], [0.05, 0.15], [0.056, 0.185], [0.04, 0.205], [0.0, 0.212]]
   ).map(([r, y]) => new THREE.Vector2(r, y));
   const body = new THREE.LatheGeometry(lo ? prof.filter((_, i) => i !== 2 && i !== 4) : prof, lo ? 6 : 10);
-  body.scale(1, 1, 0.8);
+  body.scale(soldier ? 1.08 : 1, 1, 0.82);
   k.add(body, C.white, [0, 0, 0], [0, 0, 0], { mat: MAT.CLOTH, tribe: true });
+  if (soldier) {
+    // Steel breastplate leaving the lower tribe surcoat visible.
+    k.box(0.096, 0.088, 0.076, 0, 0.125, 0, '#9aa4b0', { mat: MAT.METAL }, 0, 0.01);
+  }
   if (lo) {
     k.sphere(0.042, 0, 0.25, 0.002, C.skin, { mat: MAT.PLAIN }, 6, 4, 1.04);
-    k.add(new THREE.SphereGeometry(0.046, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.55), variant === 0 ? C.hair : '#e8dcc0', [0, 0.255, -0.006], [-0.35, 0, 0], { mat: variant === 0 ? MAT.PLAIN : MAT.CLOTH });
+    if (soldier) {
+      // Wide-brimmed kettle helmet
+      k.add(new THREE.SphereGeometry(0.048, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.55), '#959fa9', [0, 0.256, 0], [0, 0, 0], { mat: MAT.METAL });
+      k.cyl(0.07, 0.074, 0.012, 6, 0, 0.254, 0, '#85909b', { mat: MAT.METAL });
+    } else {
+      k.add(new THREE.SphereGeometry(0.046, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.55), variant === 0 ? C.hair : '#e8dcc0', [0, 0.255, -0.006], [-0.35, 0, 0], { mat: variant === 0 ? MAT.PLAIN : MAT.CLOTH });
+    }
     return k.build(1, 0);
   }
-  if (variant === 0) {
+  if (soldier) {
+    k.cyl(0.056, 0.058, 0.014, 10, 0, 0.12, 0, C.leather, { mat: MAT.PLAIN });
+    k.box(0.018, 0.018, 0.005, 0, 0.119, 0.046, '#e2b857', { mat: MAT.METAL });
+  } else if (variant === 0) {
     k.cyl(0.052, 0.054, 0.013, 10, 0, 0.12, 0, C.leather, { mat: MAT.PLAIN }).scale(1, 1, 1);
     k.box(0.016, 0.016, 0.004, 0, 0.119, 0.043, '#d8b050', { mat: MAT.METAL });
     k.box(0.022, 0.03, 0.012, 0.045, 0.1, 0.02, C.leather, { mat: MAT.PLAIN }, 0.4, 0.004); // pouch
@@ -537,7 +605,12 @@ export function makeWalkerGeometry(variant = 0, lo = false): THREE.BufferGeometr
   }
   k.cyl(0.014, 0.016, 0.02, 6, 0, 0.2, 0, C.skin, { mat: MAT.PLAIN });
   k.sphere(0.042, 0, 0.25, 0.002, C.skin, { mat: MAT.PLAIN }, 12, 8, 1.04);
-  if (variant === 0) {
+  if (soldier) {
+    // Infantry kettle helmet with riveted steel brim (distinct from knight visor/plume).
+    k.add(new THREE.SphereGeometry(0.048, 12, 5, 0, Math.PI * 2, 0, Math.PI * 0.56), '#9aa4b0', [0, 0.256, 0], [0, 0, 0], { mat: MAT.METAL });
+    k.cyl(0.068, 0.075, 0.013, 12, 0, 0.252, 0, '#808b97', { mat: MAT.METAL });
+    k.box(0.012, 0.048, 0.012, 0, 0.278, 0, '#b5c0cc', { mat: MAT.METAL });
+  } else if (variant === 0) {
     const hair = new THREE.SphereGeometry(0.045, 12, 5, 0, Math.PI * 2, 0, Math.PI * 0.55);
     k.add(hair, C.hair, [0, 0.255, -0.006], [-0.3, 0, 0], { mat: MAT.PLAIN });
   } else {
@@ -553,20 +626,79 @@ export function makeWalkerGeometry(variant = 0, lo = false): THREE.BufferGeometr
 // Instanced entity layer (houses + walkers + settlement props). worldView calls update() once per frame.
 // ---------------------------------------------------------------------------------------------
 
-interface WalkerVis {
+export interface WalkerVis {
   x: number;
   z: number;
+  simX: number;
+  simZ: number;
+  fromX: number;
+  fromZ: number;
+  t: number;
+  sinceStep: number;
+  stepDur: number;
   yaw: number;
   phase: number;
   bob: number;
   seen: number;
 }
 
+/**
+ * Constant-velocity visual interpolation for tile-stepping walkers (#39).
+ * Adapts to the observed inter-step interval so walkers glide continuously across tiles at any game
+ * speed (0.25x..20x), on roads, and while marching — instead of lunging and pausing every tile.
+ */
+export function stepWalkerVisual(v: WalkerVis, targetX: number, targetZ: number, dt: number): void {
+  const safeDt = Math.max(0, dt);
+  if (v.sinceStep >= 0) v.sinceStep += safeDt;
+  if (targetX !== v.simX || targetZ !== v.simZ) {
+    const jump = Math.hypot(targetX - v.x, targetZ - v.z);
+    if (jump > 3.5) {
+      v.x = targetX;
+      v.z = targetZ;
+      v.fromX = targetX;
+      v.fromZ = targetZ;
+      v.t = 1;
+    } else {
+      // Only adapt stepDur after a previous step (ignore initial idle time before first move).
+      if (v.sinceStep > 0.04 && v.sinceStep < 3.0) {
+        v.stepDur = Math.max(0.06, Math.min(2.0, v.stepDur * 0.65 + v.sinceStep * 0.35));
+      }
+      v.fromX = v.x;
+      v.fromZ = v.z;
+      v.t = 0;
+    }
+    v.simX = targetX;
+    v.simZ = targetZ;
+    v.sinceStep = 0;
+  }
+
+  const segDx = v.simX - v.fromX;
+  const segDz = v.simZ - v.fromZ;
+  const segLen = Math.hypot(segDx, segDz);
+  const segDur = Math.max(0.06, v.stepDur * 0.96);
+  const prevX = v.x, prevZ = v.z;
+  if (segLen > 1e-4 && v.t < 1) {
+    v.t = Math.min(1, v.t + safeDt / segDur);
+    v.x = v.fromX + segDx * v.t;
+    v.z = v.fromZ + segDz * v.t;
+  }
+  const moved = Math.hypot(v.x - prevX, v.z - prevZ);
+  const moving = segLen > 0.02 && v.t < 0.999;
+  if (moving) {
+    const desiredYaw = Math.atan2(segDx, segDz);
+    let d = desiredYaw - v.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    v.yaw += d * (1 - Math.exp(-safeDt * 12));
+  }
+  v.phase += moved * 28;
+  v.bob += ((moving ? 1 : 0) - v.bob) * (1 - Math.exp(-safeDt * 10));
+}
+
 /** Minimal shapes of the sim state this layer reads. */
 export interface EntityWorld {
   terrain: { readonly size: number; readonly heights: Float32Array; heightAt(x: number, z: number): number; isFlat(x: number, z: number): boolean };
   houses: readonly { id: number; tribe: 0 | 1; x: number; z: number; level: number }[];
-  walkers: readonly { id: number; tribe: 0 | 1; x: number; z: number; strength: number }[];
+  walkers: readonly { id: number; tribe: 0 | 1; x: number; z: number; strength: number; soldier?: boolean }[];
   swamps?: readonly { x: number; z: number }[];
 }
 
@@ -630,7 +762,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       chunk: 32,
     })),
   );
-  const WV = 2; // walker variants
+  const WV = 3; // walker variants: 0..1 settlers, 2 castle soldier
   const walkerGeos = Array.from({ length: WV }, (_, v) => [makeWalkerGeometry(v), makeWalkerGeometry(v, true)]);
   // Walkers don't cast shadows: they are tiny, move every frame (which would force a shadow-map
   // re-render each frame) and the AO pass already grounds them.
@@ -736,42 +868,26 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     }
     perVariant.fill(0);
     for (const l of walkerLayers) l.begin();
-    // Ease the drawn position toward the sim position (the sim moves in tick-sized steps),
-    // face the direction of travel, and drive the limb swing from distance walked.
+    // Constant-velocity interpolation paced by each walker's sim step cadence (#39),
+    // routing Level 5 Castle soldiers to variant 2 (#41).
     const wc = Math.min(world.walkers.length, maxWalkers);
-    const follow = 1 - Math.exp(-dt * 9);
     for (let i = 0; i < wc; i++) {
       const w = world.walkers[i];
       let v = vis.get(w.id);
       if (!v) {
-        v = { x: w.x, z: w.z, yaw: (w.id * 2.39996) % (Math.PI * 2), phase: w.id * 1.7, bob: 0, seen: frame };
+        v = {
+          x: w.x, z: w.z, simX: w.x, simZ: w.z, fromX: w.x, fromZ: w.z,
+          t: 1, sinceStep: -1, stepDur: 1.35,
+          yaw: (w.id * 2.39996) % (Math.PI * 2), phase: w.id * 1.7, bob: 0, seen: frame,
+        };
         vis.set(w.id, v);
       }
       v.seen = frame;
-      const dx = w.x - v.x, dz = w.z - v.z;
-      const dist = Math.hypot(dx, dz);
-      let step = 0;
-      if (dist > 3) {
-        v.x = w.x;
-        v.z = w.z;
-      } else {
-        v.x += dx * follow;
-        v.z += dz * follow;
-        step = dist * follow;
-      }
-      const moving = dist > 0.02;
-      if (moving) {
-        const target = Math.atan2(dx, dz);
-        let d = target - v.yaw;
-        d = Math.atan2(Math.sin(d), Math.cos(d));
-        v.yaw += d * Math.min(1, dt * 10);
-      }
-      // ~1 stride per 0.16 world units, with a minimum cadence while moving.
-      v.phase += Math.max(step * 36, moving ? dt * 8 : 0);
-      v.bob += ((moving ? 1 : 0) - v.bob) * Math.min(1, dt * 6);
-      const sc = 1.0 + Math.min(0.2, Math.max(0, w.strength) * 0.03);
+      stepWalkerVisual(v, w.x, w.z, dt);
+      const sc = 1.0 + Math.min(0.24, Math.max(0, w.strength) * 0.025);
       const bobY = Math.abs(Math.sin(v.phase)) * 0.012 * v.bob;
-      putWalker(v.x, ground(v.x, v.z) + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, w.id);
+      const variant = w.soldier ? 2 : (w.id & 1);
+      putWalker(v.x, ground(v.x, v.z) + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant);
     }
     if (vis.size > wc) for (const [id, v] of vis) if (v.seen !== frame) vis.delete(id);
 
@@ -794,7 +910,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       const yaw = moving ? Math.atan2(tx - fx, tz - fz) : Math.atan2(c.lookX - x, c.lookZ - z);
       const phase = moving ? (f * len) * 36 : 0;
       const bobY = moving ? Math.abs(Math.sin(phase)) * 0.012 : 0;
-      putWalker(x, ground(x, z) + bobY, z, yaw, 1, c.tribe, phase, moving ? 1 : 0, c.variant);
+      putWalker(x, ground(x, z) + bobY, z, yaw, 1, c.tribe, phase, moving ? 1 : 0, c.variant & 1);
     }
 
     for (const l of walkerLayers) l.end();

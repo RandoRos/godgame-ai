@@ -1,5 +1,5 @@
 // Pure hover-inspection logic for buildings and walkers. No DOM or three.js, runs in Vitest.
-import { houseUpgradeInfo, isRaider, type HouseUpgradeInfo } from '../sim/people';
+import { houseUpgradeInfo, isRaider, isSoldier, type HouseUpgradeInfo } from '../sim/people';
 import type { House, TribeId, Walker, WorldState } from '../sim/types';
 
 export const HOUSE_NAMES = ['', 'Tent', 'Hut', 'Cottage', 'Manor', 'Castle'] as const;
@@ -15,6 +15,8 @@ export interface HouseInspect {
   upgradeLabel: string;
   /** Secondary hint (e.g. "5 / 7 flat tiles in 3×3" when blocked by terrain). */
   requirementLabel: string | null;
+  /** Veteran strength training line (e.g. "Strength +2/5 · +1 in 1:18"). */
+  trainingLabel: string | null;
   /** Optional ecology summary (fertility / timber bonuses when notable). */
   bonusLabel: string | null;
 }
@@ -25,6 +27,7 @@ export interface WalkerInspect {
   tribe: TribeId;
   strength: number;
   raider: boolean;
+  soldier: boolean;
 }
 
 export type TileInspect = HouseInspect | WalkerInspect | null;
@@ -63,6 +66,14 @@ export function inspectTile(world: WorldState, tx: number, tz: number): TileInsp
       } else {
         upgradeLabel = 'Stable';
       }
+      let trainingLabel: string | null = null;
+      if (info.maxVeteranBonus > 0) {
+        if (info.veteranBonus >= info.maxVeteranBonus) {
+          trainingLabel = `Veteran +${info.veteranBonus} Str (Max)`;
+        } else if (info.nextVeteranTicks !== null) {
+          trainingLabel = `Training +${info.veteranBonus}/${info.maxVeteranBonus} Str · +1 in ${formatSimCountdown(info.nextVeteranTicks)}`;
+        }
+      }
       const bonuses: string[] = [];
       if (info.fertilityBonus >= 1.05) bonuses.push(`Fertility ×${info.fertilityBonus.toFixed(2)}`);
       else if (info.fertilityBonus <= 0.92) bonuses.push(`Dry soil ×${info.fertilityBonus.toFixed(2)}`);
@@ -76,6 +87,7 @@ export function inspectTile(world: WorldState, tx: number, tz: number): TileInsp
         info,
         upgradeLabel,
         requirementLabel,
+        trainingLabel,
         bonusLabel: bonuses.length > 0 ? bonuses.join(' · ') : null,
       };
     }
@@ -88,7 +100,7 @@ export function inspectTile(world: WorldState, tx: number, tz: number): TileInsp
     }
   }
   if (best) {
-    return { kind: 'walker', walker: best, tribe: best.tribe, strength: best.strength, raider: isRaider(best) };
+    return { kind: 'walker', walker: best, tribe: best.tribe, strength: best.strength, raider: isRaider(best), soldier: isSoldier(best) };
   }
   return null;
 }
