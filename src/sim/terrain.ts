@@ -546,15 +546,33 @@ function carveFeatures(
   }
 
   /**
-   * Bowl around vertex (cx, cz): flat at `level` out to `radius`, then one level deeper per tile toward the centre
-   * (thin rings, so few lake tiles are flat), never down to sea level.
+   * Organic 1-level-deep lake basin around (cx, cz): angular harmonics elongate and wobble the shoreline
+   * so lakes read as natural coves instead of square pits, while levelling the immediate 1-tile shore
+   * shoulder to `level` so steep multi-level quarry cliffs don't loom right over the water's edge.
    */
   function carveBowl(cx: number, cz: number, radius: number, level: number): void {
-    for (let vz = Math.max(0, Math.floor(cz - radius - 1)); vz <= Math.min(size, Math.ceil(cz + radius + 1)); vz++) {
-      for (let vx = Math.max(0, Math.floor(cx - radius - 1)); vx <= Math.min(size, Math.ceil(cx + radius + 1)); vx++) {
-        const d = Math.hypot(vx - cx, vz - cz);
-        if (d > radius) continue;
-        lowerTo(vx, vz, Math.max(WATER_LEVEL + 1, level - Math.floor(radius - d)));
+    const icx = Math.round(cx), icz = Math.round(cz);
+    const p1 = hash2(icx, icz, 701) * Math.PI * 2;
+    const p2 = hash2(icx, icz, 709) * Math.PI * 2;
+    const e1 = 0.2 + hash2(icx, icz, 719) * 0.14;
+    const e2 = 0.12 + hash2(icx, icz, 727) * 0.1;
+    const bed = Math.max(WATER_LEVEL + 1, level - 1);
+    const maxR = radius * (1 + e1 + e2) + 1.3;
+    const z0 = Math.max(0, Math.floor(cz - maxR));
+    const z1 = Math.min(size, Math.ceil(cz + maxR));
+    const x0 = Math.max(0, Math.floor(cx - maxR));
+    const x1 = Math.min(size, Math.ceil(cx + maxR));
+    for (let vz = z0; vz <= z1; vz++) {
+      for (let vx = x0; vx <= x1; vx++) {
+        const dx = vx - cx, dz = vz - cz;
+        const d = Math.hypot(dx, dz);
+        const ang = Math.atan2(dz, dx);
+        const rEff = radius * (1 + e1 * Math.cos(2 * ang + p1) + e2 * Math.sin(3 * ang + p2));
+        if (d <= rEff * 0.78 || (vx === icx && vz === icz)) {
+          lowerTo(vx, vz, bed);
+        } else if (d <= rEff + 1.1) {
+          lowerTo(vx, vz, level);
+        }
       }
     }
   }

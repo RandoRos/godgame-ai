@@ -797,16 +797,26 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       }
       if (raw.length === 0) continue;
 
-      // 01 | Springhead shrine and spring pool.
+      // 01 | Springhead shrine and spring pool (mountain/river springs only — never submerged inside lakes).
       const s0 = raw[0]!;
       const sNext = raw[Math.min(1, raw.length - 1)]!;
       const sDirX = sNext.x - s0.x || 0, sDirZ = sNext.z - s0.z || 1;
       const sDirLen = Math.hypot(sDirX, sDirZ) || 1;
       const sUx = sDirX / sDirLen, sUz = sDirZ / sDirLen;
-      if (st.spring) {
-        const shrineX = s0.x - sUx * 0.42, shrineZ = s0.z - sUz * 0.42;
-        const shrineY = groundY(t, shrineX, shrineZ);
-        if (shrineY > WATER_LEVEL + 0.5) addProp({ kind: 'shrine', x: shrineX, y: shrineY - 0.04, z: shrineZ, rotY: Math.atan2(sUx, sUz), scale: 0.95 }, 0.1);
+      if (st.spring && !s0.pool) {
+        for (const back of [0.45, 0.78, 1.1]) {
+          const shrineX = s0.x - sUx * back, shrineZ = s0.z - sUz * back;
+          const stx = Math.floor(shrineX), stz = Math.floor(shrineZ);
+          if (stx < 0 || stz < 0 || stx >= size || stz >= size) continue;
+          const sti = stz * size + stx;
+          if (fPool[sti]) continue;
+          const shrineY = groundY(t, shrineX, shrineZ);
+          const waterHere = wetAt(shrineX, shrineZ);
+          if (Number.isFinite(waterHere) && shrineY < waterHere + 0.08) continue;
+          if (shrineY <= WATER_LEVEL + 0.5) continue;
+          addProp({ kind: 'shrine', x: shrineX, y: shrineY - 0.04, z: shrineZ, rotY: Math.atan2(sUx, sUz), scale: 0.95 }, 0.1);
+          break;
+        }
         if (!measured) addPoolDisc(s0.x + sUx * 0.12, s0.z + sUz * 0.12, 0.44);
         addMistCluster(s0.x + sUx * 0.1, s0.surf, s0.z + sUz * 0.1, 0.5, sIdx * 0.37);
       }
@@ -922,16 +932,16 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
         const s = level[j]!;
         if (!Number.isFinite(s)) continue;
         const x = j % size, z = (j - x) / size;
-        // Dressing: lily pads in the shallows of pool tiles, reeds on low shore tiles.
+        // Dressing: lily pads in the shallows of pool tiles, reeds along gentle lake banks.
         for (let q = 0; q < 2; q++) {
-          const hx = x + 0.2 + hash1(x, z, 201 + q) * 0.6, hz = z + 0.2 + hash1(x, z, 203 + q) * 0.6;
+          const hx = x + 0.18 + hash1(x, z, 201 + q) * 0.64, hz = z + 0.18 + hash1(x, z, 203 + q) * 0.64;
           const g = groundY(t, hx, hz);
           const depth = s - g;
           const r = hash1(x, z, 205 + q);
-          if (fPool[j] && depth > 0.04 && depth < 0.75 && r < 0.42) {
+          if (fPool[j] && depth > 0.04 && depth < 0.85 && r < 0.48) {
             addProp({ kind: 'lilies', x: hx, y: s - 0.006, z: hz, rotY: r * 40, scale: 1.0 + hash1(hx, hz, 207) * 0.6 }, 0.3);
-          } else if (depth > -0.3 && depth < 0.12 && r < 0.5) {
-            addProp({ kind: 'reeds', x: hx, y: Math.max(g, s - 0.1) - 0.02, z: hz, rotY: r * 40, scale: 0.95 + hash1(hx, hz, 209) * 0.5 }, 0.28);
+          } else if (depth > -0.35 && depth < 0.18 && r < 0.65) {
+            addProp({ kind: 'reeds', x: hx, y: Math.max(g, s - 0.1) - 0.02, z: hz, rotY: r * 40, scale: 0.95 + hash1(hx, hz, 209) * 0.5 }, 0.26);
           }
         }
       }

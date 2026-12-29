@@ -119,7 +119,60 @@ export function buildFreshField(t: Heights, eco: Pick<WorldEcology, 'size' | 'fl
       if (!side) pool[i] = 1;
     }
   }
+  if (measured) liftPools(t, surf, pool);
   return { size, surf, pool, measured, bank, lift };
+}
+
+/**
+ * Raises still lake surfaces closer to their surrounding dry rim so lakes sit near the grassy/sandy bank
+ * rather than sunken down a cliff pit. Never exceeds the lowest dry neighbour rim minus a small margin,
+ * and never exceeds any touching flowing tile's surface + 0.05 (so spill outlets remain smooth).
+ */
+function liftPools(t: Heights, surf: Float32Array, pool: Uint8Array): void {
+  const size = t.size;
+  const seen = new Uint8Array(size * size);
+  const comp: number[] = [];
+  for (let i = 0; i < size * size; i++) {
+    if (!pool[i] || seen[i] || !Number.isFinite(surf[i]!)) continue;
+    comp.length = 0;
+    comp.push(i);
+    seen[i] = 1;
+    for (let h = 0; h < comp.length; h++) {
+      const c = comp[h]!;
+      const cx = c % size, cz = (c - cx) / size;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx, nz = cz + dz;
+          if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+          const j = nz * size + nx;
+          if (pool[j] && !seen[j] && Number.isFinite(surf[j]!)) { seen[j] = 1; comp.push(j); }
+        }
+      }
+    }
+    const base = surf[i]!;
+    let rimCap = base + 0.28;
+    for (let h = 0; h < comp.length; h++) {
+      const c = comp[h]!;
+      const cx = c % size, cz = (c - cx) / size;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx, nz = cz + dz;
+          if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+          const j = nz * size + nx;
+          if (pool[j]) continue;
+          if (Number.isFinite(surf[j]!)) {
+            // Flowing outlet/inlet beside the lake: never rise far above an outlet's surface.
+            if (surf[j]! <= base + 0.15) rimCap = Math.min(rimCap, surf[j]! + 0.06);
+          } else {
+            rimCap = Math.min(rimCap, tileGround(t, nx, nz) - 0.14);
+          }
+        }
+      }
+    }
+    if (rimCap > base + 1e-3) {
+      for (let h = 0; h < comp.length; h++) surf[comp[h]!] = rimCap;
+    }
+  }
 }
 
 /**
@@ -353,6 +406,23 @@ export function computeSandbars(t: Heights, field: FreshField, flowDir: Int8Arra
       const px = Math.sign(ax - ox), pz = Math.sign(az - oz);
       const w = Math.max(1, Math.round(riverHalfWidth(flow[i]!)));
       for (let k = 1; k <= w; k++) mark(nx + px * k, nz + pz * k, k === w ? 1 : 0.6, level);
+    }
+  }
+  // Lake & pool shores: gentle sandy/pebbly margins around still water basins.
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const i = z * size + x;
+      if (!field.pool[i] || !Number.isFinite(surf[i]!)) continue;
+      const level = surf[i]!;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = x + dx, nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+          if (field.pool[nz * size + nx]) continue;
+          mark(nx, nz, dx === 0 || dz === 0 ? 0.8 : 0.55, level);
+        }
+      }
     }
   }
   // Braided mouths: low dry tiles within 3 tiles of the open sea with fresh water on both sides
