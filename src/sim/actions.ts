@@ -1,8 +1,10 @@
 // Player/AI action queue. Actions are queued by UI or AI and applied only inside tickWorld.
 import { emitEvent } from './events';
 import { castPower } from './powers';
-import { lowerTile, raiseTile } from './terrain';
-import type { PlayerAction, WorldState } from './types';
+import { isWaterTile, lowerTile, raiseTile } from './terrain';
+import type { PlayerAction, TribeStance, WorldState } from './types';
+
+const VALID_STANCES: ReadonlySet<TribeStance> = new Set(['settle', 'gather', 'attack']);
 
 /** Append an action to the world's FIFO queue. It takes effect at the start of the next tickWorld. */
 export function queueAction(world: WorldState, action: PlayerAction): void {
@@ -15,10 +17,10 @@ export function queueAction(world: WorldState, action: PlayerAction): void {
  * Returns true if the action was accepted.
  */
 export function applyAction(world: WorldState, action: PlayerAction, rng: () => number): boolean {
-  const { x, z } = action;
   switch (action.kind) {
     case 'raise':
     case 'lower': {
+      const { x, z } = action;
       const t = world.terrain;
       if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= t.size || z >= t.size) return false;
       const n = t.size + 1;
@@ -31,7 +33,33 @@ export function applyAction(world: WorldState, action: PlayerAction, rng: () => 
       return ok;
     }
     case 'power':
-      return castPower(world, action.tribe, action.power, x, z, rng);
+      return castPower(world, action.tribe, action.power, action.x, action.z, rng);
+    case 'setStance': {
+      if ((action.tribe !== 0 && action.tribe !== 1) || !VALID_STANCES.has(action.stance)) return false;
+      if (world.stances[action.tribe] !== action.stance) {
+        world.stances[action.tribe] = action.stance;
+        emitEvent(world, { kind: 'stanceChanged', tick: world.tick, tribe: action.tribe, stance: action.stance });
+      }
+      return true;
+    }
+    case 'placeBanner': {
+      const { tribe, x, z } = action;
+      if (tribe !== 0 && tribe !== 1) return false;
+      if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= world.terrain.size || z >= world.terrain.size) return false;
+      if (isWaterTile(world.terrain, x, z)) return false;
+      world.banners[tribe] = { x, z };
+      emitEvent(world, { kind: 'bannerPlaced', tick: world.tick, tribe, x, z });
+      return true;
+    }
+    case 'clearBanner': {
+      const { tribe } = action;
+      if (tribe !== 0 && tribe !== 1) return false;
+      if (world.banners[tribe] !== null) {
+        world.banners[tribe] = null;
+        emitEvent(world, { kind: 'bannerCleared', tick: world.tick, tribe });
+      }
+      return true;
+    }
     default:
       return false;
   }

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 import {
-  AI_PERIOD, AI_TRIBE, POWER_COST, addWalker, applyQueuedActions, densestSpot, mulberry32, stepAI, tickWorld,
+  AI_MANA_SPARE_FACTOR, AI_PERIOD, AI_TRIBE, POWER_COST, addWalker, applyQueuedActions, densestSpot, mulberry32, stepAI, tickWorld,
 } from '../src/sim';
 import type { PlayerAction, Terrain, WorldState } from '../src/sim';
 
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
 
 /** Height-2 plain with bumps next to the house at tile (8,8). */
 function bumpy(): WorldState {
@@ -69,7 +69,7 @@ describe('rival AI', () => {
     w.houses.push({ id: 1, tribe: 1, x: 2.5, z: 2.5, level: 1 });
     for (const [x, z] of [[20, 20], [22, 20], [20, 22], [22, 22]]) w.houses.push({ id: 10 + x + z, tribe: 0, x: x + 0.5, z: z + 0.5, level: 2 });
     addWalker(w, 0, 28, 4);
-    w.mana[1] = POWER_COST.earthquake * 2;
+    w.mana[1] = POWER_COST.earthquake * AI_MANA_SPARE_FACTOR;
     const rng = mulberry32(5);
     let power: PlayerAction | undefined;
     for (let i = 0; i < 100 && !power; i++) { w.actions = []; stepAI(w, 1, rng); power = w.actions.find((a) => a.kind === 'power'); }
@@ -92,10 +92,10 @@ describe('rival AI', () => {
       }
       return out;
     };
-    const mid = powersCast(POWER_COST.swamp * 2);
+    const mid = powersCast(POWER_COST.swamp * AI_MANA_SPARE_FACTOR);
     expect(mid.length).toBeGreaterThan(0);
     expect(new Set(mid)).toEqual(new Set(['swamp']));
-    expect(powersCast(POWER_COST.swamp * 2 - 1)).toEqual([]);
+    expect(powersCast(POWER_COST.swamp * AI_MANA_SPARE_FACTOR - 1)).toEqual([]);
   });
 
   it('is deterministic for the same rng seed', () => {

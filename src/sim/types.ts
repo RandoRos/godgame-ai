@@ -40,6 +40,15 @@ export interface House {
 
 export type PowerId = 'earthquake' | 'swamp' | 'flood';
 
+/** Tribe-wide behaviour directive (Populous-style). */
+export type TribeStance = 'settle' | 'gather' | 'attack';
+
+/** Tribe rally banner placed on a land tile (integer tile coords, 0..size-1). */
+export interface Banner {
+  x: number;
+  z: number;
+}
+
 /**
  * Player or AI intent. Queued in WorldState.actions and applied only inside tickWorld.
  * raise/lower target a TILE (x, z integer tile coords, 0..size-1), not a vertex:
@@ -50,7 +59,10 @@ export type PowerId = 'earthquake' | 'swamp' | 'flood';
 export type PlayerAction =
   | { kind: 'raise'; tribe: TribeId; x: number; z: number }
   | { kind: 'lower'; tribe: TribeId; x: number; z: number }
-  | { kind: 'power'; tribe: TribeId; power: PowerId; x: number; z: number };
+  | { kind: 'power'; tribe: TribeId; power: PowerId; x: number; z: number }
+  | { kind: 'setStance'; tribe: TribeId; stance: TribeStance }
+  | { kind: 'placeBanner'; tribe: TribeId; x: number; z: number }
+  | { kind: 'clearBanner'; tribe: TribeId };
 
 /** A swamp tile: walkers of other tribes that step on it die. */
 export interface Swamp {
@@ -62,20 +74,27 @@ export interface Swamp {
 /**
  * Discrete simulation events emitted during tickWorld (and direct sim calls).
  * Consumers (render, audio, UI) drain `world.events` via `drainEvents(world)`.
- * Tile edits and swamps use integer tile coords (0..size-1); houses, walkers and powers use world coords.
+ * Tile edits, banners and swamps use integer tile coords (0..size-1); houses, walkers and powers use world coords.
  */
 export type SimEvent =
   | { kind: 'tileEdited'; tick: number; tribe: TribeId; op: 'raise' | 'lower'; x: number; z: number }
   | { kind: 'powerCast'; tick: number; tribe: TribeId; power: PowerId; x: number; z: number }
+  | { kind: 'stanceChanged'; tick: number; tribe: TribeId; stance: TribeStance }
+  | { kind: 'bannerPlaced'; tick: number; tribe: TribeId; x: number; z: number }
+  | { kind: 'bannerCleared'; tick: number; tribe: TribeId }
   | { kind: 'houseBuilt'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
   | { kind: 'houseUpgraded'; tick: number; id: number; tribe: TribeId; x: number; z: number; from: number; to: number }
   | { kind: 'houseDowngraded'; tick: number; id: number; tribe: TribeId; x: number; z: number; from: number; to: number }
   | { kind: 'houseDestroyed'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
+  | { kind: 'houseDamaged'; tick: number; id: number; tribe: TribeId; x: number; z: number; remainingPop: number }
+  | { kind: 'houseCaptured'; tick: number; id: number; fromTribe: TribeId; toTribe: TribeId; x: number; z: number; level: number }
   | { kind: 'walkerSpawned'; tick: number; id: number; tribe: TribeId; x: number; z: number; strength: number; reason: 'release' | 'evict' }
   | { kind: 'walkerMerged'; tick: number; survivorId: number; absorbedId: number; tribe: TribeId; x: number; z: number; strength: number }
-  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' }
+  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' | 'combat' }
+  | { kind: 'combatHit'; tick: number; attackerId: number; defenderId: number; attackerTribe: TribeId; x: number; z: number; damage: number; highGround: boolean }
   | { kind: 'swampCreated'; tick: number; tribe: TribeId; x: number; z: number }
-  | { kind: 'swampConsumed'; tick: number; tribe: TribeId; x: number; z: number; reason: 'triggered' | 'flooded' };
+  | { kind: 'swampConsumed'; tick: number; tribe: TribeId; x: number; z: number; reason: 'triggered' | 'flooded' }
+  | { kind: 'gameOver'; tick: number; winner: TribeId };
 
 export interface WorldState {
   tick: number;
@@ -88,4 +107,10 @@ export interface WorldState {
   swamps: Swamp[];
   /** FIFO event log emitted by the sim and drained by external consumers (render, audio, UI). */
   events: SimEvent[];
+  /** Tribe behaviour directives: settle (expand), gather (rally & merge), attack (raid rival). */
+  stances: [TribeStance, TribeStance];
+  /** Optional tribe rally banners (tile coords). */
+  banners: [Banner | null, Banner | null];
+  /** Winning tribe once the rival is eliminated, or null while the match is in progress. */
+  winner: TribeId | null;
 }

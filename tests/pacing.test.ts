@@ -9,7 +9,7 @@ import type { House, Terrain, WorldState } from '../src/sim';
 const SEC = 10; // ticks per second at 1x
 const MIN = 60 * SEC;
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
 const SEEDS = [[1, 1], [2, 7], [42, 3], [3, 5]] as const;
 
 /** Bumpy land (no flat tile: checkerboard vertices 1/2) with a flat 7x7-tile plateau at height 3, tiles 8..14. */
@@ -60,21 +60,21 @@ describe('pacing: whole-game targets (10 ticks = 1 s)', () => {
     }
   });
 
-  it('mana: Swamp affordable after ~2-3 min, Earthquake noticeably later, Flood not within 5 min', () => {
+  it('mana: slow ramp — Swamp after ~3-7 min, Earthquake noticeably later, Flood not within 10 min', () => {
     for (const [ts, ws] of SEEDS) {
       const w = createWorld(createTerrain(GRID_SIZE, ts), ws);
       const rng = mulberry32(ws);
       const at: Partial<Record<'swamp' | 'earthquake' | 'flood', number>> = {};
-      for (let i = 1; i <= 5 * MIN; i++) {
+      for (let i = 1; i <= 10 * MIN; i++) {
         tickWorld(w, rng);
         for (const p of ['swamp', 'earthquake', 'flood'] as const) if (at[p] === undefined && w.mana[0] >= POWER_COST[p]) at[p] = i;
       }
-      expect(at.swamp, `seeds ${ts},${ws}`).toBeGreaterThan(1.5 * MIN);
-      expect(at.swamp, `seeds ${ts},${ws}`).toBeLessThan(3.5 * MIN);
-      expect(at.earthquake! - at.swamp!, `seeds ${ts},${ws}`).toBeGreaterThan(MIN);
+      expect(at.swamp, `seeds ${ts},${ws}`).toBeGreaterThan(3 * MIN);
+      expect(at.swamp, `seeds ${ts},${ws}`).toBeLessThan(8 * MIN);
+      expect(at.earthquake! - at.swamp!, `seeds ${ts},${ws}`).toBeGreaterThan(1.5 * MIN);
       expect(at.flood, `seeds ${ts},${ws}`).toBeUndefined();
     }
-  }, 30000);
+  }, 60000);
 });
 
 describe('housing tiers', () => {

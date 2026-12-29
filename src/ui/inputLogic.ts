@@ -7,7 +7,8 @@ export const PLAYER_TRIBE: TribeId = 0;
 export type InputMode =
   | { kind: 'raise' }
   | { kind: 'lower' }
-  | { kind: 'power'; power: PowerId };
+  | { kind: 'power'; power: PowerId }
+  | { kind: 'banner' };
 
 export interface ButtonState { button: number; shiftKey: boolean; ctrlKey: boolean }
 
@@ -20,17 +21,19 @@ export type TerrainMode = 'raise' | 'lower';
  * (default 'raise') and Shift/Ctrl+left applies the opposite.
  */
 export function decideInputMode(
-  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = 'raise',
+  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = 'raise', bannerArmed = false,
 ): InputMode | null {
   if (e.button !== 0) return null;
+  if (bannerArmed) return { kind: 'banner' };
   if (selected) return { kind: 'power', power: selected };
   const invert = e.shiftKey || e.ctrlKey;
   return { kind: (terrain === 'lower') !== invert ? 'lower' : 'raise' };
 }
 
-/** Raise/lower and powers all target the tile under the cursor (integer tile coords). */
+/** Raise/lower, banners and powers all target the tile under the cursor (integer tile coords). */
 export function actionFor(mode: InputMode, pick: PickResult, tribe: TribeId = PLAYER_TRIBE): PlayerAction {
   const { x, z } = pick.tile;
+  if (mode.kind === 'banner') return { kind: 'placeBanner', tribe, x, z };
   if (mode.kind === 'power') return { kind: 'power', tribe, power: mode.power, x, z };
   return { kind: mode.kind, tribe, x, z };
 }

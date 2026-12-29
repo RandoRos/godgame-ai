@@ -1,6 +1,7 @@
 // Rival AI: simple, deterministic. Queues actions only; they apply at the start of the next tick.
 import { queueAction } from './actions';
 import { PACING } from './pacing';
+import { tribePopulation } from './people';
 import { POWER_COST } from './powers';
 import { hasHouse, syncIndex } from './spatial';
 import { WATER_LEVEL, type House, type PowerId, type TribeId, type WorldState } from './types';
@@ -22,20 +23,25 @@ const AI_POWERS: readonly PowerId[] = ['earthquake', 'swamp'];
 
 /**
  * One AI decision step for `tribe`:
- * 1. Flatten: pick one of its houses/walkers (rng). Over the 3x3 tiles around that tile (from
- *    PACING.aiBigYardAfterTick on, 5x5 tiles around houses of level 3+) queue up to AI_EDITS_PER_STEP tile
- *    raise/lower actions toward the target height: the house's height for a house site, otherwise the rounded
- *    mean of the area's vertices (kept above water). A tile is lowered when its highest corners are above the
- *    target, else raised when its lowest corners are below; tiles whose moved corners include a house corner
- *    are skipped. The tiles whose moved corners are farthest from the target go first (row-major on ties).
- * 2. Power (only when `allowPower`): with AI_POWER_CHANCE, if mana >= AI_MANA_SPARE_FACTOR * cost, queue the
- *    first affordable power in AI_POWERS at the opponent's densest spot. tickWorld allows powers only via
- *    `aiMayCastPower` (after a grace period, once per PACING.aiPowerPeriodTicks).
+ * 1. Flatten: pick one of its houses/walkers (rng) and queue up to AI_EDITS_PER_STEP tile raise/lower edits.
+ * 2. Stance: after `aiAttackGraceTicks`, toggle between 'attack' (when enough walkers are ready) and 'settle'.
+ * 3. Power (only when `allowPower`): with AI_POWER_CHANCE, if mana >= AI_MANA_SPARE_FACTOR * cost, queue the
+ *    first affordable power in AI_POWERS (skipping earthquake when `allowEarthquake` is false) at the
+ *    opponent's densest spot.
  */
-export function stepAI(world: WorldState, tribe: TribeId, rng: () => number, allowPower = true): void {
+export function stepAI(
+  world: WorldState,
+  tribe: TribeId,
+  rng: () => number,
+  allowPower = true,
+  allowEarthquake = true,
+): void {
   flattenStep(world, tribe, rng);
+  stanceStep(world, tribe);
   if (!allowPower || rng() >= AI_POWER_CHANCE) return;
-  const power = AI_POWERS.find((p) => world.mana[tribe] >= POWER_COST[p] * AI_MANA_SPARE_FACTOR);
+  const power = AI_POWERS.find((p) =>
+    (allowEarthquake || p !== 'earthquake') && world.mana[tribe] >= POWER_COST[p] * AI_MANA_SPARE_FACTOR,
+  );
   if (!power) return;
   const target = densestSpot(world, tribe === 0 ? 1 : 0);
   if (target) queueAction(world, { kind: 'power', tribe, power, x: target[0], z: target[1] });
@@ -43,7 +49,25 @@ export function stepAI(world: WorldState, tribe: TribeId, rng: () => number, all
 
 /** True on the ticks where tickWorld lets the AI consider a power: after the grace period, once per period. */
 export function aiMayCastPower(tick: number): boolean {
-  return tick >= PACING.aiPowerGraceTicks && tick % PACING.aiPowerPeriodTicks === 0;
+  return tick >= PACING.aiPowerGraceTicks && (tick - PACING.aiPowerGraceTicks) % PACING.aiPowerPeriodTicks === 0;
+}
+
+/** True once the AI is allowed to use Earthquake (later than Swamp so early villages aren't wrecked). */
+export function aiMayCastEarthquake(tick: number): boolean {
+  return tick >= PACING.aiEarthquakeGraceTicks;
+}
+
+function stanceStep(world: WorldState, tribe: TribeId): void {
+  if (world.tick < PACING.aiAttackGraceTicks) return;
+  const opponent: TribeId = tribe === 0 ? 1 : 0;
+  let myWalkers = 0;
+  for (const w of world.walkers) if (w.tribe === tribe) myWalkers++;
+  const cur = world.stances[tribe];
+  if (cur !== 'attack' && myWalkers >= PACING.aiAttackMinWalkers && tribePopulation(world, tribe) >= tribePopulation(world, opponent) * 0.85) {
+    queueAction(world, { kind: 'setStance', tribe, stance: 'attack' });
+  } else if (cur === 'attack' && myWalkers <= PACING.aiRetreatWalkers) {
+    queueAction(world, { kind: 'setStance', tribe, stance: 'settle' });
+  }
 }
 
 function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void {

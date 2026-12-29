@@ -15,7 +15,7 @@ function randomWorld(seed: number): WorldState {
   const cells: number[] = [];
   for (let i = 0; i < 64; i++) cells.push(Math.floor(rng() * 4)); // 0 = water
   const t = fakeTerrain(size, (x, z) => cells[(Math.floor(x / 4) % 8) * 8 + (Math.floor(z / 4) % 8)]!);
-  const w: WorldState = { tick: 0, terrain: t, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] };
+  const w: WorldState = { tick: 0, terrain: t, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null };
   const nh = Math.floor(rng() * 40);
   for (let i = 0; i < nh; i++)
     w.houses.push({ id: 1000 + i, tribe: (i % 2) as TribeId, x: Math.floor(rng() * size) + 0.5, z: Math.floor(rng() * size) + 0.5, level: 1 + Math.floor(rng() * 5) });

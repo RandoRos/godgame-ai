@@ -7,7 +7,7 @@ import type { Terrain, WorldState } from '../src/sim';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [] });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
 
 describe('sim events', () => {
   it('drainEvents returns events FIFO and clears the buffer', () => {

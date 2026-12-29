@@ -17,3 +17,5 @@ export * from './brushFeedback';
 export * from './cursor';
 export * from './settingsPanelLogic';
 export * from './settingsPanel';
+export * from './commandBar';
+export * from './gameOver';

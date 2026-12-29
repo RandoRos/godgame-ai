@@ -11,12 +11,22 @@ export const PACING = {
   walkerMoveTicks: 15,
   /** Per-tick chance that a walker standing on a free building site settles there (0.05 = ~2 s wait). */
   settleChance: 0.05,
-  /** Per-tick chance that two same-tribe walkers on one tile merge. */
+  /** Per-tick chance that two same-tribe walkers on one tile merge while settling/attacking. */
   mergeChance: 0.2,
+  /** Higher merge chance while in 'gather' stance so rallying builds strong fighters. */
+  gatherMergeChance: 0.55,
   /** Maximum walker strength (merges and releases are capped at this). */
   maxStrength: 5,
   /** Houses stop releasing walkers while their tribe has this many walkers out (keeps perf bounded). */
   maxWalkersPerTribe: 60,
+
+  // ----------------------------------------------------------------- combat
+  /** Opposing adjacent/same-tile walkers exchange blows every N ticks (5 = 0.5 s). */
+  combatPeriodTicks: 5,
+  /** Raiders adjacent to an enemy house strike its garrison every N ticks (10 = 1.0 s). */
+  raidPeriodTicks: 10,
+  /** Combat power multiplier bonus per elevation level above the opponent (clamped [-0.25, +0.5]). */
+  highGroundBonus: 0.25,
 
   // ----------------------------------------------------------------- houses
   /** Houses must be at least this Chebyshev distance apart (2 = no two houses on touching tiles). */
@@ -49,31 +59,42 @@ export const PACING = {
 
   // ------------------------------------------------------------------- mana
   /**
-   * Mana per tick per person living in a house: 10 people give 0.35 mana/s, so an early village of ~10 people
-   * affords Swamp (25) after ~2.5 min, Earthquake (60) after ~4 min.
+   * Mana per tick per person living in a house (~3x slower than prototype): 10 people give 0.12 mana/s,
+   * so an early village affords Swamp (25) after ~4-5 min, Earthquake (60) after ~8-10 min, and Flood (300)
+   * stays a true late-game miracle.
    */
-  manaPerPop: 0.0035,
+  manaPerPop: 0.0012,
   /** Mana per tick per point of walker strength (small: walkers are not productive). */
-  manaPerWalker: 0.0005,
+  manaPerWalker: 0.0002,
+  /** Hard cap on stored mana per tribe so late-game stockpiles don't grow without bound. */
+  maxMana: 500,
 
   // --------------------------------------------------------------- rival AI
   /**
-   * The rival AI acts every N ticks (60 = every 6 s). Was 50 while AI edits moved one vertex; a tile edit moves
-   * up to four corners, so the period was stretched to keep the 10-minute pacing targets.
+   * The rival AI acts every N ticks (75 = every 7.5 s), giving the player breathing room to sculpt
+   * and build before the rival ramps up.
    */
-  aiPeriod: 60,
+  aiPeriod: 75,
   /** Max raise/lower actions the AI queues per step. */
   aiEditsPerStep: 1,
-  /** No AI powers before this tick (5 min grace period for the player). */
-  aiPowerGraceTicks: 5 * 600,
-  /** After the grace period, the AI considers a power only once every N ticks (2 min)... */
-  aiPowerPeriodTicks: 2 * 600,
+  /** No AI powers before this tick (8 min grace period for the player). */
+  aiPowerGraceTicks: 8 * 600,
+  /** No AI Earthquake before this tick (12 min); earlier casts are limited to Swamp harassment. */
+  aiEarthquakeGraceTicks: 12 * 600,
+  /** After the grace period, the AI considers a power only once every N ticks (3 min)... */
+  aiPowerPeriodTicks: 3 * 600,
   /** ...and then casts with this chance, if it has spare mana. */
-  aiPowerChance: 0.5,
+  aiPowerChance: 0.4,
   /** Spare mana means at least this multiple of the power's cost. */
-  aiManaSpareFactor: 2,
+  aiManaSpareFactor: 2.5,
   /** From this tick on, the AI also flattens the 5x5 yard around its cottages (enables AI manors/castles). */
   aiBigYardAfterTick: 9 * 600,
+  /** Earliest tick the rival AI will launch an attack wave. */
+  aiAttackGraceTicks: 7 * 600,
+  /** Rival AI switches to 'attack' once it has at least this many walkers out. */
+  aiAttackMinWalkers: 10,
+  /** Rival AI returns to 'settle' when its walkers fall to or below this count. */
+  aiRetreatWalkers: 4,
 } as const;
 
 /** Highest house level (castle). */

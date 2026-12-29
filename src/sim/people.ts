@@ -5,7 +5,7 @@
 import { emitEvent } from './events';
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
 import {
-  type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, hasHouse, hasSwamp, houseWithin, peekIndex,
+  type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, foughtMarks, hasHouse, hasSwamp, houseWithin, peekIndex,
   removeMarks, removeSwampTile, setYards, syncIndex,
 } from './spatial';
 import { isWaterTile } from './terrain';
@@ -142,6 +142,13 @@ export function removeInvalidHouses(world: WorldState): number[] {
     }
     world.swamps.length = k;
   }
+  for (const tribe of [0, 1] as const) {
+    const b = world.banners[tribe];
+    if (b && isWater(world, b.x, b.z)) {
+      world.banners[tribe] = null;
+      emitEvent(world, { kind: 'bannerCleared', tick: world.tick, tribe });
+    }
+  }
   const ix = syncIndex(world);
   if (evict) {
     for (const h of evict) {
@@ -234,13 +241,83 @@ function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boo
 }
 
 const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const targetScratch = new Int32Array(2);
+
+/** Effective combat power including high-ground modifier (dh = myHeight - enemyHeight). */
+export function combatPower(strength: number, dh: number): number {
+  const bonus = Math.max(-0.25, Math.min(0.5, dh * PACING.highGroundBonus));
+  return strength * (1 + bonus);
+}
 
 /**
- * Pick the neighbouring tile with the best score (free building site, then flat land) plus rng noise.
- * Never steps onto water, houses, or the walker's own tribe's swamps. Enemy swamps are not seen.
+ * Find the directional goal tile for walker `w` under its tribe's current stance.
+ * Writes [x, z] into `targetScratch` and returns a pull weight (> 0), 0 for no goal,
+ * or -1 when the walker should hold position (engaged in combat/raid or rallied at banner).
+ */
+function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): number {
+  const stance = world.stances[w.tribe];
+  const banner = world.banners[w.tribe];
+  if (stance === 'settle') {
+    if (!banner) return 0;
+    targetScratch[0] = banner.x;
+    targetScratch[1] = banner.z;
+    return 0.9;
+  }
+  if (stance === 'gather') {
+    let gx = -1, gz = -1;
+    if (banner) {
+      gx = banner.x; gz = banner.z;
+    } else {
+      let bestLevel = -1, bestDist = Infinity;
+      for (const h of world.houses) {
+        if (h.tribe !== w.tribe) continue;
+        const hx = Math.floor(h.x), hz = Math.floor(h.z);
+        const d = Math.abs(hx - tx) + Math.abs(hz - tz);
+        if (h.level > bestLevel || (h.level === bestLevel && d < bestDist)) {
+          bestLevel = h.level; bestDist = d; gx = hx; gz = hz;
+        }
+      }
+    }
+    if (gx < 0) return 0;
+    if (Math.abs(gx - tx) + Math.abs(gz - tz) <= 1) return -1; // arrived at rally point
+    targetScratch[0] = gx; targetScratch[1] = gz;
+    return 2.4;
+  }
+  // stance === 'attack': march toward nearest enemy walker or enemy house; hold if already engaged.
+  let bestDist = Infinity, gx = -1, gz = -1;
+  for (const o of world.walkers) {
+    if (o.tribe === w.tribe) continue;
+    const ox = Math.floor(o.x), oz = Math.floor(o.z);
+    const d = Math.abs(ox - tx) + Math.abs(oz - tz);
+    if (d < bestDist) { bestDist = d; gx = ox; gz = oz; }
+  }
+  for (const h of world.houses) {
+    if (h.tribe === w.tribe) continue;
+    const hx = Math.floor(h.x), hz = Math.floor(h.z);
+    const d = Math.abs(hx - tx) + Math.abs(hz - tz);
+    if (d < bestDist) { bestDist = d; gx = hx; gz = hz; }
+  }
+  if (bestDist <= 1) return -1; // already adjacent/on top of enemy: hold and fight
+  if (gx >= 0) { targetScratch[0] = gx; targetScratch[1] = gz; return 2.8; }
+  if (banner) {
+    if (Math.abs(banner.x - tx) + Math.abs(banner.z - tz) <= 1) return -1;
+    targetScratch[0] = banner.x; targetScratch[1] = banner.z;
+    return 2.0;
+  }
+  return 0;
+}
+
+/**
+ * Pick the neighbouring tile with the best score (free building site, then flat land, plus stance/banner pull)
+ * plus rng noise. Never steps onto water, houses, or the walker's own tribe's swamps. Enemy swamps are not seen.
  * Returns the chosen direction index into DIRS, or -1 if no step is possible.
  */
 function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number, rng: () => number): number {
+  const pull = stanceGoal(world, w, tx, tz);
+  if (pull < 0) return -1;
+  const stance = world.stances[w.tribe];
+  const curDist = pull > 0 ? Math.abs(targetScratch[0]! - tx) + Math.abs(targetScratch[1]! - tz) : 0;
+  const curH = stance === 'attack' ? world.terrain.heightAt(tx, tz) : 0;
   let best = -1;
   let bestScore = -Infinity;
   for (let d = 0; d < DIRS.length; d++) {
@@ -249,10 +326,20 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
     let score = rng() * 1.5; // always consume rng once per candidate => deterministic
     if (!inBounds(world, nx, nz) || hasHouse(ix, nx, nz) || isWater(world, nx, nz)) continue;
     if (swampAtIx(world, ix, nx, nz)?.tribe === w.tribe) continue;
-    if (!Number.isNaN(flatHeight(world, ix, nx, nz))) score += 2;
-    if (canSettle(world, ix, nx, nz)) score += 1;
-    // Bonus for flat neighbours of the target: drifts toward larger flat areas.
-    for (const [ex, ez] of DIRS) if (!Number.isNaN(flatHeight(world, ix, nx + ex, nz + ez))) score += 0.4;
+    if (stance === 'settle') {
+      if (!Number.isNaN(flatHeight(world, ix, nx, nz))) score += 2;
+      if (canSettle(world, ix, nx, nz)) score += 1;
+      // Bonus for flat neighbours of the target: drifts toward larger flat areas.
+      for (const [ex, ez] of DIRS) if (!Number.isNaN(flatHeight(world, ix, nx + ex, nz + ez))) score += 0.4;
+    } else if (stance === 'attack') {
+      // Slight tactical preference for higher ground while advancing.
+      if (world.terrain.heightAt(nx, nz) > curH) score += 0.25;
+    }
+    if (pull > 0) {
+      const nd = Math.abs(targetScratch[0]! - nx) + Math.abs(targetScratch[1]! - nz);
+      if (nd < curDist) score += pull;
+      else if (nd > curDist) score -= pull * 0.5;
+    }
     if (score > bestScore) { bestScore = score; best = d; }
   }
   return best;
@@ -286,7 +373,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       continue;
     } // drown
     if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
-    if (canSettle(world, ix, tx, tz)) {
+    if (world.stances[w.tribe] === 'settle' && canSettle(world, ix, tx, tz)) {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
       if (rng() >= PACING.settleChance) continue;
       const pop = Math.min(w.strength, houseCapacity(1));
@@ -315,17 +402,29 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   let anyMerged = false;
   for (let i = 0; i < walkers.length; i++) {
     const w = walkers[i]!;
+    if (w.strength >= MAX_STRENGTH) continue; // full-strength walkers don't block smaller ones from merging
     const t = tileIndexOf(ix, w);
     if (t < 0) continue; // unreachable: off-grid walkers drowned in step 1
     const slot = w.tribe * tiles + t;
     const other = ix.mergeGen[slot] === gen ? walkers[ix.mergeSlot[slot]!]! : undefined;
-    if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < PACING.mergeChance) {
+    const chance = world.stances[w.tribe] === 'gather' ? PACING.gatherMergeChance : PACING.mergeChance;
+    if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < chance) {
       other.strength += w.strength;
       merged[i] = 1; anyMerged = true;
       emitEvent(world, { kind: 'walkerMerged', tick: world.tick, survivorId: other.id, absorbedId: w.id, tribe: w.tribe, x: other.x, z: other.z, strength: other.strength });
     } else if (!other) { ix.mergeGen[slot] = gen; ix.mergeSlot[slot] = i; }
   }
   if (anyMerged) compactMarked(walkers, merged);
+
+  // 2b. Walker vs. Walker melee combat (with high-ground bonus).
+  if (world.tick % PACING.combatPeriodTicks === 0 && walkers.length >= 2) {
+    stepWalkerCombat(world, ix, rng);
+  }
+
+  // 2c. Walker vs. Enemy House raiding & capture.
+  if (world.tick % PACING.raidPeriodTicks === 0 && walkers.length > 0 && world.houses.length > 0) {
+    stepHouseRaids(world, ix, rng);
+  }
 
   // 3. Houses: upgrade/downgrade toward what the land supports, grow, release walkers when full.
   let out0 = 0, out1 = 0;
@@ -373,5 +472,117 @@ const tileIndexOf = (ix: SimIndex, w: Walker) => {
   const tx = Math.floor(w.x), tz = Math.floor(w.z);
   return tx < 0 || tz < 0 || tx >= ix.size || tz >= ix.size ? -1 : tz * ix.size + tx;
 };
+
+/** Resolve melee clashes between opposing walkers within Manhattan distance 1 (same or adjacent tile). */
+function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): void {
+  const walkers = world.walkers;
+  const n = walkers.length;
+  let has0 = false, has1 = false;
+  for (let i = 0; i < n; i++) {
+    if (walkers[i]!.tribe === 0) has0 = true; else has1 = true;
+    if (has0 && has1) break;
+  }
+  if (!has0 || !has1) return;
+
+  const dead = removeMarks(ix, n);
+  const fought = foughtMarks(ix, n);
+  let anyDead = false;
+  for (let i = 0; i < n; i++) {
+    if (dead[i] || fought[i]) continue;
+    const a = walkers[i]!;
+    if (a.tribe !== 0) continue;
+    const ax = Math.floor(a.x), az = Math.floor(a.z);
+    for (let j = 0; j < n; j++) {
+      if (dead[j] || fought[j]) continue;
+      const b = walkers[j]!;
+      if (b.tribe !== 1) continue;
+      const bx = Math.floor(b.x), bz = Math.floor(b.z);
+      if (Math.abs(ax - bx) + Math.abs(az - bz) > 1) continue;
+      fought[i] = 1;
+      fought[j] = 1;
+      const hA = world.terrain.heightAt(ax, az);
+      const hB = world.terrain.heightAt(bx, bz);
+      const powA = combatPower(a.strength, hA - hB);
+      const powB = combatPower(b.strength, hB - hA);
+      const aWins = rng() * (powA + powB) < powA;
+      const winner = aWins ? a : b;
+      const loser = aWins ? b : a;
+      const loserIdx = aWins ? j : i;
+      const highGround = aWins ? hA > hB : hB > hA;
+      loser.strength -= 1;
+      emitEvent(world, {
+        kind: 'combatHit', tick: world.tick,
+        attackerId: winner.id, defenderId: loser.id, attackerTribe: winner.tribe,
+        x: loser.x, z: loser.z, damage: 1, highGround,
+      });
+      if (loser.strength <= 0) {
+        dead[loserIdx] = 1;
+        anyDead = true;
+        emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: loser.id, tribe: loser.tribe, x: loser.x, z: loser.z, cause: 'combat' });
+      }
+      break;
+    }
+  }
+  if (anyDead) compactMarked(walkers, dead);
+}
+
+/** Resolve raids by walkers standing orthogonally adjacent to an enemy house; empty houses are captured. */
+function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): void {
+  const walkers = world.walkers;
+  const n = walkers.length;
+  const dead = removeMarks(ix, n);
+  let anyDead = false;
+  for (let i = 0; i < n; i++) {
+    const w = walkers[i]!;
+    const wx = Math.floor(w.x), wz = Math.floor(w.z);
+    for (let d = 0; d < DIRS.length; d++) {
+      const nx = wx + DIRS[d]![0], nz = wz + DIRS[d]![1];
+      if (!hasHouse(ix, nx, nz)) continue;
+      let target: House | undefined;
+      for (const h of world.houses) {
+        if (h.tribe !== w.tribe && Math.floor(h.x) === nx && Math.floor(h.z) === nz) { target = h; break; }
+      }
+      if (!target) continue;
+      const hs = state(target);
+      const dh = world.terrain.heightAt(wx, wz) - world.terrain.heightAt(nx, nz);
+      const attPow = combatPower(w.strength, dh);
+      const garBase = Math.max(1, housePopulation(target)) * (1 + 0.15 * (target.level - 1));
+      const garPow = combatPower(garBase, -dh);
+      if (rng() * (attPow + garPow) < attPow) {
+        hs.pop = Math.max(0, hs.pop - 1);
+        if (hs.pop < 1) {
+          const fromTribe = target.tribe;
+          target.tribe = w.tribe;
+          hs.pop = 1;
+          hs.build = 0;
+          hs.decay = 0;
+          emitEvent(world, {
+            kind: 'houseCaptured', tick: world.tick, id: target.id,
+            fromTribe, toTribe: w.tribe, x: target.x, z: target.z, level: target.level,
+          });
+        } else {
+          emitEvent(world, {
+            kind: 'houseDamaged', tick: world.tick, id: target.id,
+            tribe: target.tribe, x: target.x, z: target.z, remainingPop: housePopulation(target),
+          });
+        }
+      } else {
+        w.strength -= 1;
+        emitEvent(world, {
+          kind: 'combatHit', tick: world.tick,
+          attackerId: target.id, defenderId: w.id, attackerTribe: target.tribe,
+          x: w.x, z: w.z, damage: 1, highGround: dh < 0,
+        });
+        if (w.strength <= 0) {
+          dead[i] = 1;
+          anyDead = true;
+          emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'combat' });
+        }
+      }
+      break;
+    }
+  }
+  if (anyDead) compactMarked(walkers, dead);
+}
 
 export type { House };

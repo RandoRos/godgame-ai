@@ -36,6 +36,10 @@ export interface PowerSource {
   affordable?(id: PowerId): boolean;
   /** Left-click terrain tool when no power is selected. Missing means 'raise'. */
   terrainMode?(): TerrainMode;
+  /** True while the player is placing their tribe rally banner. */
+  bannerArmed?(): boolean;
+  /** Called after a banner click is emitted so the UI can disarm banner placement. */
+  onBannerPlaced?(): void;
 }
 
 export interface RepeatTimers {
@@ -108,9 +112,19 @@ export function createInputController(deps: InputControllerDeps): InputControlle
   return {
     down(e) {
       cancel(); // a second pointerdown must never leave an old repeat timer running
-      const mode = decideInputMode(e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? 'raise');
+      const mode = decideInputMode(
+        e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? 'raise', deps.powers?.bannerArmed?.() ?? false,
+      );
       if (!mode) return false;
       pos = { clientX: e.clientX, clientY: e.clientY };
+      if (mode.kind === 'banner') {
+        const r = pickAt(pos);
+        if (r) {
+          deps.emit(actionFor(mode, r));
+          deps.powers?.onBannerPlaced?.();
+        }
+        return false;
+      }
       if (mode.kind === 'power') {
         const r = pickAt(pos);
         if (r && (deps.powers?.affordable?.(mode.power) ?? true)) deps.emit(actionFor(mode, r));

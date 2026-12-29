@@ -36,6 +36,10 @@ export interface SimIndex {
   flatGeneration: number;
   /** Per-walker scratch flags (index into world.walkers) for in-place removal. Grown on demand. */
   removeMark: Uint8Array;
+  /** Per-walker scratch flags for combat pairing within a tick. Grown on demand. */
+  foughtMark: Uint8Array;
+  /** True once both tribes have simultaneously had >= 1 entity (gates win/loss elimination). */
+  bothTribesActive: boolean;
 }
 
 const indices = new WeakMap<WorldState, SimIndex>();
@@ -56,6 +60,8 @@ function createIndex(size: number): SimIndex {
     flatH: new Float32Array(n),
     flatGeneration: 0,
     removeMark: new Uint8Array(64),
+    foughtMark: new Uint8Array(64),
+    bothTribesActive: false,
   };
 }
 
@@ -171,6 +177,13 @@ export function removeMarks(ix: SimIndex, n: number): Uint8Array {
   if (ix.removeMark.length < n) ix.removeMark = new Uint8Array(Math.max(n, ix.removeMark.length * 2));
   else ix.removeMark.fill(0, 0, n);
   return ix.removeMark;
+}
+
+/** Secondary scratch flags for `n` walkers (combat pairing), all cleared. */
+export function foughtMarks(ix: SimIndex, n: number): Uint8Array {
+  if (ix.foughtMark.length < n) ix.foughtMark = new Uint8Array(Math.max(n, ix.foughtMark.length * 2));
+  else ix.foughtMark.fill(0, 0, n);
+  return ix.foughtMark;
 }
 
 /** Remove the elements whose flag is set, in place, keeping order. Returns the removed count. */
