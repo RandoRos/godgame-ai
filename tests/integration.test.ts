@@ -16,7 +16,17 @@ function run(terrainSeed: number, worldSeed: number, ticks: number, each?: (w: W
 }
 
 const snapshot = (w: WorldState) =>
-  JSON.stringify({ tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, swamps: w.swamps, actions: w.actions, events: w.events, stances: w.stances, banners: w.banners, winner: w.winner, heights: Array.from(w.terrain.heights) });
+  JSON.stringify({
+    tick: w.tick, walkers: w.walkers, houses: w.houses, mana: w.mana, swamps: w.swamps, actions: w.actions, events: w.events,
+    stances: w.stances, banners: w.banners, winner: w.winner, bothTribesActive: w.bothTribesActive,
+    heights: Array.from(w.terrain.heights),
+    ecology: w.ecology && {
+      forest: Array.from(w.ecology.forest), roads: Array.from(w.ecology.roads),
+      flow: Array.from(w.ecology.flow), moisture: Array.from(w.ecology.moisture),
+      flowDir: Array.from(w.ecology.flowDir), springs: w.ecology.springs,
+      ecoVersion: w.ecology.ecoVersion, hydroVersion: w.ecology.hydroVersion,
+    },
+  });
 
 function stepRuleHolds(t: Terrain): boolean {
   const n = t.size + 1;
@@ -37,6 +47,22 @@ describe('integration (real terrain + world)', () => {
     expect(snapshot(run(3, 5, 2000))).toBe(snapshot(run(3, 5, 2000)));
     expect(snapshot(run(1, 1, 500))).not.toBe(snapshot(run(2, 1, 500)));
   });
+
+  it('is deterministic through combat (stances, banners, fights, ecology) over a 10-minute game', () => {
+    // The rival AI switches to attack after PACING.aiAttackGraceTicks (7 min), so 6000 ticks include combat.
+    let combatHits = 0, attackTicks = 0, bannerTicks = 0;
+    const a = run(1, 1, 6000, (w) => {
+      for (const e of w.events) if (e.kind === 'combatHit') combatHits++;
+      w.events.length = 0;
+      if (w.stances[1] === 'attack') attackTicks++;
+      if (w.banners[1] !== null) bannerTicks++;
+    });
+    const b = run(1, 1, 6000, (w) => { w.events.length = 0; });
+    expect(combatHits).toBeGreaterThan(0);
+    expect(attackTicks).toBeGreaterThan(0);
+    expect(bannerTicks).toBeGreaterThan(0);
+    expect(snapshot(a)).toBe(snapshot(b));
+  }, 60000);
 
   for (const [ts, ws] of [[1, 1], [2, 7], [42, 3]] as const) {
     it(`holds invariants over 3000 ticks (terrain ${ts}, world ${ws})`, () => {

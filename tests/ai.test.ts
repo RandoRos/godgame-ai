@@ -5,6 +5,9 @@ import {
 } from '../src/sim';
 import type { PlayerAction, Terrain, WorldState } from '../src/sim';
 
+type PowerAction = Extract<PlayerAction, { kind: 'power' }>;
+const isPower = (a: PlayerAction): a is PowerAction => a.kind === 'power';
+
 const mkWorld = (terrain: Terrain): WorldState =>
   ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
 
@@ -42,7 +45,7 @@ describe('rival AI', () => {
     for (let i = 0; i < 30; i++) {
       stepAI(w, 1, rng);
       for (const a of w.actions) {
-        if (a.kind === 'power') continue;
+        if (a.kind === 'power' || a.kind === 'setStance' || a.kind === 'clearBanner') continue;
         expect(Number.isInteger(a.x) && Number.isInteger(a.z)).toBe(true);
         expect(a.x >= 0 && a.z >= 0 && a.x < w.terrain.size && a.z < w.terrain.size).toBe(true);
       }
@@ -71,8 +74,8 @@ describe('rival AI', () => {
     addWalker(w, 0, 28, 4);
     w.mana[1] = POWER_COST.earthquake * AI_MANA_SPARE_FACTOR;
     const rng = mulberry32(5);
-    let power: PlayerAction | undefined;
-    for (let i = 0; i < 100 && !power; i++) { w.actions = []; stepAI(w, 1, rng); power = w.actions.find((a) => a.kind === 'power'); }
+    let power: PowerAction | undefined;
+    for (let i = 0; i < 100 && !power; i++) { w.actions = []; stepAI(w, 1, rng); power = w.actions.find(isPower); }
     expect(power).toMatchObject({ kind: 'power', tribe: 1, power: 'earthquake' });
     expect(Math.abs(power!.x - 21) <= 2 && Math.abs(power!.z - 21) <= 2).toBe(true);
   });

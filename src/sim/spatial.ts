@@ -38,8 +38,6 @@ export interface SimIndex {
   removeMark: Uint8Array;
   /** Per-walker scratch flags for combat pairing within a tick. Grown on demand. */
   foughtMark: Uint8Array;
-  /** True once both tribes have simultaneously had >= 1 entity (gates win/loss elimination). */
-  bothTribesActive: boolean;
 }
 
 const indices = new WeakMap<WorldState, SimIndex>();
@@ -61,7 +59,6 @@ function createIndex(size: number): SimIndex {
     flatGeneration: 0,
     removeMark: new Uint8Array(64),
     foughtMark: new Uint8Array(64),
-    bothTribesActive: false,
   };
 }
 
