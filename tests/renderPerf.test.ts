@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createTerrain, createWorld, mulberry32, tickWorld } from '../src/sim';
+import { recomputeHydrology } from '../src/sim/hydrology';
 import type { WorldState } from '../src/sim/types';
+import { createRiverPropsLayer } from '../src/render/riverProps';
 import { planCascadeUpdates, sunTurned, SOFT_MOVE } from '../src/render/shadowCache';
 import { dirtyVegetationChunks, scatterVegetation, vegetationTileSignatures } from '../src/render/vegetation';
 import type { TileRect } from '../src/render/vegetation';
@@ -269,5 +271,96 @@ describe('perf harness', () => {
     expect(r.frames).toBeGreaterThan(0);
     expect(r.calls).toBe(3);
     probe.dispose();
+  });
+});
+
+describe('ChunkedInstances buffer disposal (#23)', () => {
+  it('disposes replaced extra InstancedBufferAttributes when a chunk grows', () => {
+    const scene = new THREE.Scene();
+    const ci = new ChunkedInstances(scene, {
+      name: 'grow-test',
+      geometry: new THREE.BoxGeometry(),
+      material: new THREE.MeshBasicMaterial(),
+      chunk: 16,
+      extras: { aWalk: 4 },
+    });
+    ci.setMapSize(32);
+    const m = new THREE.Matrix4();
+    const extra = new Float32Array(4);
+    ci.begin();
+    for (let i = 0; i < 4; i++) ci.push(m.makeTranslation(1 + i, 0, 1).elements, undefined, extra);
+    ci.end();
+
+    let mesh0: THREE.InstancedMesh | null = null;
+    scene.traverse((o) => { if (!mesh0 && (o as THREE.InstancedMesh).isInstancedMesh) mesh0 = o as THREE.InstancedMesh; });
+    expect(mesh0).not.toBeNull();
+    const attr0 = mesh0!.geometry.getAttribute('aWalk') as THREE.InstancedBufferAttribute;
+    let disposed = 0;
+    attr0.addEventListener('dispose', () => { disposed++; });
+
+    // Exceed initial capacity (16) so the chunk must reallocate extras.
+    ci.begin();
+    for (let i = 0; i < 30; i++) ci.push(m.makeTranslation(1 + (i % 10), 0, 1 + Math.floor(i / 10)).elements, undefined, extra);
+    ci.end();
+
+    expect(disposed).toBe(1);
+    ci.dispose();
+  });
+});
+
+describe('river-props instancing and bank rock variation (#6, #21)', () => {
+  it('uses per-kind InstancedMeshes with varied bank rock colors', () => {
+    const scene = new THREE.Scene();
+    const layer = createRiverPropsLayer(scene);
+    layer.setPlacements(
+      [
+        { kind: 'shrine', x: 5, y: 2, z: 5, rotY: 0, scale: 1 },
+        { kind: 'bridge', x: 6, y: 1, z: 6, rotY: 1, scale: 1 },
+        { kind: 'reeds', x: 7, y: 1, z: 7, rotY: 0.5, scale: 1 },
+      ],
+      [],
+      [
+        { x: 4.2, y: 1, z: 5.1, rotY: 0.2, scale: 1, squash: 0.7 },
+        { x: 8.7, y: 1, z: 9.4, rotY: 1.9, scale: 1.2, squash: 0.6 },
+        { x: 12.3, y: 1, z: 3.8, rotY: 3.1, scale: 0.9, squash: 0.8 },
+      ],
+    );
+    const meshes: THREE.Mesh[] = [];
+    scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    expect(meshes.some((m) => (m as unknown as THREE.BatchedMesh).isBatchedMesh)).toBe(false);
+    const rocks = scene.getObjectByName('river-rocks') as THREE.InstancedMesh;
+    expect(rocks.count).toBe(3);
+    expect(rocks.frustumCulled).toBe(true);
+    const c0 = new THREE.Color(), c1 = new THREE.Color(), c2 = new THREE.Color();
+    rocks.getColorAt(0, c0);
+    rocks.getColorAt(1, c1);
+    rocks.getColorAt(2, c2);
+    expect(c0.equals(c1) && c1.equals(c2)).toBe(false);
+    layer.dispose();
+  });
+});
+
+describe('hydrology scratch buffer reuse (#31)', () => {
+  it('produces identical flow, direction, surface and moisture across repeated runs', () => {
+    const world = createWorld(createTerrain(64, 42), 7);
+    recomputeHydrology(world, false);
+    const eco = world.ecology!;
+    const flow0 = eco.flow.slice();
+    const dir0 = eco.flowDir.slice();
+    const surf0 = eco.waterSurface!.slice();
+    const moist0 = eco.moisture.slice();
+
+    // Run on a different map size in between to exercise buffer resizing, then rerun on original world.
+    const small = createWorld(createTerrain(32, 11), 3);
+    recomputeHydrology(small, false);
+    recomputeHydrology(world, false);
+
+    expect(eco.flow).toEqual(flow0);
+    expect(eco.flowDir).toEqual(dir0);
+    expect(eco.moisture).toEqual(moist0);
+    for (let i = 0; i < surf0.length; i++) {
+      if (Number.isNaN(surf0[i]!)) expect(Number.isNaN(eco.waterSurface![i]!)).toBe(true);
+      else expect(eco.waterSurface![i]).toBe(surf0[i]);
+    }
   });
 });

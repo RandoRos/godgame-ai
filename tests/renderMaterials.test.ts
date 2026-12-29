@@ -69,11 +69,12 @@ describe('render materials: WebGPU vertex-buffer budget', () => {
     const required = [
       ...[1, 2, 3, 4, 5].flatMap((l) => [`houses-${l}-blue`, `houses-${l}-red`]),
       'walkers-0', 'walkers-1', 'props-field', 'props-small', 'props-tall', 'props-sheep', 'props-cow', 'props-sails',
-      'veg-conifer', 'veg-oak', 'veg-rock', 'veg-tuft', 'rivers', 'vfx-particles', 'vfx-rings',
+      'veg-conifer', 'veg-oak', 'veg-rock', 'veg-tuft', 'rivers', 'river-props', 'vfx-particles', 'vfx-rings',
     ];
     for (const n of required) expect(names.has(n), n).toBe(true);
     expect(meshes.some((m) => (m as THREE.InstancedMesh).isInstancedMesh)).toBe(true);
-    expect(meshes.some((m) => (m as unknown as THREE.BatchedMesh).isBatchedMesh)).toBe(true);
+    // Avoid BatchedMesh on WebGPU where it expands into per-instance draw calls (#6, #29).
+    expect(meshes.some((m) => (m as unknown as THREE.BatchedMesh).isBatchedMesh)).toBe(false);
 
     const over = meshes
       .map((m) => ({ name: `${m.parent?.name ?? ''}/${m.name}`, n: countVertexBuffers(m) }))

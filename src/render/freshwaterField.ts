@@ -640,7 +640,7 @@ export function buildSurfaceGrid(
     for (let a = 0; a < n; a++) {
       const v = b * n + a;
       const st = steep[v]!;
-      if (st > 0.06) speed[v] = speed[v]! + st * 2.4 + Math.min(1.6, Math.max(0, (st - 0.06) * 6));
+      if (st > 0.06) speed[v] = speed[v]! + st * 1.6 + Math.min(1.0, Math.max(0, (st - 0.08) * 3.5));
       if (st <= 0.45) continue;
       const yc = y[v]!;
       for (let db = -R; db <= R; db++) {

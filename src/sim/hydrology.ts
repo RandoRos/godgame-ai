@@ -192,6 +192,7 @@ class TileHeap {
       c = p;
     }
   }
+  clear(): void { this.n = 0; }
   pop(): number {
     const top = this.idx[0]!;
     this.n--;
@@ -220,6 +221,43 @@ interface Lake {
   inflow: number;
 }
 
+/** Reusable per-map-size scratch arrays so terrain sculpting doesn't allocate grids on every edit. */
+interface HydroScratch {
+  tiles: number;
+  elev: Float32Array;
+  outlet: Uint8Array;
+  filled: Float32Array;
+  recv: Int32Array;
+  closed: Uint8Array;
+  pit: Int32Array;
+  lakeOf: Int32Array;
+  channel: Uint8Array;
+  bankOf: Int32Array;
+  moistureScratch: Float32Array;
+  heap: TileHeap;
+}
+
+let cachedScratch: HydroScratch | null = null;
+
+function getHydroScratch(tiles: number): HydroScratch {
+  if (cachedScratch && cachedScratch.tiles === tiles) return cachedScratch;
+  cachedScratch = {
+    tiles,
+    elev: new Float32Array(tiles),
+    outlet: new Uint8Array(tiles),
+    filled: new Float32Array(tiles),
+    recv: new Int32Array(tiles),
+    closed: new Uint8Array(tiles),
+    pit: new Int32Array(tiles),
+    lakeOf: new Int32Array(tiles),
+    channel: new Uint8Array(tiles),
+    bankOf: new Int32Array(tiles),
+    moistureScratch: new Float32Array(tiles),
+    heap: new TileHeap(tiles),
+  };
+  return cachedScratch;
+}
+
 /**
  * Route spring water over the terrain. Fills `flow`, `flowDir` and `surface` (all reset by the caller).
  *
@@ -236,14 +274,13 @@ interface Lake {
  * Surfaces: channel tiles = their filled height (= ground), lakes = spill level, banks = their channel's surface.
  * Following flowDir, the surface never rises.
  */
-function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array): void {
+function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array, ws: HydroScratch): void {
   const terrain = world.terrain;
   const size = terrain.size;
   const tiles = size * size;
   const { flow, flowDir } = eco;
 
-  const elev = new Float32Array(tiles);
-  const outlet = new Uint8Array(tiles);
+  const { elev, outlet, filled, recv, closed, pit, lakeOf, channel, bankOf, heap } = ws;
   for (let z = 0; z < size; z++) {
     for (let x = 0; x < size; x++) {
       const i = z * size + x;
@@ -253,11 +290,9 @@ function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array)
   }
 
   // 1. Priority flood.
-  const filled = new Float32Array(tiles);
-  const recv = new Int32Array(tiles).fill(-1);
-  const closed = new Uint8Array(tiles);
-  const heap = new TileHeap(tiles);
-  const pit = new Int32Array(tiles);
+  recv.fill(-1);
+  closed.fill(0);
+  heap.clear();
   let pitHead = 0, pitTail = 0;
   for (let z = 0; z < size; z++) {
     for (let x = 0; x < size; x++) {
@@ -296,7 +331,7 @@ function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array)
   };
 
   // Lakes: 8-connected pooled tiles at one fill level, built when a river first enters them.
-  const lakeOf = new Int32Array(tiles).fill(-1);
+  lakeOf.fill(-1);
   const lakes: Lake[] = [];
   const lakeAt = (entry: number): Lake => {
     if (lakeOf[entry]! >= 0) return lakes[lakeOf[entry]!]!;
@@ -353,7 +388,7 @@ function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array)
     return v;
   };
 
-  const channel = new Uint8Array(tiles);
+  channel.fill(0);
   const wet = (i: number, q: number) => {
     flow[i] = flow[i]! + q;
     channel[i] = 1;
@@ -415,7 +450,7 @@ function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array)
   }
 
   // 4. Wide channels wet their low banks. Each bank tile joins the highest-flow channel tile next to it.
-  const bankOf = new Int32Array(tiles).fill(-1);
+  bankOf.fill(-1);
   for (let c = 0; c < tiles; c++) {
     if (!channel[c] || lakeOf[c]! >= 0) continue;
     const r = riverWidth(flow[c]!) / 2;
@@ -460,10 +495,11 @@ export function recomputeHydrology(world: WorldState, emit = false): void {
   flow.fill(0);
   flowDir.fill(-1);
   surface.fill(Number.NaN);
-  if (eco.springs.length > 0) routeWater(world, eco, surface);
+  const ws = getHydroScratch(tiles);
+  if (eco.springs.length > 0) routeWater(world, eco, surface, ws);
 
   // Base soil moisture from rivers, swamps, coast proximity, and elevation.
-  const scratch = new Float32Array(tiles);
+  const scratch = ws.moistureScratch;
   for (let z = 0; z < size; z++) {
     for (let x = 0; x < size; x++) {
       const idx = z * size + x;

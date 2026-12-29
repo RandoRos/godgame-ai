@@ -151,10 +151,8 @@ async function boot(): Promise<void> {
   console.info(`[boot] renderer backend: ${view.backend()}`);
 
   if (!(await stage('shaders'))) return;
-  // Build pipelines asynchronously before the first frame (WebGPU compiles them off the main thread).
-  await view.renderer.compileAsync(view.scene, view.camera, null, (e) => {
-    if (e.total > 0) loading.progress(e.loaded / e.total);
-  });
+  // Build pipelines asynchronously before the first frame (including initially hidden banners & VFX).
+  await view.warmUp((p) => loading.progress(p));
   if (disposed) return;
 
   if (!(await stage('light'))) return;

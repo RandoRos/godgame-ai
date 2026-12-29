@@ -122,11 +122,11 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     const fy = fuv.y;
     const sp = speed.mul(float(1.0).sub(isLake));
     const jit = foamNode.sample(P.xz.mul(0.043)).b;
-    const ph0 = fract(t.mul(0.4).add(jit));
+    const ph0 = fract(t.mul(0.18).add(jit));
     const ph1 = fract(ph0.add(0.5));
     const w0 = float(1.0).sub(ph0.mul(2.0).sub(1.0).abs());
     const w1 = float(1.0).sub(w0);
-    const vel = dir.mul(min(sp, 3.0)).mul(2.5);
+    const vel = dir.mul(min(sp, 3.0)).mul(1.9);
     const wind = vec2(t.mul(0.011), t.mul(0.007));
     const q0 = P.xz.add(wind).sub(vel.mul(ph0));
     const q1 = P.xz.add(wind).sub(vel.mul(ph1)).add(vec2(0.31, 0.57));
@@ -192,7 +192,7 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     const cover = float(1.0).sub(Tm);
 
     // Caustics dancing on the visible bed in the shallows.
-    const bedP = P.xz.add(dir.mul(t.mul(min(sp, 1.5)).mul(0.08)));
+    const bedP = P.xz.add(dir.mul(t.mul(min(sp, 1.5)).mul(0.04)));
     const cau1 = foamNode.sample(bedP.mul(0.62).add(vec2(t.mul(0.05), t.mul(0.03)))).b;
     const cau2 = foamNode.sample(vec2(bedP.y, bedP.x.negate()).mul(0.5).add(vec2(t.mul(-0.04), t.mul(0.045))).add(0.41)).b;
     const cau = cau1.mul(cau2).mul(2.4).mul(exp(depth.mul(-2.2))).mul(smoothstep(0.02, 0.15, depth)).mul(sunUp).mul(float(1.0).sub(steep));
@@ -204,14 +204,14 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     const lace = flowF(0.62, 'r');
     const lace2 = flowF(1.45, 'r');
     const bub = flowF(2.6, 'a');
-    const brk = foamNode.sample(P.xz.mul(0.15).sub(dir.mul(t.mul(sp).mul(0.1)))).g;
+    const brk = foamNode.sample(P.xz.mul(0.15).sub(dir.mul(t.mul(sp).mul(0.04)))).g;
     const pat = clamp(lace.mul(0.5).add(lace2.mul(0.35)).add(bub.mul(0.3)), 0.0, 1.0);
     // Waterfall faces: fast vertical streaks (veil sheets use their own uv; surface faces use world
     // across-flow position and height).
     const fAcross = mix(dot(P.xz, acrossDir), fx, isVeil);
     const fAlong = mix(P.y.negate().mul(1.6), fy, isVeil);
-    const fallStreak = foamNode.sample(vec2(fAcross.mul(1.4), fAlong.mul(0.22).sub(t.mul(1.6)))).g;
-    const fallFine = foamNode.sample(vec2(fAcross.mul(3.2).add(0.5), fAlong.mul(0.5).sub(t.mul(2.3)))).r;
+    const fallStreak = foamNode.sample(vec2(fAcross.mul(1.4), fAlong.mul(0.22).sub(t.mul(0.85)))).g;
+    const fallFine = foamNode.sample(vec2(fAcross.mul(3.2).add(0.5), fAlong.mul(0.5).sub(t.mul(1.25)))).r;
     const face = smoothstep(0.2, 0.55, steep);
     const fallFoam = face.mul(smoothstep(0.3, 0.7, fallStreak.mul(0.6).add(fallFine.mul(0.55)))).mul(0.9).add(face.mul(0.08));
     // Rapids: streaky patches where the reach is fast; lip and plunge churn from the attribute.

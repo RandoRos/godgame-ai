@@ -55,6 +55,8 @@ export interface WorldView {
   getSettings(): RenderSettings;
   /** Active rendering backend once `ready` resolves. */
   backend(): 'webgpu' | 'webgl2';
+  /** Pre-compile all scene shaders (including initially hidden banners, VFX and empty prop pools). */
+  warmUp(onProgress?: (fraction: number) => void): Promise<void>;
   /** Debug counters for the perf harness: LOD/culling state of the chunked layers. */
   renderStats(): Record<string, unknown>;
 }
@@ -602,6 +604,60 @@ export function createWorldView(container: HTMLElement): WorldView {
     return detectGpuCapabilities(renderer).backend;
   }
 
+  async function warmUp(onProgress?: (fraction: number) => void): Promise<void> {
+    if (!rendererReady || disposed) return;
+    // Temporarily reveal hidden scene objects (banners, empty VFX/swamp/prop meshes) so compileAsync
+    // builds their pipelines off the main thread instead of stalling on the first attack or cast.
+    const savedVis: Array<{ obj: THREE.Object3D; visible: boolean }> = [];
+    const savedCount: Array<{ mesh: THREE.InstancedMesh; count: number }> = [];
+    const savedBannerY = [bannerGroups[0].position.y, bannerGroups[1].position.y] as const;
+    let tempSwampGeo: THREE.BufferGeometry | null = null;
+    const prevSwampGeo = swampMesh.geometry;
+    if (!prevSwampGeo.getAttribute('position')) {
+      tempSwampGeo = new THREE.BufferGeometry();
+      tempSwampGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, -100, 0, 0.1, -100, 0, 0, -100, 0.1], 3));
+      tempSwampGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+      tempSwampGeo.setAttribute('color', new THREE.Float32BufferAttribute([0.2, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.2, 0.1], 3));
+      swampMesh.geometry = tempSwampGeo;
+    }
+    bannerGroups[0].position.y = -100;
+    bannerGroups[1].position.y = -100;
+    scene.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      // Hide unpopulated geometries (e.g. brush feedback children under a hidden group) during compileAsync.
+      if (m.isMesh && !m.geometry?.getAttribute('position')) {
+        if (m.visible) {
+          savedVis.push({ obj: m, visible: true });
+          m.visible = false;
+        }
+        return;
+      }
+      if (!obj.visible) {
+        savedVis.push({ obj, visible: false });
+        obj.visible = true;
+      }
+      const im = obj as THREE.InstancedMesh;
+      if (im.isInstancedMesh && im.count === 0) {
+        savedCount.push({ mesh: im, count: 0 });
+        im.count = 1;
+      }
+    });
+    try {
+      await renderer.compileAsync(scene, camera, null, (e) => {
+        if (onProgress && e.total > 0) onProgress(e.loaded / e.total);
+      });
+    } finally {
+      for (const s of savedCount) s.mesh.count = s.count;
+      for (const s of savedVis) s.obj.visible = s.visible;
+      bannerGroups[0].position.y = savedBannerY[0];
+      bannerGroups[1].position.y = savedBannerY[1];
+      if (tempSwampGeo) {
+        swampMesh.geometry = prevSwampGeo;
+        tempSwampGeo.dispose();
+      }
+    }
+  }
+
   function renderStats(): Record<string, unknown> {
     const passes = post && needsPost()
       ? post.activePasses()
@@ -671,6 +727,6 @@ export function createWorldView(container: HTMLElement): WorldView {
   return {
     scene, camera, renderer, ready, terrainMesh, update, render, resize, dispose, sun, setQuality,
     setSunAngles: (azimuth, elevation) => applySettings({ sunAzimuth: azimuth, sunElevation: elevation }),
-    applySettings, getSettings, backend, renderStats,
+    applySettings, getSettings, backend, warmUp, renderStats,
   };
 }
