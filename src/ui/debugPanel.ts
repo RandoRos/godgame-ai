@@ -1,3 +1,4 @@
+import { acquireTheme, createPanel, injectCss, releaseTheme } from './theme';
 import {
   HOUSE_LEVEL_NAMES, SLIDER_STEPS, SPEED_QUICK, SPEED_SNAPS,
   clampSpeed, formatGameTime, formatSpeed, parseSettings, sliderToSpeed, speedToSlider, stepSnap,
@@ -37,31 +38,33 @@ export interface DebugPanel {
 const STORAGE_KEY = 'gg.debugPanel';
 
 const CSS = `
-.gg-dbg{position:absolute;top:12px;right:12px;width:248px;border-radius:14px;background:rgba(18,22,32,.78);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 28px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.08);font:500 12px/1.3 system-ui,-apple-system,sans-serif;color:#f2f5fa;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.5)}
-.gg-dbg-head{display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:none;color:inherit;font:600 11px/1 system-ui,-apple-system,sans-serif;letter-spacing:.1em;text-transform:uppercase;cursor:pointer;text-align:left;text-shadow:inherit}
-.gg-dbg-head:focus-visible{outline:2px solid #4da3ff;outline-offset:-2px;border-radius:14px}
-.gg-dbg-head .gg-dbg-time{margin-left:auto;font-size:12px;letter-spacing:.02em;font-variant-numeric:tabular-nums;color:#dfe6f1}
-.gg-dbg-chev{display:inline-block;transition:transform .15s;color:#c9d3e3}
-.gg-dbg[data-open=false] .gg-dbg-chev{transform:rotate(-90deg)}
+.gg-dbg{position:absolute;right:calc(14 * var(--u));bottom:calc(14 * var(--u));width:calc(214 * var(--u));--c:calc(8 * var(--u));z-index:4;font-size:calc(11.5 * var(--u));line-height:1.3;opacity:.92;transition:opacity .15s}
+.gg-dbg:hover,.gg-dbg[data-open=true]{opacity:1}
+.gg-dbg>.gg-body{display:flex;flex-direction:column-reverse;padding:calc(3 * var(--u)) calc(4 * var(--u))}
+.gg-dbg-head{display:flex;align-items:center;gap:calc(7 * var(--u));width:100%;padding:calc(6 * var(--u)) calc(9 * var(--u));border:0;background:none;color:#e9d9ae;font:700 calc(10 * var(--u))/1 sans-serif;font-family:inherit;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;text-align:left}
+.gg-dbg-head:focus-visible{outline:calc(2 * var(--u)) solid #7fdcff;outline-offset:calc(-2 * var(--u));border-radius:calc(4 * var(--u))}
+.gg-dbg-head .gg-dbg-time{margin-left:auto;font-size:calc(12 * var(--u));letter-spacing:.04em;font-variant-numeric:tabular-nums;color:#fff}
+.gg-dbg-chev{display:inline-block;transition:transform .15s;color:#e6c06a;transform:rotate(180deg)}
+.gg-dbg[data-open=false] .gg-dbg-chev{transform:none}
 .gg-dbg[data-open=false] .gg-dbg-body{display:none}
-.gg-dbg-kbd{font-size:10px;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.35);color:#dfe6f1;letter-spacing:0;text-transform:none}
-.gg-dbg-body{padding:2px 12px 12px;display:flex;flex-direction:column;gap:10px}
-.gg-dbg-row{display:flex;gap:6px;align-items:center}
-.gg-dbg-btn{flex:1;padding:6px 8px;border-radius:9px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#f2f5fa;font:inherit;cursor:pointer;transition:background .15s,border-color .15s;text-shadow:inherit}
-.gg-dbg-btn:hover:not(:disabled){background:rgba(255,255,255,.15)}
-.gg-dbg-btn:focus-visible{outline:2px solid #4da3ff;outline-offset:2px}
-.gg-dbg-btn[aria-pressed=true]{background:rgba(77,163,255,.3);border-color:rgba(77,163,255,.85)}
-.gg-dbg-btn:disabled{cursor:default;color:#9aa5b8;background:rgba(255,255,255,.03);border-style:dashed}
-.gg-dbg-btn.gg-dbg-paused{background:rgba(255,190,77,.25);border-color:rgba(255,190,77,.8)}
-.gg-dbg-label{display:flex;justify-content:space-between;margin-bottom:4px;color:#c9d3e3}
+.gg-dbg-kbd{font-size:calc(9.5 * var(--u));padding:calc(1 * var(--u)) calc(5 * var(--u));border-radius:calc(3 * var(--u));border:calc(1 * var(--u)) solid #a8813a;background:#0c1418;color:#ffe9b0;letter-spacing:0;text-transform:none}
+.gg-dbg-body{padding:calc(6 * var(--u)) calc(9 * var(--u)) calc(4 * var(--u));display:flex;flex-direction:column;gap:calc(8 * var(--u));border-bottom:calc(1 * var(--u)) solid rgba(230,192,106,.3)}
+.gg-dbg-row{display:flex;gap:calc(5 * var(--u));align-items:center}
+.gg-dbg-btn{flex:1;padding:calc(5 * var(--u)) calc(6 * var(--u));border-radius:calc(4 * var(--u));border:calc(1 * var(--u)) solid #7a5f2c;background:linear-gradient(180deg,#1d3a46,#0b1820);color:#eef2f5;font:600 calc(11 * var(--u))/1.2 sans-serif;font-family:inherit;cursor:pointer;transition:border-color .15s,box-shadow .15s;box-shadow:inset 0 calc(1 * var(--u)) 0 rgba(255,255,255,.1)}
+.gg-dbg-btn:hover:not(:disabled){border-color:#f3d488;box-shadow:0 0 calc(8 * var(--u)) rgba(110,220,255,.4),inset 0 calc(1 * var(--u)) 0 rgba(255,255,255,.15)}
+.gg-dbg-btn:focus-visible{outline:calc(2 * var(--u)) solid #7fdcff;outline-offset:calc(1 * var(--u))}
+.gg-dbg-btn[aria-pressed=true]{border-color:#ffe9a0;color:#ffe7a6;box-shadow:0 0 calc(8 * var(--u)) rgba(255,190,60,.55),inset 0 0 calc(6 * var(--u)) rgba(255,214,110,.3)}
+.gg-dbg-btn:disabled{cursor:default;color:#93a0a8;background:rgba(255,255,255,.03);border-style:dashed;border-color:#5a4a2c}
+.gg-dbg-btn.gg-dbg-paused{border-color:#ffc24a;color:#ffd98a;box-shadow:0 0 calc(10 * var(--u)) rgba(255,180,60,.6)}
+.gg-dbg-label{display:flex;justify-content:space-between;margin-bottom:calc(3 * var(--u));color:#b9c6cf}
 .gg-dbg-label b{color:#fff;font-variant-numeric:tabular-nums}
-.gg-dbg-slider{width:100%;margin:0 0 6px;accent-color:#4da3ff;cursor:pointer}
-.gg-dbg-quick .gg-dbg-btn{padding:4px 0;font-size:11px}
-.gg-dbg-stats{display:grid;grid-template-columns:1fr auto;gap:2px 12px;font-variant-numeric:tabular-nums}
-.gg-dbg-stats span:nth-child(odd){color:#c9d3e3}
-.gg-dbg-stats span:nth-child(even){text-align:right}
-.gg-dbg-stats .gg-dbg-sub{padding-left:10px}
-.gg-dbg-sep{grid-column:1/-1;height:1px;margin:4px 0;background:rgba(255,255,255,.12)}
+.gg-dbg-slider{width:100%;margin:0 0 calc(5 * var(--u));accent-color:#e6c06a;cursor:pointer}
+.gg-dbg-quick .gg-dbg-btn{padding:calc(3 * var(--u)) 0;font-size:calc(10.5 * var(--u))}
+.gg-dbg-stats{display:grid;grid-template-columns:1fr auto;gap:calc(1 * var(--u)) calc(10 * var(--u));font-variant-numeric:tabular-nums}
+.gg-dbg-stats .gg-dbg-k{color:#b9c6cf}
+.gg-dbg-stats .gg-dbg-v{text-align:right;color:#fff}
+.gg-dbg-stats .gg-dbg-sub{padding-left:calc(9 * var(--u))}
+.gg-dbg-sep{grid-column:1/-1;height:calc(1 * var(--u));margin:calc(3 * var(--u)) 0;background:linear-gradient(90deg,transparent,rgba(230,192,106,.45),transparent)}
 `;
 
 function isTypingTarget(t: EventTarget | null): boolean {
@@ -77,24 +80,23 @@ function writeStorage(v: string): void {
 }
 
 /**
- * Top-right collapsible debug panel. Keys: ` toggles the panel, Space pauses/resumes,
+ * Bottom-right collapsible debug panel (collapsed by default). Keys: ` toggles the panel, Space pauses/resumes,
  * . steps one tick while paused. Keys are ignored while typing in an input, and Space is
  * also left alone when a button has keyboard focus (the button's own activation wins).
  * Open/closed and speed persist in localStorage. On creation, onSpeed fires once with the
  * restored speed so the caller starts in sync. The panel starts unpaused.
  */
 export function createDebugPanel(container: HTMLElement, opts: DebugPanelOptions): DebugPanel {
-  const settings = parseSettings(readStorage(), { open: true, speed: clampSpeed(opts.initialSpeed ?? 1) });
+  const settings = parseSettings(readStorage(), { open: false, speed: clampSpeed(opts.initialSpeed ?? 1) });
   let open = settings.open;
   let speed = settings.speed;
   let paused = false;
   let quality: Quality = 'high';
   const persist = (): void => writeStorage(JSON.stringify({ open, speed }));
 
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  const root = document.createElement('div');
-  root.className = 'gg-dbg';
+  acquireTheme();
+  const style = injectCss(CSS);
+  const { root, body: shell } = createPanel('gg-dbg', false);
   root.setAttribute('role', 'region');
   root.setAttribute('aria-label', 'Debug panel');
 
@@ -196,8 +198,8 @@ export function createDebugPanel(container: HTMLElement, opts: DebugPanelOptions
   // Stats.
   const stats = el('div', 'gg-dbg-stats');
   const stat = (label: string, sub = false): HTMLSpanElement => {
-    const l = el('span', sub ? 'gg-dbg-sub' : undefined, label);
-    const v = el('span', undefined, '0');
+    const l = el('span', sub ? 'gg-dbg-k gg-dbg-sub' : 'gg-dbg-k', label);
+    const v = el('span', 'gg-dbg-v', '0');
     stats.append(l, v);
     return v;
   };
@@ -213,8 +215,8 @@ export function createDebugPanel(container: HTMLElement, opts: DebugPanelOptions
   const vMana = [stat('Mana · blue'), stat('Mana · red')];
   body.append(stats);
 
-  root.append(head, body);
-  container.append(style, root);
+  shell.append(head, body);
+  container.append(root);
 
   // Only touch the DOM when a value actually changes.
   const shown = new Map<HTMLElement, string>();
@@ -317,6 +319,7 @@ export function createDebugPanel(container: HTMLElement, opts: DebugPanelOptions
       window.removeEventListener('keydown', onKey);
       root.remove();
       style.remove();
+      releaseTheme();
     },
   };
 }

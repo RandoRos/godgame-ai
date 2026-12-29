@@ -1,0 +1,423 @@
+import * as THREE from 'three';
+import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
+import type { PowerId } from '../sim/types';
+import type { PickResult } from './picking';
+import type { PowerSource } from './brush';
+
+/** What the cursor feedback shows. */
+export type BrushMode =
+  | { kind: 'raise' }
+  | { kind: 'lower' }
+  | { kind: 'power'; power: PowerId; affordable?: boolean };
+
+export interface BrushFeedbackOptions {
+  /** Smooth rendered ground height, e.g. `(x, z) => groundY(terrain, x, z)`. */
+  groundY(x: number, z: number): number;
+  /** Terrain size in tiles (`terrain.size`). */
+  size: number;
+  /** Ring radius per power in world units. Defaults: sim SWAMP_RADIUS / EARTHQUAKE_RADIUS, flood 3. */
+  radius?: Partial<Record<PowerId, number>>;
+  /** Holding Shift previews the opposite terrain tool (matches attachInput). Default true. */
+  trackShift?: boolean;
+}
+
+export interface BrushFeedback {
+  /** Cursor target, or null to hide. Pass the same PickResult the input layer uses. */
+  setPick(pick: PickResult | null): void;
+  setMode(mode: BrushMode): void;
+  /** Brief flash, e.g. when an action is emitted. */
+  pulse(): void;
+  /** Animate and re-drape on the current terrain. Call once per frame with seconds. */
+  update(dt: number): void;
+  dispose(): void;
+}
+
+/** Brush mode for the current power-bar state. */
+export function brushModeOf(src: PowerSource | null): BrushMode {
+  const p = src?.selected() ?? null;
+  if (p) return { kind: 'power', power: p, affordable: src?.affordable?.(p) ?? true };
+  return { kind: src?.terrainMode?.() ?? 'raise' };
+}
+
+// Saturated on purpose: the post pipeline's AgX tone mapping pulls bright additive light toward white.
+const GOLD = new THREE.Color(1.0, 0.62, 0.12);
+const POWER_COLOR: Record<PowerId, THREE.Color> = {
+  swamp: new THREE.Color(0.35, 1.0, 0.1),
+  earthquake: new THREE.Color(1.0, 0.32, 0.04),
+  flood: new THREE.Color(0.08, 0.6, 1.0),
+};
+const POOR = new THREE.Color(0.75, 0.16, 0.12);
+
+const LOWER = new THREE.Color(1.0, 0.45, 0.08);
+const LIFT = 0.05;
+const STEP = 1 / 6; // drape sample spacing (matches the render mesh subdivision)
+const CURTAIN_H = 1.15;
+const ARROWS = 4;
+
+const RIBBON_VS = `
+attribute float edge; attribute float alpha;
+varying float vE; varying float vA;
+void main(){ vE = edge; vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+const RIBBON_FS = `
+uniform vec3 uColor; uniform float uGain;
+varying float vE; varying float vA;
+void main(){
+  float e = abs(vE);
+  float core = smoothstep(0.28, 0.0, e);
+  float glow = pow(1.0 - e, 2.2) * 0.55;
+  gl_FragColor = vec4(uColor * (core * 2.2 + glow * 1.2) * uGain, vA);
+}`;
+const CURTAIN_VS = `
+attribute float v; varying float vV; varying vec3 vW;
+void main(){ vV = v; vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const CURTAIN_FS = `
+uniform vec3 uColor; uniform float uGain; uniform float uTime; uniform float uDir;
+varying float vV; varying vec3 vW;
+void main(){
+  float fade = pow(1.0 - vV, 1.6);
+  // Bands of light travelling up (raise) or down (lower) the wall.
+  float band = 0.5 + 0.5 * sin((vV * 9.0 - uTime * 3.2 * uDir) + (vW.x + vW.z) * 0.6);
+  float a = fade * (0.7 + 0.5 * band);
+  gl_FragColor = vec4(uColor * a * uGain, 1.0);
+}`;
+const GLOW_FS = `
+uniform vec3 uColor; uniform float uGain; uniform float uTime; uniform float uSquare;
+varying vec2 vUv;
+void main(){
+  vec2 p = vUv * 2.0 - 1.0;
+  float d = mix(length(p), max(abs(p.x), abs(p.y)), uSquare);
+  float a = smoothstep(1.0, 0.0, d);
+  a = a * (0.75 + 0.1 * sin(uTime * 4.0));
+  gl_FragColor = vec4(uColor * a * uGain, 1.0);
+}`;
+const GLOW_VS = `
+varying vec2 vUv;
+void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+
+function additive(vs: string, fs: string, extra: Record<string, THREE.IUniform> = {}): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: vs,
+    fragmentShader: fs,
+    uniforms: { uColor: { value: GOLD.clone() }, uGain: { value: 1 }, uTime: { value: 0 }, ...extra },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
+  });
+}
+
+/** Growable vertex/index buffers for a mesh rebuilt each frame. */
+class Builder {
+  pos: number[] = [];
+  a: number[] = [];
+  b: number[] = [];
+  idx: number[] = [];
+  reset(): void { this.pos.length = 0; this.a.length = 0; this.b.length = 0; this.idx.length = 0; }
+  vert(x: number, y: number, z: number, a: number, b = 0): number {
+    this.pos.push(x, y, z);
+    this.a.push(a);
+    this.b.push(b);
+    return this.pos.length / 3 - 1;
+  }
+  quad(i0: number, i1: number, i2: number, i3: number): void { this.idx.push(i0, i1, i2, i1, i3, i2); }
+  flush(geo: THREE.BufferGeometry, aName: string, bName: string | null, itemB = 1): void {
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute(aName, new THREE.Float32BufferAttribute(this.a, 1));
+    if (bName) geo.setAttribute(bName, new THREE.Float32BufferAttribute(this.b, itemB));
+    geo.setIndex(this.idx);
+  }
+}
+
+function arrowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 96;
+  const g = c.getContext('2d')!;
+  g.translate(32, 50);
+  const path = (): void => {
+    g.beginPath();
+    g.moveTo(0, -38);
+    g.lineTo(22, -12);
+    g.lineTo(8, -12);
+    g.lineTo(8, 34);
+    g.lineTo(-8, 34);
+    g.lineTo(-8, -12);
+    g.lineTo(-22, -12);
+    g.closePath();
+  };
+  g.shadowColor = 'rgba(255,200,80,1)';
+  g.shadowBlur = 12;
+  const grd = g.createLinearGradient(0, -38, 0, 34);
+  grd.addColorStop(0, 'rgba(255,250,220,1)');
+  grd.addColorStop(0.5, 'rgba(255,214,110,.85)');
+  grd.addColorStop(1, 'rgba(255,170,40,0)');
+  g.fillStyle = grd;
+  path();
+  g.fill();
+  g.shadowBlur = 0;
+  g.strokeStyle = 'rgba(255,245,200,.9)';
+  g.lineWidth = 2;
+  path();
+  g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Glowing golden cursor feedback in the 3D scene.
+ * Raise/lower: gold-outlined tile footprint draped on the ground, soft additive glow, light curtains
+ * along its edges and arrows rising (raise) or sinking (lower). Powers: a pulsing ring in the power's
+ * colour with the power's radius (red-grey when unaffordable). Never touches sim state.
+ */
+export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptions): BrushFeedback {
+  const radius: Record<PowerId, number> = {
+    swamp: SWAMP_RADIUS, earthquake: EARTHQUAKE_RADIUS, flood: 3, ...opts.radius,
+  };
+  const group = new THREE.Group();
+  group.name = 'gg-brush-feedback';
+  group.renderOrder = 20;
+  scene.add(group);
+
+  const ribbonMat = additive(RIBBON_VS, RIBBON_FS);
+  const curtainMat = additive(CURTAIN_VS, CURTAIN_FS, { uDir: { value: 1 } });
+  const glowMat = additive(GLOW_VS, GLOW_FS, { uSquare: { value: 1 } });
+  const ribbonGeo = new THREE.BufferGeometry();
+  const curtainGeo = new THREE.BufferGeometry();
+  const glowGeo = new THREE.BufferGeometry();
+  const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
+  const curtain = new THREE.Mesh(curtainGeo, curtainMat);
+  const glow = new THREE.Mesh(glowGeo, glowMat);
+  for (const [m, o] of [[glow, 0], [curtain, 1], [ribbon, 2]] as const) {
+    m.frustumCulled = false;
+    m.renderOrder = 20 + o;
+    group.add(m);
+  }
+
+  const arrowTex = arrowTexture();
+  const arrows = Array.from({ length: ARROWS }, () => {
+    const mat = new THREE.SpriteMaterial({
+      map: arrowTex, color: GOLD.clone(), transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, toneMapped: false,
+    });
+    const s = new THREE.Sprite(mat);
+    s.scale.set(0.5, 0.75, 1);
+    s.renderOrder = 23;
+    group.add(s);
+    return s;
+  });
+
+  let pick: PickResult | null = null;
+  let mode: BrushMode = { kind: 'raise' };
+  let shift = false;
+  let time = 0;
+  let flash = 0;
+  const rb = new Builder();
+  const cb = new Builder();
+  const gb = new Builder();
+  const size = opts.size;
+  const gy = (x: number, z: number): number => {
+    const cx = Math.min(size, Math.max(0, x));
+    const cz = Math.min(size, Math.max(0, z));
+    return Math.max(opts.groundY(cx, cz), 0.2);
+  };
+
+  /** Ribbon along a polyline, flat on the ground. */
+  function addRibbon(pts: [number, number][], width: number, closed: boolean, alpha = 1): void {
+    const n = pts.length;
+    const hw = width / 2;
+    let prev = -1;
+    for (let i = 0; i < n; i++) {
+      const a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)]!;
+      const b = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)]!;
+      let tx = b[0] - a[0];
+      let tz = b[1] - a[1];
+      const l = Math.hypot(tx, tz) || 1;
+      tx /= l; tz /= l;
+      const [px, pz] = pts[i]!;
+      const lx = px - tz * hw;
+      const lz = pz + tx * hw;
+      const rx = px + tz * hw;
+      const rz = pz - tx * hw;
+      const i0 = rb.vert(lx, gy(lx, lz) + LIFT, lz, -1, alpha);
+      rb.vert(rx, gy(rx, rz) + LIFT, rz, 1, alpha);
+      if (prev >= 0) rb.quad(prev, prev + 1, i0, i0 + 1);
+      prev = i0;
+    }
+    if (closed && n > 1) rb.quad(prev, prev + 1, rb.pos.length / 3 - 2 * n, rb.pos.length / 3 - 2 * n + 1);
+  }
+  const line = (x0: number, z0: number, x1: number, z1: number): [number, number][] => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const k = Math.max(1, Math.ceil(len / STEP));
+    const out: [number, number][] = [];
+    for (let i = 0; i <= k; i++) out.push([x0 + ((x1 - x0) * i) / k, z0 + ((z1 - z0) * i) / k]);
+    return out;
+  };
+  const circle = (cx: number, cz: number, r: number): [number, number][] => {
+    const k = Math.max(24, Math.ceil((2 * Math.PI * r) / (STEP * 2)));
+    const out: [number, number][] = [];
+    for (let i = 0; i < k; i++) {
+      const a = (i / k) * Math.PI * 2;
+      out.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]);
+    }
+    return out;
+  };
+  /** Draped quad grid over [x0,x1]x[z0,z1] with uv 0..1. */
+  function addGlow(x0: number, z0: number, x1: number, z1: number): void {
+    const k = Math.max(2, Math.ceil(Math.max(x1 - x0, z1 - z0) / (STEP * 2)));
+    const base = gb.pos.length / 3;
+    for (let j = 0; j <= k; j++)
+      for (let i = 0; i <= k; i++) {
+        const x = x0 + ((x1 - x0) * i) / k;
+        const z = z0 + ((z1 - z0) * j) / k;
+        gb.pos.push(x, gy(x, z) + LIFT * 0.6, z);
+        gb.a.push(0);
+        gb.b.push(i / k, j / k);
+      }
+    for (let j = 0; j < k; j++)
+      for (let i = 0; i < k; i++) {
+        const a = base + j * (k + 1) + i;
+        gb.quad(a, a + 1, a + k + 1, a + k + 2);
+      }
+  }
+  /** Vertical light walls along a closed polyline. */
+  function addCurtain(pts: [number, number][], h: number): void {
+    let prev = -1;
+    const first = cb.pos.length / 3;
+    for (const [x, z] of pts) {
+      const y = gy(x, z) + LIFT;
+      const i0 = cb.vert(x, y, z, 0);
+      cb.vert(x, y + h, z, 1);
+      if (prev >= 0) cb.quad(prev, prev + 1, i0, i0 + 1);
+      prev = i0;
+    }
+    cb.quad(prev, prev + 1, first, first + 1);
+  }
+
+  function effective(): BrushMode {
+    if (mode.kind === 'power' || !shift) return mode;
+    return { kind: mode.kind === 'raise' ? 'lower' : 'raise' };
+  }
+
+  function rebuild(): void {
+    rb.reset(); cb.reset(); gb.reset();
+    const m = effective();
+    const visible = pick !== null;
+    group.visible = visible;
+    if (!pick) return;
+    const pulse = 1 + flash * 1.2;
+
+    if (m.kind === 'power') {
+      const color = m.affordable === false ? POOR : POWER_COLOR[m.power];
+      const r = radius[m.power];
+      const cx = pick.tile.x + 0.5;
+      const cz = pick.tile.z + 0.5;
+      const beat = 0.5 + 0.5 * Math.sin(time * 5);
+      addRibbon(circle(cx, cz, r), 0.34 + beat * 0.08, true);
+      addRibbon(circle(cx, cz, r * 0.55), 0.14, true, 0.45);
+      addRibbon(circle(cx, cz, 0.32), 0.12, true, 0.9);
+      // Two ripples travelling outward, fading.
+      for (const off of [0, 0.5]) {
+        const f = (time * 0.7 + off) % 1;
+        addRibbon(circle(cx, cz, r * (0.15 + 0.85 * f)), 0.22, true, (1 - f) * 0.8);
+      }
+      addGlow(cx - r * 1.08, cz - r * 1.08, cx + r * 1.08, cz + r * 1.08);
+      ribbonMat.uniforms.uColor!.value.copy(color);
+      glowMat.uniforms.uColor!.value.copy(color).multiplyScalar(0.55);
+      glowMat.uniforms.uSquare!.value = 0;
+      ribbonMat.uniforms.uGain!.value = (m.affordable === false ? 0.7 : 1) * pulse;
+      glowMat.uniforms.uGain!.value = (m.affordable === false ? 0.5 : 1) * pulse;
+      curtain.visible = false;
+      for (const a of arrows) a.visible = false;
+    } else {
+      // Footprint: the tiles sharing the target vertex.
+      const vx = pick.vertex.x;
+      const vz = pick.vertex.z;
+      const x0 = Math.max(0, vx - 1);
+      const z0 = Math.max(0, vz - 1);
+      const x1 = Math.min(size, vx + 1);
+      const z1 = Math.min(size, vz + 1);
+      for (let x = x0; x <= x1; x++) addRibbon(line(x, z0, x, z1), x === x0 || x === x1 ? 0.2 : 0.14, false);
+      for (let z = z0; z <= z1; z++) addRibbon(line(x0, z, x1, z), z === z0 || z === z1 ? 0.2 : 0.14, false);
+      const perim = [
+        ...line(x0, z0, x1, z0).slice(0, -1), ...line(x1, z0, x1, z1).slice(0, -1),
+        ...line(x1, z1, x0, z1).slice(0, -1), ...line(x0, z1, x0, z0).slice(0, -1),
+      ];
+      addCurtain(perim, CURTAIN_H * (1 + flash * 0.6));
+      addGlow(x0 - 0.35, z0 - 0.35, x1 + 0.35, z1 + 0.35);
+      const lower = m.kind === 'lower';
+      const col = lower ? LOWER : GOLD;
+      ribbonMat.uniforms.uColor!.value.copy(col);
+      curtainMat.uniforms.uColor!.value.copy(col);
+      glowMat.uniforms.uColor!.value.copy(col).multiplyScalar(0.6);
+      glowMat.uniforms.uSquare!.value = 1;
+      curtainMat.uniforms.uDir!.value = lower ? -1 : 1;
+      ribbonMat.uniforms.uGain!.value = pulse;
+      glowMat.uniforms.uGain!.value = pulse;
+      curtainMat.uniforms.uGain!.value = pulse;
+      curtain.visible = true;
+      // Arrows over the four tile centres, staggered.
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      arrows.forEach((s, i) => {
+        const ax = cx + (i % 2 ? 0.5 : -0.5);
+        const az = cz + (i < 2 ? -0.5 : 0.5);
+        const f = (time * 0.75 + i * 0.27) % 1;
+        const base = gy(ax, az);
+        const t = lower ? 1 - f : f;
+        s.position.set(ax, base + 0.35 + t * 1.7, az);
+        s.material.rotation = lower ? Math.PI : 0;
+        s.material.opacity = Math.sin(Math.PI * f) * 0.95;
+        s.material.color.copy(col).multiplyScalar(2.2);
+        s.visible = true;
+      });
+    }
+    rb.flush(ribbonGeo, 'edge', 'alpha');
+    cb.flush(curtainGeo, 'v', null);
+    gb.flush(glowGeo, 'aUnused', 'uv', 2);
+  }
+
+  const onKey = (e: KeyboardEvent): void => {
+    shift = e.shiftKey;
+  };
+  const onBlur = (): void => { shift = false; };
+  if (opts.trackShift ?? true) {
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
+    window.addEventListener('blur', onBlur);
+  }
+  group.visible = false;
+
+  return {
+    setPick(p) {
+      pick = p;
+      if (!p) group.visible = false;
+    },
+    setMode(m) {
+      mode = m;
+    },
+    pulse() {
+      flash = 1;
+    },
+    update(dt) {
+      time += Math.max(0, dt);
+      flash = Math.max(0, flash - dt * 3);
+      for (const mat of [ribbonMat, curtainMat, glowMat]) mat.uniforms.uTime!.value = time;
+      rebuild();
+    },
+    dispose() {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('blur', onBlur);
+      scene.remove(group);
+      for (const g of [ribbonGeo, curtainGeo, glowGeo]) g.dispose();
+      for (const m of [ribbonMat, curtainMat, glowMat]) m.dispose();
+      for (const a of arrows) a.material.dispose();
+      arrowTex.dispose();
+    },
+  };
+}

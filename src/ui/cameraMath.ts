@@ -57,3 +57,18 @@ export function orbitOffset(yaw: number, pitch: number, dist: number): { x: numb
   const h = Math.cos(pitch) * dist;
   return { x: Math.sin(yaw) * h, y: Math.sin(pitch) * dist, z: Math.cos(yaw) * h };
 }
+
+export interface Vec3 { x: number; y: number; z: number }
+
+/**
+ * Where a ray from `o` along `d` meets the horizontal plane y = `planeY`. Rays that miss (parallel or
+ * pointing away) or would land farther than `maxDist` horizontally are clamped to `maxDist` along the
+ * ray's horizontal direction, so a view footprint stays finite near the horizon.
+ */
+export function rayToGround(o: Vec3, d: Vec3, planeY: number, maxDist: number): { x: number; z: number } {
+  const hl = Math.hypot(d.x, d.z);
+  const t = d.y < -1e-6 ? (planeY - o.y) / d.y : Infinity;
+  if (t > 0 && Number.isFinite(t) && t * hl <= maxDist) return { x: o.x + d.x * t, z: o.z + d.z * t };
+  if (hl < 1e-9) return { x: o.x, z: o.z };
+  return { x: o.x + (d.x / hl) * maxDist, z: o.z + (d.z / hl) * maxDist };
+}
