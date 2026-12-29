@@ -1,9 +1,11 @@
 import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_COST } from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
+import { groundY } from './render/worldView';
 import {
   createCameraController, createPicker, attachInput, createHud,
-  createPowerBar, createTileHighlighter, createDebugPanel, advanceClock,
+  createPowerBar, createDebugPanel, advanceClock,
+  createMinimap, createBrushFeedback, brushModeOf, applyGodCursor,
 } from './ui';
 
 const TICK_MS = 100; // fixed simulation step, independent of frame rate
@@ -18,24 +20,33 @@ const rng = mulberry32(12345);
 
 const view = createWorldView(container);
 const dom = view.renderer.domElement;
-const camCtl = createCameraController(view.camera, dom, { size: terrain.size });
+const gy = (x: number, z: number) => groundY(terrain, x, z);
+const camCtl = createCameraController(view.camera, dom, { size: terrain.size, groundY: gy });
 camCtl.focus(terrain.size / 2, terrain.size / 2);
 const picker = createPicker(view.camera, dom, () => view.terrainMesh, terrain.size);
-const highlight = createTileHighlighter(view.scene, (x, z) => terrain.heightAt(x, z));
 const powerBar = createPowerBar(container, {
   powers: [
-    { id: 'swamp', label: 'Swamp', cost: POWER_COST.swamp, key: '1' },
-    { id: 'earthquake', label: 'Earthquake', cost: POWER_COST.earthquake, key: '2' },
-    { id: 'flood', label: 'Flood', cost: POWER_COST.flood, key: '3' },
+    { id: 'swamp', label: 'Swamp', cost: POWER_COST.swamp, key: '3' },
+    { id: 'earthquake', label: 'Earthquake', cost: POWER_COST.earthquake, key: '4' },
+    { id: 'flood', label: 'Flood', cost: POWER_COST.flood, key: '5' },
+  ],
+  terrain: { raiseKey: '1', lowerKey: '2' },
+  locked: [
+    { id: 'volcano', label: 'Volcano' },
+    { id: 'knight', label: 'Knight' },
+    { id: 'armageddon', label: 'Armageddon' },
   ],
   onSelect: () => {},
 });
+const brush = createBrushFeedback(view.scene, { groundY: gy, size: terrain.size });
+const cursor = applyGodCursor(container);
 // UI emits power targets as integer tile coords; the sim expects a continuous point, so aim at the tile centre.
-const emit = (a: PlayerAction) =>
+const emit = (a: PlayerAction) => {
+  brush.pulse();
   queueAction(world, a.kind === 'power' ? { ...a, x: a.x + 0.5, z: a.z + 0.5 } : a);
-const input = attachInput(dom, picker, powerBar, emit, {
-  onHover: (p) => highlight.setTile(p?.tile ?? null),
-});
+};
+const input = attachInput(dom, picker, powerBar, emit, { onHover: (p) => brush.setPick(p) });
+const minimap = createMinimap(container, { onNavigate: (x, z) => camCtl.focus(x, z) });
 const hud = createHud(container);
 let speed = 1;
 let paused = false;
@@ -66,7 +77,11 @@ view.renderer.setAnimationLoop((now: number) => {
   });
   camCtl.update(dt / 1000);
   view.update(world);
-  highlight.update();
+  const mode = brushModeOf(powerBar);
+  brush.setMode(mode);
+  cursor.set(mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
+  brush.update(dt / 1000);
+  minimap.update(world, camCtl, now);
   powerBar.update(world);
   hud.update(world);
   view.render();
@@ -76,7 +91,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     view.renderer.setAnimationLoop(null);
     removeEventListener('resize', onResize);
-    input.dispose(); debug.dispose(); powerBar.dispose(); highlight.dispose(); hud.dispose(); camCtl.dispose();
+    input.dispose(); debug.dispose(); powerBar.dispose(); brush.dispose(); minimap.dispose(); cursor.dispose(); hud.dispose(); camCtl.dispose();
     view.dispose();
     container.replaceChildren();
   });
