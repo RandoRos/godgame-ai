@@ -19,7 +19,83 @@ export interface RiverLayer {
   update(world: WorldState, timeSec: number): void;
   /** Advances flow, waterfall mist & spinning waterwheels every render frame. */
   animate(timeSec: number): void;
+  /** Bumped on every rebuild (river props cast shadows). */
+  readonly version: number;
   dispose(): void;
+}
+
+/** Level 2+ houses within this Chebyshev distance of a river tile can get a watermill (<= 3.6 from the stream). */
+const MILL_REACH = 5;
+/** Any house within this distance of a river tile can block a mill spot (< 1.1 from a bank ~0.7 off the stream). */
+const BLOCK_REACH = 3;
+/** Tiles within this distance of a river tile can affect bridge placement (road checks). */
+const BRIDGE_REACH = 2;
+/**
+ * Min seconds between rebuilds caused only by roads/houses (bridges, mills). Road wear near the
+ * 40/50 bands flips back and forth as villagers come and go; hydrology changes rebuild at once.
+ */
+const RIVER_DETAIL_INTERVAL = 1;
+
+/**
+ * Tiles near rivers, by reach: `bridge` lists tiles within BRIDGE_REACH of a flowing tile, `mill`
+ * flags tiles within MILL_REACH. Recomputed only when hydrology changes.
+ */
+export interface RiverReach { bridge: Int32Array; mill: Uint8Array; block: Uint8Array; size: number }
+
+export function riverReach(flow: ArrayLike<number>, size: number): RiverReach {
+  const mark = (r: number): Uint8Array => {
+    const m = new Uint8Array(size * size);
+    for (let z = 0; z < size; z++) {
+      for (let x = 0; x < size; x++) {
+        if (!(flow[z * size + x]! > 0)) continue;
+        for (let dz = -r; dz <= r; dz++) {
+          const zz = z + dz;
+          if (zz < 0 || zz >= size) continue;
+          for (let dx = -r; dx <= r; dx++) {
+            const xx = x + dx;
+            if (xx >= 0 && xx < size) m[zz * size + xx] = 1;
+          }
+        }
+      }
+    }
+    return m;
+  };
+  const b = mark(BRIDGE_REACH);
+  const list: number[] = [];
+  for (let i = 0; i < b.length; i++) if (b[i]) list.push(i);
+  return { bridge: Int32Array.from(list), mill: mark(MILL_REACH), block: mark(BLOCK_REACH), size };
+}
+
+/**
+ * Hash of the non-hydrology inputs the river layer reads: road wear bands (40 / 50, used for
+ * bridges) on tiles near rivers, level 2+ houses (position, tribe) that can get a watermill, and
+ * houses close enough to block a mill spot. Forest growth, roads far from water and house
+ * upgrades beyond level 2 don't change it, so they don't rebuild rivers.
+ */
+export function riverDetailKey(
+  reach: RiverReach,
+  roads: ArrayLike<number>,
+  houses: readonly { x: number; z: number; level: number; tribe?: number }[],
+): number {
+  let k = 2166136261;
+  const b = reach.bridge;
+  for (let j = 0; j < b.length; j++) {
+    const r = roads[b[j]!]!;
+    const band = r >= 50 ? 2 : r >= 40 ? 1 : 0;
+    if (band) k = Math.imul(k ^ (b[j]! * 4 + band), 16777619);
+  }
+  const size = reach.size;
+  for (const h of houses) {
+    const tx = Math.floor(h.x), tz = Math.floor(h.z);
+    if (tx < 0 || tz < 0 || tx >= size || tz >= size) continue;
+    const ti = tz * size + tx;
+    const mill = h.level >= 2 && reach.mill[ti];
+    if (!mill && !reach.block[ti]) continue;
+    k = Math.imul(k ^ Math.round(h.x * 64), 16777619);
+    k = Math.imul(k ^ Math.round(h.z * 64), 16777619);
+    k = Math.imul(k ^ (mill ? 977 + (h.tribe ?? 0) : 1), 16777619);
+  }
+  return k >>> 0;
 }
 
 const rHash = Fn(([p]: [Node<'vec2'>]) => {
@@ -255,9 +331,11 @@ export function createRiverLayer(scene: THREE.Scene): RiverLayer {
   const propsLayer = createRiverPropsLayer(scene);
 
   let builtHydroVer = -1;
-  let builtEcoVer = -1;
-  let builtHouseCount = -1;
+  let builtDetailKey = -1;
   let builtSize = -1;
+  let reach: RiverReach | null = null;
+  let version = 0;
+  let builtAt = -Infinity;
 
   function rebuild(world: WorldState): void {
     const eco = world.ecology;
@@ -698,23 +776,24 @@ export function createRiverLayer(scene: THREE.Scene): RiverLayer {
         mistMesh.visible = false;
         return;
       }
-      if (
-        eco.hydroVersion !== builtHydroVer ||
-        eco.ecoVersion !== builtEcoVer ||
-        world.houses.length !== builtHouseCount ||
-        eco.size !== builtSize
-      ) {
+      // Rebuild on hydrology changes; ecology/house changes only when they touch bridges or mills.
+      const hydro = eco.hydroVersion !== builtHydroVer || eco.size !== builtSize || !reach;
+      if (hydro) reach = riverReach(eco.flow, eco.size);
+      const detail = riverDetailKey(reach!, eco.roads, world.houses);
+      if (hydro || (detail !== builtDetailKey && timeSec - builtAt >= RIVER_DETAIL_INTERVAL)) {
+        builtAt = timeSec;
         builtHydroVer = eco.hydroVersion;
-        builtEcoVer = eco.ecoVersion;
-        builtHouseCount = world.houses.length;
+        builtDetailKey = detail;
         builtSize = eco.size;
         rebuild(world);
+        version++;
       }
     },
     animate(timeSec) {
       uTime.value = timeSec;
       propsLayer.animate(timeSec);
     },
+    get version() { return version; },
     dispose() {
       scene.remove(mesh);
       mesh.geometry.dispose();
