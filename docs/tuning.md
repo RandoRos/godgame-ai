@@ -10,8 +10,8 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect | Caveats |
 |---|---|---|---|---|
-| Length of one tick | [`TICK_MS`](../src/main.ts#L14) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
-| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L15) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
+| Length of one tick | [`TICK_MS`](../src/main.ts#L15) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
+| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L16) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
 | Speed slider range | [`SPEED_MIN`](../src/ui/debugPanelLogic.ts#L3), [`SPEED_MAX`](../src/ui/debugPanelLogic.ts#L4), [`SPEED_SNAPS`](../src/ui/debugPanelLogic.ts#L5) | 0.1×..20× | Debug panel speed control. | `tests/debugPanel.test.ts`. The chosen speed is stored in `gg.debugPanel`. |
 | All gameplay timings | [`PACING`](../src/sim/pacing.ts#L6) | see [pacing](sim/pacing.md) | Walker speed, build and growth times, mana, AI timing. | `tests/pacing.test.ts` checks: first house < 60 s; no house above cottage after 10 min idle; castle in 4..15 min; Swamp affordable in 3..8 min, Earthquake ≥ 1.5 min later, no Flood in 10 min. |
 | Walker step time | [`walkerMoveTicks`](../src/sim/pacing.ts#L11), [`marchMoveTicks`](../src/sim/pacing.ts#L13) | 15 (1.5 s), 10 (1 s) | Ticks per tile while settling / under orders. ×0.75 on roads (min 4). | `tests/pacing.test.ts` "walkers move at most one tile per walkerMoveTicks". |

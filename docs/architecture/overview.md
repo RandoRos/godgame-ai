@@ -7,17 +7,37 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 | `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L28), [`tickWorld`](../../src/sim/world.ts#L88), [`queueAction`](../../src/sim/actions.ts#L12), [`drainEvents`](../../src/sim/events.ts#L19) |
 | `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L85), [`RenderSettings`](../../src/render/settings.ts#L7) |
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L58), [`attachInput`](../../src/ui/brush.ts#L171) |
-| `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L14), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L15) |
+| `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L15), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L16) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
 
 The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L152),
 [`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L131).
 AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
 
+## Boot sequence
+
+`index.html` paints a static copy of the [loading screen](../ui/loading-screen.md) before any module loads.
+`main.ts` then adopts it with [`createLoadingScreen`](../../src/ui/loadingScreen.ts#L352) and runs `boot()`, an async
+function that yields a paint ([`nextPaint`](../../src/ui/loadingScreen.ts#L331)) between stages so the bar moves:
+
+1. **Shaping the land**: `createTerrain()`, `createWorld(terrain)`, the tick rng.
+2. **Painting the world**: [`createWorldView`](../../src/render/worldView.ts#L85) (texture bakes, sky, materials; it also starts
+   `renderer.init()`), every HUD widget and input handler, then a first full `view.update(world)`.
+3. **Waking the renderer**: awaits [`view.ready`](../../src/render/worldView.ts#L33) and logs the backend (`webgpu` or `webgl2`).
+4. **Compiling shaders**: `renderer.compileAsync(scene, camera)`, with pipeline progress on the bar.
+5. **First light**: two warm-up `update` + `render` frames behind the screen.
+
+Only then is the animation loop registered, so the sim clock starts at the reveal and no game time passes
+while loading. The screen fades out over 400 ms (instant with reduced motion) and is removed.
+If any stage throws (for example no WebGPU and no WebGL2), the screen shows the error and a hint instead of a blank page.
+
+Every widget and listener created in `boot()` pushes a disposer. The HMR `dispose` hook sets `disposed`, runs
+them in reverse and clears `#app`; `boot()` checks `disposed` after every `await`, so a reload mid-boot stops cleanly.
+
 ## Data flow in one frame
 
-`main.ts` registers one callback with `view.renderer.setAnimationLoop` once [`view.ready`](../../src/render/worldView.ts#L33)
-resolves (the `WebGPURenderer.init()` promise). Each frame it does the following, in this order:
+`main.ts` registers one callback with `view.renderer.setAnimationLoop` at the end of the boot sequence, after
+[`view.ready`](../../src/render/worldView.ts#L33) (the `WebGPURenderer.init()` promise) resolved and the first frames rendered. Each frame it does the following, in this order:
 
 1. `dt` = time since the last frame, clamped to 0..250 ms. A smoothed FPS value is updated.
 2. [`advanceClock`](../../src/ui/debugPanelLogic.ts#L87)`(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME)` adds `dt × speed`

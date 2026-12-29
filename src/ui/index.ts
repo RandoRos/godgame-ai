@@ -20,3 +20,4 @@ export * from './settingsPanel';
 export * from './commandBar';
 export * from './gameOver';
 export * from './alerts';
+export * from './loadingScreen';

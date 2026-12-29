@@ -34,7 +34,7 @@ There is also an interactive page, [`docs.html`](../docs.html), that imports the
      [input logic](ui/input-logic.md), [power bar](ui/power-bar.md), [command bar](ui/command-bar.md),
      [HUD](ui/hud.md), [minimap](ui/minimap.md), [alerts](ui/alerts.md), [game over](ui/game-over.md),
      [cursor](ui/cursor.md), [theme and icons](ui/theme-and-icons.md), [debug panel](ui/debug-panel.md),
-     [settings panel](ui/settings-panel.md).
+     [settings panel](ui/settings-panel.md), [loading screen](ui/loading-screen.md).
 4. [Technologies and workflow](technologies.md) and the [glossary](glossary.md).
 
 Project rules (module boundaries, determinism, workflow) live in [`AGENTS.md`](../AGENTS.md).
