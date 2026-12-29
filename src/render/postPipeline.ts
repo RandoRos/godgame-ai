@@ -32,9 +32,11 @@ import type { CloudUniforms } from './envClouds';
 export interface PostSettings {
   ao: boolean;
   aoIntensity: number;
+  contactShadows: boolean;
   bloom: boolean;
   bloomStrength: number;
   godRays: boolean;
+  clouds: boolean;
   cloudShadows: boolean;
   antialias: boolean;
   saturation: number;
@@ -235,10 +237,10 @@ export function createPostPipeline(
     pipeline: renderPipeline,
     applySettings(st) {
       aoOn = st.ao;
-      uContactOn.value = st.ao ? 1 : 0;
+      uContactOn.value = st.contactShadows ? 1 : 0;
       uAoStrength.value = Math.min(1, Math.max(0, 0.85 * st.aoIntensity));
       aoPass.scale.value = 1.15 * Math.max(0.25, st.aoIntensity);
-      cloudShadowsOn = st.cloudShadows;
+      cloudShadowsOn = st.clouds && st.cloudShadows;
       bloomStrength = BLOOM_STRENGTH * (st.bloomStrength / 0.35);
       bloomOn = st.bloom && st.bloomStrength > 0;
       godRaysOn = st.godRays;
@@ -281,7 +283,8 @@ export function createPostPipeline(
     activePasses() {
       const list = ['ScenePass(MRT:color+depth+velocity)'];
       if (antialiasOn) list.push('TRAANode');
-      if (aoOn) list.push(`GTAONode(0.5x strength=${uAoStrength.value.toFixed(2)})+ContactShadows`);
+      if (aoOn) list.push(`GTAONode(0.5x strength=${uAoStrength.value.toFixed(2)})`);
+      if (uContactOn.value > 0.5) list.push('ContactShadows');
       if (cloudShadowsOn && cloudUniforms) list.push('CloudShadows');
       if (bloomOn && bloomPass) list.push(`BloomNode(0.25x strength=${bloomPass.strength.value.toFixed(3)})`);
       list.push(godRaysOn ? 'Grade+GodRays+AgX' : 'Grade+AgX');

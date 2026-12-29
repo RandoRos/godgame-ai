@@ -16,6 +16,8 @@ export interface SettingsPanelOptions {
   onChange(patch: Partial<RenderSettings>): void;
   /** Polled 4x a second while open for the FPS readout and sparkline. */
   getFps?(): number;
+  /** Optional active GPU backend reporter ('webgpu' | 'webgl2') shown as a badge in the FPS bar. */
+  getBackend?(): 'webgpu' | 'webgl2';
   /** Target of "Reset". Default `presets.high`. */
   defaults?: RenderSettings;
   /** Start open. Default: last open state (localStorage), else closed. */
@@ -37,7 +39,7 @@ export interface SettingsPanel {
 const OPEN_KEY = 'gg.settingsPanelOpen';
 const SLIDER_HZ = 30;
 const FPS_SLOTS = 60;
-const FPS_CEIL = 75;
+const FPS_CEIL = 120;
 const SPARK_W = 120;
 const SPARK_H = 26;
 
@@ -86,6 +88,8 @@ const CSS = `
 .gg-set-fps{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:calc(10 * var(--u));margin:0 calc(4 * var(--u)) calc(8 * var(--u));padding:calc(6 * var(--u)) calc(9 * var(--u));border-radius:calc(5 * var(--u));background:rgba(0,8,14,.45);box-shadow:inset 0 0 0 calc(1 * var(--u)) rgba(230,192,106,.22)}
 .gg-set-fps-num{font-size:calc(22 * var(--u));font-weight:700;font-variant-numeric:tabular-nums;line-height:1;color:#8ff0a0;text-shadow:0 0 calc(8 * var(--u)) currentColor}
 .gg-set-fps-num small{display:block;font-size:calc(9 * var(--u));letter-spacing:.14em;color:#b9c6cf;text-shadow:none;margin-top:calc(2 * var(--u))}
+.gg-set-backend{display:inline-block;margin-top:calc(3 * var(--u));padding:calc(1 * var(--u)) calc(5 * var(--u));border-radius:calc(3 * var(--u));font-size:calc(8.5 * var(--u));font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#9fe8ff;background:rgba(70,190,255,.14);border:calc(1 * var(--u)) solid rgba(110,220,255,.45)}
+.gg-set-backend[data-api=webgl2]{color:#ffd388;background:rgba(255,190,80,.12);border-color:rgba(230,192,106,.45)}
 .gg-set-fps[data-tier=ok] .gg-set-fps-num{color:#ffd36a}
 .gg-set-fps[data-tier=bad] .gg-set-fps-num{color:#ff7d70}
 .gg-set-fps svg{width:100%;height:calc(${SPARK_H} * var(--u));display:block;overflow:visible}
@@ -239,8 +243,10 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
   const fpsBox = el('div', 'gg-set-fps');
   const fpsNum = el('div', 'gg-set-fps-num', '--');
   const fpsMs = el('small', undefined, 'FPS');
+  const backendBadge = el('span', 'gg-set-backend', '');
+  if (!opts.getBackend) backendBadge.style.display = 'none';
   const fpsWrap = el('div');
-  fpsWrap.append(fpsNum, fpsMs);
+  fpsWrap.append(fpsNum, fpsMs, backendBadge);
   const spark = svgEl(`<svg viewBox="0 0 ${SPARK_W} ${SPARK_H}" preserveAspectRatio="none" aria-hidden="true">
 <line class="gg-spark-ref" x1="0" x2="${SPARK_W}" y1="${SPARK_H - (60 / FPS_CEIL) * SPARK_H}" y2="${SPARK_H - (60 / FPS_CEIL) * SPARK_H}"/>
 <path class="gg-spark-fill" d=""/><path class="gg-spark-line" d=""/></svg>`);
@@ -425,6 +431,11 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     pushSample(samples, f, FPS_SLOTS);
     fpsNum.textContent = String(Math.round(f));
     fpsMs.textContent = `FPS · ${(1000 / Math.max(1, f)).toFixed(1)} ms`;
+    if (opts.getBackend) {
+      const api = opts.getBackend();
+      backendBadge.textContent = api === 'webgpu' ? 'WebGPU' : 'WebGL2';
+      backendBadge.dataset.api = api;
+    }
     fpsBox.dataset.tier = fpsTier(f);
     const d = sparklinePath(samples, SPARK_W, SPARK_H, FPS_CEIL, FPS_SLOTS);
     sparkLine.setAttribute('d', d);

@@ -87,6 +87,7 @@ const settings = createSettingsPanel(container, {
   presets: PRESETS,
   onChange: (patch) => view.applySettings(patch),
   getFps: () => fps,
+  getBackend: () => view.backend(),
 });
 const debug = createDebugPanel(container, {
   onSpeed: (m) => { speed = m; },

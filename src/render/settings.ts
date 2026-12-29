@@ -8,15 +8,20 @@ export interface RenderSettings {
   /** Internal resolution as a fraction of the device pixel ratio (capped at 2). 0.5..1. */
   renderScale: number;
   shadows: boolean;
+  /** Global shadow quality preset mapped to 3-cascade CSM per-cascade resolution (512 / 1024 / 2048). */
   shadowMapSize: 1024 | 2048 | 4096;
+  /** Half-resolution Ground-Truth Ambient Occlusion (GTAO). */
   ao: boolean;
   aoIntensity: number; // 0..2
+  /** Short screen-space contact shadow raymarch along the sun (grounds villagers, fences, grass). */
+  contactShadows: boolean;
   bloom: boolean;
   bloomStrength: number; // 0..1.5
   godRays: boolean;
   clouds: boolean;
   cloudShadows: boolean;
-  antialias: boolean; // SMAA
+  /** Temporal Reprojection Anti-Aliasing (TRAA). */
+  antialias: boolean;
   /** Planar reflections on the sea. */
   reflections: boolean;
   reflectionScale: number; // 0.25..1, fraction of render size
@@ -37,7 +42,7 @@ export interface RenderSettings {
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 const BASE: RenderSettings = {
-  renderScale: 1, shadows: true, shadowMapSize: 4096, ao: true, aoIntensity: 1,
+  renderScale: 1, shadows: true, shadowMapSize: 4096, ao: true, aoIntensity: 1, contactShadows: true,
   bloom: true, bloomStrength: 0.35, godRays: true, clouds: true, cloudShadows: true,
   antialias: true, reflections: true, reflectionScale: 0.5, waveHeight: 1,
   waveChoppiness: 1, waterClarity: 0.7, foam: 1, vegetationDensity: 1, grass: true,
@@ -45,9 +50,9 @@ const BASE: RenderSettings = {
 };
 
 export const PRESETS: Record<QualityPreset, RenderSettings> = {
-  low: { ...BASE, renderScale: 0.75, shadowMapSize: 1024, ao: false, bloom: false, godRays: false,
+  low: { ...BASE, renderScale: 0.75, shadowMapSize: 1024, ao: false, contactShadows: false, bloom: false, godRays: false,
     cloudShadows: false, reflections: false, reflectionScale: 0.25, vegetationDensity: 0.5, grass: false },
-  medium: { ...BASE, renderScale: 1, shadowMapSize: 2048, ao: true, godRays: false,
+  medium: { ...BASE, renderScale: 1, shadowMapSize: 2048, ao: true, contactShadows: true, godRays: false,
     reflectionScale: 0.35, vegetationDensity: 0.8 },
   high: { ...BASE },
   ultra: { ...BASE, shadowMapSize: 4096, reflectionScale: 1, vegetationDensity: 1.3, aoIntensity: 1.2 },

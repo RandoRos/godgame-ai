@@ -37,9 +37,9 @@ const TAU = Math.PI * 2;
 /** Every RenderSettings field, in display order. Ranges follow the comments in src/render/settings.ts. */
 export const SETTING_SPECS: readonly SettingSpec[] = [
   { key: 'renderScale', label: 'Render scale', group: 'Performance', kind: 'range', min: 0.5, max: 1, step: 0.05, unit: '%', hint: 'Internal resolution. Lower is faster.' },
-  { key: 'antialias', label: 'Anti-aliasing (SMAA)', group: 'Performance', kind: 'toggle' },
-  { key: 'shadows', label: 'Shadows', group: 'Performance', kind: 'toggle' },
-  { key: 'shadowMapSize', label: 'Shadow map', group: 'Performance', kind: 'choice', options: [1024, 2048, 4096], labels: ['1K', '2K', '4K'], dep: 'shadows' },
+  { key: 'antialias', label: 'Anti-aliasing (TRAA)', group: 'Performance', kind: 'toggle', hint: 'Temporal Reprojection Anti-Aliasing via motion vectors.' },
+  { key: 'shadows', label: 'Shadows (CSM)', group: 'Performance', kind: 'toggle', hint: '3-cascade Cascaded Shadow Maps.' },
+  { key: 'shadowMapSize', label: 'Shadow cascades', group: 'Performance', kind: 'choice', options: [1024, 2048, 4096], labels: ['1K', '2K', '4K'], dep: 'shadows', hint: 'Per-cascade resolution: 512px (1K), 1024px (2K), or 2048px (4K).' },
 
   { key: 'sunAzimuth', label: 'Sun direction', group: 'Lighting', kind: 'range', min: 0, max: TAU, step: Math.PI / 180, unit: 'deg', wrap: true },
   { key: 'sunElevation', label: 'Sun elevation', group: 'Lighting', kind: 'range', min: 0.05, max: 1.5, step: Math.PI / 360, unit: 'deg' },
@@ -47,8 +47,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   { key: 'saturation', label: 'Saturation', group: 'Lighting', kind: 'range', min: 0, max: 2, step: 0.01, unit: 'num' },
   { key: 'fogDensity', label: 'Fog', group: 'Lighting', kind: 'range', min: 0, max: 2, step: 0.01, unit: 'x' },
 
-  { key: 'ao', label: 'Ambient occlusion', group: 'Effects', kind: 'toggle' },
+  { key: 'ao', label: 'Ambient occlusion (GTAO)', group: 'Effects', kind: 'toggle', hint: 'Half-resolution Ground-Truth Ambient Occlusion.' },
   { key: 'aoIntensity', label: 'AO intensity', group: 'Effects', kind: 'range', min: 0, max: 2, step: 0.01, unit: 'num', dep: 'ao' },
+  { key: 'contactShadows', label: 'Contact shadows', group: 'Effects', kind: 'toggle', hint: 'Short screen-space sun raymarch grounding villagers, fences and grass.' },
   { key: 'bloom', label: 'Bloom', group: 'Effects', kind: 'toggle' },
   { key: 'bloomStrength', label: 'Bloom strength', group: 'Effects', kind: 'range', min: 0, max: 1.5, step: 0.01, unit: 'num', dep: 'bloom' },
   { key: 'godRays', label: 'God rays', group: 'Effects', kind: 'toggle' },

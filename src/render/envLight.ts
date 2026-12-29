@@ -16,6 +16,8 @@ export interface SunRig {
   updateFrustums(): void;
   /** Per frame: colour/intensity from elevation. */
   update(): void;
+  /** Toggle sun shadows safely at runtime (recreates CSMShadowNode cleanly when re-enabled). */
+  setShadowsEnabled(on: boolean): void;
   setShadowQuality(q: 'low' | 'high'): void;
   /** Shadow map resolution; maps global setting to per-cascade map size. */
   setShadowMapSize(size: number): void;
@@ -52,13 +54,19 @@ export function createSunRig(scene: THREE.Scene): SunRig {
   sun.shadow.normalBias = 0.03;
   sun.shadow.radius = 2.0;
 
-  const csm = new CSMShadowNode(sun, {
-    cascades: 3,
-    maxFar: 180,
-    mode: 'practical',
-    lightMargin: 60,
-  });
-  csm.fade = true;
+  let maxFar = 180;
+  function makeCsm(): CSMShadowNode {
+    const node = new CSMShadowNode(sun, {
+      cascades: 3,
+      maxFar,
+      mode: 'practical',
+      lightMargin: 60,
+    });
+    node.fade = true;
+    return node;
+  }
+
+  let csm = makeCsm();
   sun.shadow.shadowNode = csm;
 
   scene.add(sun);
@@ -72,7 +80,8 @@ export function createSunRig(scene: THREE.Scene): SunRig {
     hemi,
     setBounds(s, _lo, _hi) {
       const targetFar = Math.max(160, s * 2.8);
-      if (Math.abs(csm.maxFar - targetFar) > 1) {
+      if (Math.abs(maxFar - targetFar) > 1) {
+        maxFar = targetFar;
         csm.maxFar = targetFar;
         if (csm.mainFrustum) csm.updateFrustums();
       }
@@ -97,6 +106,15 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       sun.intensity = SUN_INTENSITY * smooth(-0.02, 0.18, e);
       hemi.intensity = 0.2 + 0.2 * smooth(0.0, 0.6, e);
     },
+    setShadowsEnabled(on) {
+      if (sun.castShadow === on) return;
+      if (on) {
+        // Re-create a fresh CSMShadowNode so re-enabling after `AnalyticLightNode.disposeShadow()` works cleanly.
+        csm = makeCsm();
+        sun.shadow.shadowNode = csm;
+      }
+      sun.castShadow = on;
+    },
     setShadowQuality(q) {
       this.setShadowMapSize(q === 'high' ? 4096 : 2048);
     },
@@ -106,14 +124,12 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       const rad = cs >= 2048 ? 2.0 : cs >= 1024 ? 1.5 : 1.0;
       sun.shadow.mapSize.set(cs, cs);
       sun.shadow.radius = rad;
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null;
+      sun.shadow.map?.setSize(cs, cs);
       for (const l of csm.lights) {
         if (!l.shadow) continue;
         l.shadow.mapSize.set(cs, cs);
         l.shadow.radius = rad;
-        l.shadow.map?.dispose();
-        l.shadow.map = null;
+        l.shadow.map?.setSize(cs, cs);
       }
     },
     dispose() {
