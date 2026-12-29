@@ -12,6 +12,7 @@ import { createHeightField, HF_RES } from '../src/render/heightField';
 import { createSunRig } from '../src/render/envLight';
 import { createVegetationLayer } from '../src/render/vegetation';
 import { createRiverLayer } from '../src/render/rivers';
+import { createTerrain, createWorld } from '../src/sim';
 
 const triCount = (g: THREE.BufferGeometry): number =>
   (g.index ? g.index.count : g.getAttribute('position').count) / 3;
@@ -109,6 +110,12 @@ describe('render geometry welding, house LODs, BatchedMesh props, and TSL NodeMa
     const veg = createVegetationLayer(scene);
     const rivers = createRiverLayer(scene);
     expect(rivers.mesh.material).toBeInstanceOf(NodeMaterial);
+    // Exercise full spline river, waterfall mist, shrine, flora & bridge/watermill rebuild on a real world.
+    const world = createWorld(createTerrain(64, 42), 7);
+    rivers.update(world, 0.5);
+    rivers.animate(1.0);
+    expect(rivers.mesh.visible).toBe(true);
+    expect(rivers.mesh.geometry.getAttribute('position').count).toBeGreaterThan(100);
     const rig = createSunRig(scene);
     expect(rig.sun.shadow.shadowNode).not.toBeNull();
 

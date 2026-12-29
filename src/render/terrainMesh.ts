@@ -656,12 +656,25 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     ecoHydroVer = eco.hydroVersion;
     ecoVer = eco.ecoVersion;
     const { moisture, roads, flow } = eco;
-    const tiles = size * size;
-    for (let i = 0; i < tiles; i++) {
-      settleData[i * 4 + 1] = Math.round(Math.max(0, Math.min(1, moisture[i]!)) * 255);
-      settleData[i * 4 + 2] = roads[i]!;
-      const fl = flow[i]!;
-      settleData[i * 4 + 3] = fl > 0 ? Math.min(255, Math.round((0.65 + Math.min(1, fl * 0.25) * 0.35) * 255)) : 0;
+    for (let z = 0; z < size; z++) {
+      const row = z * size;
+      for (let x = 0; x < size; x++) {
+        const i = row + x;
+        settleData[i * 4 + 1] = Math.round(Math.max(0, Math.min(1, moisture[i]!)) * 255);
+        settleData[i * 4 + 2] = roads[i]!;
+        const fl = flow[i]!;
+        let wet = fl > 0 ? 0.72 + Math.min(1, fl * 0.25) * 0.28 : 0;
+        if (wet === 0) {
+          // Soft wet-bank & estuary halo along tiles directly bordering a river.
+          const adj =
+            (x > 0 && flow[i - 1]! > 0) ||
+            (x + 1 < size && flow[i + 1]! > 0) ||
+            (z > 0 && flow[i - size]! > 0) ||
+            (z + 1 < size && flow[i + size]! > 0);
+          if (adj) wet = 0.36;
+        }
+        settleData[i * 4 + 3] = Math.round(wet * 255);
+      }
     }
     settleTex.needsUpdate = true;
   }

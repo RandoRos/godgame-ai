@@ -499,6 +499,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     waterUniforms.uZenith.value.copy(env.zenith);
     clouds.update(time, dirTmp, waterUniforms.uSunColor.value, env.horizon, camera.position.y); // [landscape]
     if (!settings.clouds) clouds.mesh.visible = false;
+    rivers.animate(time);
     for (let t = 0; t < 2; t++) {
       if (bannerGroups[t]!.visible) {
         bannerCloths[t]!.rotation.y = Math.sin(time * 3.2 + t * 1.7) * 0.24;

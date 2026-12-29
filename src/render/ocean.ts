@@ -58,7 +58,7 @@ export function applyOceanSettings(ocean: Ocean, s: OceanSettings): void {
 
 const DEFAULT_REFLECTION_CULL = ['veg-tuft', 'veg-flower', 'veg-bush', 'veg-rock', 'walkers-', 'props-field', 'props-small',
   'props-haystack', 'props-woodpile', 'props-barrels', 'props-well', 'props-cart', 'props-pen', 'props-bannerPole',
-  'props-sheep', 'props-cow', 'vfx-'];
+  'props-sheep', 'props-cow', 'vfx-', 'river-mist'];
 
 const GRID_S0 = 0.22;
 const GRID_A = 0.006;
