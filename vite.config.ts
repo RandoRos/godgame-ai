@@ -10,6 +10,7 @@ export default defineConfig({
         main: resolve(import.meta.dirname, 'index.html'),
         preview: resolve(import.meta.dirname, 'preview.html'),
         uiPreview: resolve(import.meta.dirname, 'ui-preview.html'),
+        docs: resolve(import.meta.dirname, 'docs.html'),
       },
     },
   },

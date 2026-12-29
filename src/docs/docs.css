@@ -1,0 +1,124 @@
+/* docs.html styles. Builds on the game's HUD theme (src/ui/theme.ts: .gg-ui, .gg-panel, --u, gold/teal glass). */
+.dz-body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(1200px 600px at 20% -10%, rgba(60, 160, 190, .18), transparent 60%),
+    radial-gradient(900px 500px at 90% 0%, rgba(230, 192, 106, .10), transparent 60%),
+    linear-gradient(180deg, #0a1e2c 0%, #06121c 60%, #040b12 100%);
+  font-family: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Trebuchet MS", system-ui, -apple-system, sans-serif;
+  color: #eef2f5;
+}
+#app { max-width: 1400px; margin: 0 auto; padding: 22px 22px 40px; --u: 1px; }
+.dz-body .gg-ui { user-select: text; -webkit-user-select: text; --u: 1px; }
+.dz-body .gg-panel { margin-bottom: 18px; }
+.dz-body .gg-panel > .gg-body { padding: 18px 22px 20px; }
+
+.dz-title h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: .02em; color: #fff0b8; text-shadow: 0 1px 0 #000, 0 0 18px rgba(230, 192, 106, .35); }
+.dz-title p { margin: 0; color: #b9c6cf; font-size: 14px; line-height: 1.5; }
+
+a { color: #8fdcff; text-decoration: none; }
+a:hover { color: #fff0b8; text-decoration: underline; }
+code, .dz-code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; color: #ffe7a6; }
+
+.dz-nav { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; }
+.dz-tab {
+  display: flex; align-items: center; gap: 8px; padding: 7px 14px 7px 8px; border-radius: 8px;
+  border: 1px solid #8a6a30; color: #e6edf2; font-weight: 600; font-size: 14px;
+  background: linear-gradient(180deg, rgba(20, 52, 66, .95), rgba(8, 22, 34, .95));
+  box-shadow: 0 0 0 1px #0a0703, inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.dz-tab .gg-ico, .dz-tab svg { width: 26px; height: 26px; }
+.dz-tab:hover { text-decoration: none; border-color: #f3d488; box-shadow: 0 0 10px rgba(110, 220, 255, .35); }
+.dz-tab[aria-current=page] { border-color: #ffe9a0; color: #ffe7a6; box-shadow: 0 0 0 2px rgba(255, 214, 110, .6), 0 0 14px rgba(255, 214, 110, .35); }
+
+.dz-section h2 { margin: 0 0 4px; font-size: 20px; color: #fff0b8; }
+.dz-intro { margin: 0 0 14px; color: #b9c6cf; font-size: 14px; }
+.dz-sub { color: #9fb0bb; font-size: 12.5px; }
+
+.dz-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 10px; }
+.dz-search, .dz-toolbar select {
+  flex: 1 1 320px; min-width: 220px; padding: 8px 12px; border-radius: 6px; font: inherit; font-size: 14px;
+  color: #eef2f5; background: rgba(4, 14, 22, .85); border: 1px solid #a8813a; outline: none;
+}
+.dz-toolbar select { flex: 0 1 auto; }
+.dz-search:focus { border-color: #fff0b8; box-shadow: 0 0 0 2px rgba(230, 192, 106, .3); }
+.dz-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #d6dee4; cursor: pointer; }
+.dz-count { font-size: 12.5px; color: #9fb0bb; }
+
+.dz-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.dz-chip {
+  padding: 4px 10px; border-radius: 999px; font: 600 12px/1.4 inherit; cursor: pointer; color: #9fb0bb;
+  background: rgba(4, 14, 22, .7); border: 1px solid #4c5a62;
+}
+.dz-chip[aria-pressed=true] { color: #ffe7a6; border-color: #c99a45; background: rgba(60, 42, 12, .6); }
+.dz-chip-all { color: #8fdcff; border-color: #2e6a86; }
+
+.dz-scroll { overflow: auto; max-height: 72vh; border-radius: 6px; border: 1px solid rgba(201, 154, 69, .45); }
+.dz-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dz-table th, .dz-table td { padding: 6px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.dz-table thead th { position: sticky; top: 0; background: #0d2430; color: #e6c06a; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+.dz-table tbody tr:hover { background: rgba(120, 220, 230, .06); }
+.dz-table .dz-group th { background: rgba(230, 192, 106, .09); color: #fff0b8; font-size: 12.5px; letter-spacing: .03em; }
+.dz-val { white-space: nowrap; }
+.dz-val code { color: #b6f3ff; }
+.dz-sec { white-space: nowrap; color: #c9f5c0; }
+.dz-hl { color: #fff0b8; font-weight: 700; }
+.dz-note { color: #b9c6cf; min-width: 240px; max-width: 520px; }
+.dz-src { white-space: nowrap; font-size: 12px; }
+.dz-doclink { color: #e6c06a; }
+.dz-missing td { background: rgba(255, 90, 78, .12); }
+.dz-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; color: #2a1a06; background: #d9ad52; vertical-align: 1px; }
+.dz-badge-three { background: #ff8a80; }
+.dz-warn { color: #ffb45a; }
+
+.dz-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 18px; margin-bottom: 12px; }
+.dz-field { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; font-size: 13px; }
+.dz-field > span { font-weight: 700; color: #e6edf2; }
+.dz-field input { grid-column: 1 / -1; accent-color: #e6c06a; }
+.dz-field output { grid-row: 1; grid-column: 2; color: #fff0b8; font-weight: 700; }
+.dz-field small { grid-column: 1 / -1; color: #8fa1ac; }
+.dz-eff { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; font-size: 13px; background: rgba(4, 14, 22, .7); border: 1px solid #2e6a86; }
+
+.dz-presets td.dz-on { color: #9ef0a8; }
+.dz-presets td.dz-off { color: #ff9f95; }
+.dz-varies td { background: rgba(230, 192, 106, .07); }
+.dz-varies td:first-child { box-shadow: inset 3px 0 0 #e6c06a; }
+.dz-diff { background: rgba(120, 220, 255, .16) !important; font-weight: 700; }
+
+.dz-mapwrap { overflow-x: auto; border-radius: 6px; border: 1px solid rgba(201, 154, 69, .45); background: rgba(3, 10, 16, .6); }
+.dz-map { display: block; width: 100%; min-width: 900px; height: auto; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.dz-mgroup { fill: rgba(16, 48, 60, .35); stroke: rgba(201, 154, 69, .5); }
+.dz-mgtitle { fill: #e6c06a; font-size: 12px; font-weight: 700; }
+.dz-node { cursor: pointer; outline: none; }
+.dz-node rect { fill: #10303c; stroke: #3b6a7a; transition: fill .12s, stroke .12s; }
+.dz-node text { fill: #d6e6ee; font-size: 11px; pointer-events: none; }
+.dz-f-sim rect { fill: #173828; stroke: #3f7a52; }
+.dz-f-render rect { fill: #182a44; stroke: #3f5f94; }
+.dz-f-ui rect { fill: #33233a; stroke: #765a86; }
+.dz-f-entry rect, .dz-f-docs rect { fill: #3a2c10; stroke: #a8813a; }
+.dz-threedot { fill: #ff6a5c; }
+.dz-node:hover rect, .dz-node:focus rect { stroke: #fff0b8; }
+.dz-node.dz-match rect { stroke: #7fe8ff; stroke-width: 2; }
+.dz-node.dz-out rect { stroke: #e6c06a; stroke-width: 2; }
+.dz-node.dz-in rect { stroke: #4aa8ff; stroke-width: 2; }
+.dz-node.dz-sel rect { fill: #6e4a16; stroke: #fff0b8; stroke-width: 2.5; }
+.dz-edges path { fill: none; stroke-width: 1.4; opacity: .85; }
+.dz-edge-out { stroke: #e6c06a; }
+.dz-edge-in { stroke: #4aa8ff; }
+.dz-rules { list-style: none; margin: 10px 0; padding: 0; font-size: 13px; }
+.dz-rules li.ok { color: #9ef0a8; }
+.dz-rules li.bad { color: #ff9f95; }
+.dz-mdetail { margin-top: 12px; padding: 12px 16px; border-radius: 6px; background: rgba(4, 14, 22, .7); border: 1px solid #2e6a86; }
+.dz-mdetail h3 { margin: 0 0 4px; color: #fff0b8; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 15px; }
+.dz-mdetail h4 { margin: 12px 0 4px; color: #e6c06a; font-size: 13px; }
+.dz-mdetail p { margin: 4px 0; font-size: 13.5px; }
+.dz-links { font-size: 13px; }
+.dz-exports { columns: 3 220px; margin: 0; padding-left: 18px; font-size: 12.5px; }
+.dz-mlist { margin: 0; padding-left: 18px; font-size: 12.5px; }
+.dz-mcols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dz-key-out, .dz-key-in { display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; background: #e6c06a; }
+.dz-key-in { background: #4aa8ff; }
+
+.dz-foot { color: #7f919c; font-size: 12px; text-align: center; margin-top: 10px; }
+kbd.gg-kbd { min-width: 18px; height: 20px; font-size: 11px; }
