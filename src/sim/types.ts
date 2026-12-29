@@ -68,6 +68,11 @@ export type PlayerAction =
 export interface Spring {
   x: number;
   z: number;
+  /**
+   * Relative discharge: 1 = mountain stream (default when undefined). Great rivers use larger values
+   * (e.g. 4..10); hydrology scales `flow` by it and renderers widen the channel from `flow`.
+   */
+  discharge?: number;
 }
 
 /**
@@ -103,6 +108,12 @@ export interface WorldEcology {
    * hand-built ecologies never lose a change; worst case is one extra bump.
    */
   ecoPending?: boolean;
+  /**
+   * Absolute freshwater surface height per tile (same units as terrain heights), NaN where dry.
+   * Rivers slope downstream; ponds/lakes (pooled basins, flowDir -1) share one flat level.
+   * Recomputed with hydroVersion. Optional: renderers fall back to terrain height + offset.
+   */
+  waterSurface?: Float32Array;
 }
 
 /** A swamp tile: walkers of other tribes that step on it die. */
