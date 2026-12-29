@@ -3,7 +3,7 @@
 **Purpose.** Every gameplay timing and balance number in one object, [`PACING`](../../src/sim/pacing.ts#L6). Other sim files
 read from it (some re-export a field under an older constant name, listed below).
 
-**Units.** Times are in ticks. [`TICK_MS`](../../src/main.ts#L14) = 100 in `main.ts`, so at 1× speed
+**Units.** Times are in ticks. [`TICK_MS`](../../src/main.ts#L15) = 100 in `main.ts`, so at 1× speed
 10 ticks = 1 s and 600 ticks = 1 min. The debug panel speed slider multiplies this (0.1× to 20×).
 Arrays indexed by house level have a dummy entry at index 0, so `PACING.capacity[3]` is the cottage.
 

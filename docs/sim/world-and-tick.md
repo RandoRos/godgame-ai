@@ -14,7 +14,7 @@ happens inside [`tickWorld`](../../src/sim/world.ts#L62).
 | [`MANA_PER_WALKER`](../../src/sim/world.ts#L14) | const | `PACING.manaPerWalker` (0.0002) | Mana per tick per point of walker strength. |
 | [`MAX_MANA`](../../src/sim/world.ts#L16) | const | `PACING.maxMana` (500) | Cap per tribe. |
 
-The [`WorldState`](../../src/sim/types.ts#L141) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
+The [`WorldState`](../../src/sim/types.ts#L152) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
 `mana: [player, rival]`, `actions` (FIFO), `swamps`, `events` (FIFO), `stances`, `banners`, `winner`,
 optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` sets it to `false`).
 
@@ -56,7 +56,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
 ## How it connects
 
 `main.ts` calls `tickWorld` from the frame loop after [`advanceClock`](../../src/ui/debugPanelLogic.ts#L87) decides how many ticks are due.
-[`TICK_MS`](../../src/main.ts#L14) = 100 lives in `main.ts`, so 10 ticks = 1 s at 1× speed.
+[`TICK_MS`](../../src/main.ts#L15) = 100 lives in `main.ts`, so 10 ticks = 1 s at 1× speed.
 
 ## What to change
 
