@@ -221,7 +221,7 @@ export class ChunkedInstances {
 
   private makeMeshes(c: Chunk, cap: number): void {
     // Growth keeps the wrapper geometries: disposing one would delete GL buffers of the shared base
-    // attributes that other chunks' VAOs still point at. Replaced extras buffers are left to GC.
+    // attributes that other chunks' VAOs still point at. Replaced extras attributes are disposed explicitly.
     for (const m of [c.hi, c.lo]) {
       if (!m) continue;
       this.group.remove(m);
@@ -231,6 +231,8 @@ export class ChunkedInstances {
     c.cap = cap;
     c.hiGeo ??= wrapGeometry(o.geometry);
     for (const [k, size] of this.extraList) {
+      const prev = c.extras[k];
+      if (prev) prev.dispose();
       const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * size), size);
       if (o.dynamic) a.setUsage(THREE.DynamicDrawUsage);
       c.extras[k] = a;
@@ -361,6 +363,7 @@ export class ChunkedInstances {
       this.group.remove(m);
       m.dispose();
     }
+    for (const a of Object.values(c.extras)) a.dispose();
     c.hiGeo?.dispose();
     c.loGeo?.dispose();
     c.hi = c.lo = null;
