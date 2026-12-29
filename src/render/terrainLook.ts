@@ -136,11 +136,13 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const hc = select(abs(Ng.x.add(Ng.z)).greaterThan(abs(Ng.x.sub(Ng.z))), P.x.sub(P.z), P.x.add(P.z));
     const W = uWaterY;
     const lvl = P.y.sub(floor(P.y.sub(1e-4)));
-    const cliff = smoothstep(0.42, 0.62, slope.add(n1.mul(0.08)));
+    const cliff = smoothstep(0.36, 0.56, slope.add(n1.mul(0.08)));
     const settleRaw = settleNode.sample(P.xz.div(uSize)).r;
     const settle = smoothstep(0.3, 0.7, settleRaw.add(m3.sub(0.5).mul(0.45)).add(Lh.sub(0.5).mul(0.3)));
     const wDirt = max(settle, smoothstep(0.25, 0.4, slope).mul(float(1.0).sub(cliff)).mul(0.6));
-    const wSand = float(1.0).sub(smoothstep(W.add(0.45), W.add(0.7), P.y.add(n1.mul(0.3))));
+    // Restrict sand to flat/gentle beaches so steep coastal cliffs show layered rock strata instead of stretched sand.
+    const wSand = float(1.0).sub(smoothstep(W.add(0.45), W.add(0.7), P.y.add(n1.mul(0.3))))
+      .mul(float(1.0).sub(smoothstep(0.22, 0.42, slope)));
     const wWet = float(1.0).sub(smoothstep(W.sub(0.04), W.add(0.12), P.y.add(m3.sub(0.5).mul(0.06))));
     const wPeak = smoothstep(8.5, 10.0, P.y.add(n1.mul(1.6))).mul(smoothstep(0.35, 0.6, m2.mul(0.7).add(m3.mul(0.3))));
     const lip = smoothstep(0.8, 0.9, lvl.add(m3.sub(0.5).mul(0.12)).add(tNoise(vec2(hc.mul(4.0), 1.0)).sub(0.5).mul(0.1)));

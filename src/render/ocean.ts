@@ -332,7 +332,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const ambient = mix(uZenith, uHorizon, 0.4).mul(0.9);
     const sunFacing = clamp(dot(N, L).div(max(L.y, 0.2)), 0.0, 2.0);
     const light = sunIrr.mul(float(0.35).add(sunFacing.mul(0.65))).add(ambient.mul(float(0.7).add(N.y.mul(0.3))));
-    const deepAlb = mix(lin(vec3(0.12, 0.62, 0.6)).mul(1.1), lin(vec3(0.035, 0.22, 0.36)).mul(1.2), smoothstep(0.4, 3.0, depth));
+    const deepAlb = mix(lin(vec3(0.08, 0.68, 0.66)).mul(1.2), lin(vec3(0.032, 0.21, 0.36)).mul(1.25), smoothstep(0.45, 3.2, depth));
     const crest = clamp(vHeight.div(max(uWavePeak, 1e-4)), 0.0, 1.0);
     const back = pow(clamp(dot(V.negate(), L).mul(0.5).add(0.5), 0.0, 1.0), 2.0);
     const scatter = deepAlb.mul(light).add(
@@ -378,6 +378,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
 
   const mat = new MeshBasicNodeMaterial();
   mat.transparent = true;
+  mat.premultipliedAlpha = true;
   mat.depthWrite = true;
   mat.fog = true;
   mat.positionNode = displaced;

@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
-  Fn, struct, attribute, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep, min, sin, cos,
-  length, fwidth, select, If, positionLocal, normalLocal, transformNormalToView,
-  instanceColor, batchColor, bumpMap,
+  Fn, struct, attribute, vec2, vec3, float, int, floor, fract, dot, cross, mix, smoothstep, min, max,
+  abs, sign, sin, cos, length, normalize, dFdx, dFdy, fwidth, select, If,
+  positionLocal, positionView, normalLocal, normalView, faceDirection, transformNormalToView,
+  instanceColor, batchColor,
 } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -485,6 +486,25 @@ const EntitySurf = struct(
 );
 
 /**
+ * Morten Mikkelsen's screen-space bump perturbation (`perturbNormalArb`) operating directly on a
+ * procedural height scalar node via `dFdx`/`dFdy` (Three's built-in `bumpMap()` only works on
+ * UV-sampled TextureNodes, not procedural height expressions).
+ */
+const perturbProceduralBump = Fn(([h, scale]: [Node<'float'>, Node<'float'>]) => {
+  const surfPos = positionView.negate();
+  const vSigmaX = dFdx(surfPos);
+  const vSigmaY = dFdy(surfPos);
+  const vN = normalView;
+  const R1 = cross(vSigmaY, vN);
+  const R2 = cross(vN, vSigmaX);
+  const fDet = dot(vSigmaX, R1).mul(faceDirection);
+  const dHdx = dFdx(h).mul(scale);
+  const dHdy = dFdy(h).mul(scale);
+  const vGrad = sign(fDet).mul(dHdx.mul(R1).add(dHdy.mul(R2)));
+  return normalize(abs(fDet).mul(vN).sub(vGrad).add(vN.mul(1e-5)));
+});
+
+/**
  * TSL `MeshStandardNodeMaterial` for houses, settlement props, animals, and animated villagers.
  * Supports `InstancedMesh`, `BatchedMesh`, and vertex-shader limb swing (`walker`).
  * Compiles natively to both WGSL (WebGPU) and GLSL (WebGL2 fallback).
@@ -641,12 +661,16 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
   }).once();
 
   const surf = surfaceEval();
-  mat.colorNode = surf.get('color') as Node<'vec3'>;
+  // `NodeMaterial.setupDiffuseColor()` unconditionally multiplies `colorNode` by `instanceColor` /
+  // `batchColor`. Since `surfaceEval` already applies `instTint` selectively where `aTribe > 0`,
+  // divide out `instTint` here so plaster, thatch, wood, and crop fields keep their true colours.
+  const safeTint = select(dot(instTint, vec3(1.0)).greaterThan(1e-4), max(instTint, vec3(1e-4)), vec3(1.0));
+  mat.colorNode = (surf.get('color') as Node<'vec3'>).div(safeTint);
   mat.roughnessNode = surf.get('roughness') as Node<'float'>;
   mat.metalnessNode = surf.get('metalness') as Node<'float'>;
   mat.emissiveNode = surf.get('emissive') as Node<'vec3'>;
   if (resolved !== 'walker') {
-    mat.normalNode = bumpMap(surf.get('height') as Node<'float'>, float(4.0));
+    mat.normalNode = perturbProceduralBump(surf.get('height') as Node<'float'>, float(4.0));
   }
   return mat;
 }
