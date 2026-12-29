@@ -63,7 +63,7 @@ export function applyOceanSettings(ocean: Ocean, s: OceanSettings): void {
 
 const DEFAULT_REFLECTION_CULL = ['veg-tuft', 'veg-flower', 'veg-bush', 'veg-rock', 'walkers-', 'props-field', 'props-small',
   'props-haystack', 'props-woodpile', 'props-barrels', 'props-well', 'props-cart', 'props-pen', 'props-bannerPole',
-  'props-sheep', 'props-cow', 'vfx-', 'river-mist'];
+  'props-sheep', 'props-cow', 'vfx-', 'river-mist', 'river-rocks'];
 
 const GRID_S0 = 0.22;
 const GRID_A = 0.006;
@@ -218,6 +218,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     disp.y.addAssign(
       float(0.06).mul(uWaveH).mul(surfEnv(sd)).mul(surfShape(u).sub(0.3)).mul(float(1.0).sub(smoothstep(0.5, 1.5, aSpacing))),
     );
+    const freshAtten = float(1.0).sub(freshMaskNode.sample(p.div(uSize)).r.mul(inMap(p)));
+    disp.mulAssign(freshAtten);
     return vec3(p.x.add(disp.x), uWaterY.add(disp.y), p.y.add(disp.z));
   })();
 
@@ -382,15 +384,17 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     col.assign(mix(col, foamCol, foam));
     alpha.assign(mix(alpha, 1.0, foam));
     // Estuaries: step aside for freshwater over inland channels and across river mouths.
+    // `col` is premultiplied (emitted light; the bed shows through with 1 - alpha). three multiplies
+    // rgb by alpha again for premultipliedAlpha materials, so divide it back out before applying the
+    // estuary mask (matching freshwater.ts) so shallows and river mouths don't double-darken.
     const freshShare = freshMaskNode.sample(p.div(uSize)).r.mul(inMap(p));
-    alpha.mulAssign(float(1.0).sub(freshShare));
-
-    return vec4(col, alpha);
+    return vec4(col.div(max(alpha, 0.02)), alpha.mul(float(1.0).sub(freshShare)));
   })();
 
   const mat = new MeshBasicNodeMaterial();
   mat.transparent = true;
   mat.premultipliedAlpha = true;
+  mat.alphaTest = 0.01;
   mat.depthWrite = true;
   mat.fog = true;
   mat.positionNode = displaced;
