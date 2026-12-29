@@ -1,6 +1,6 @@
 # WebGPU + TSL migration (three.js r188)
 
-Status at commit `9f45868`: the renderer runs on `WebGPURenderer` from `three/webgpu` with its automatic WebGL2 fallback.
+Status at commit `fe6cd6e`: the renderer runs on `WebGPURenderer` from `three/webgpu` with its automatic WebGL2 fallback.
 A search of `src/` finds no `onBeforeCompile`, `ShaderMaterial`, `EffectComposer` or `WebGLRenderer` left; every custom
 material is a TSL node material. The current render architecture is described in [rendering.md](rendering.md) and the
 pages under [`docs/render/`](../render/).
@@ -23,7 +23,7 @@ Wins that worked on WebGL2 and carried over to WebGPU:
 
 Status of the planned conversion order, checked against the code:
 
-| Order | Area | Plan | Status at `9f45868` |
+| Order | Area | Plan | Status at `fe6cd6e` |
 |---|---|---|---|
 | 1 | `postPipeline.ts` | `RenderPipeline` + `pass()`, GTAO, Bloom, TRAA nodes | Done. God rays are analytic in the grade pass, not `GodraysNode`. |
 | 2 | `envLight.ts` | `CSMShadowNode` | Done: 3 cascades, practical split, fade. |

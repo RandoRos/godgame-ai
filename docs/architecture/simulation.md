@@ -72,6 +72,12 @@ The last column includes the AI behaviour change from tile edits and `aiPeriod` 
 perf comparison. A profile of the late game shows `houseLevelFor` (25 tile reads per house, about 1.6 times
 per house per tick) as the main remaining cost, followed by the flatness memo misses.
 
+A third scenario, "war game", covers ecology and combat: the default 64×64 map (terrain and world seed 1) run to
+`PACING.aiAttackGraceTicks` (7 min), then both tribes ordered to `attack`, measured over 800 ticks of fighting. The test asserts
+combat hits happen and more than 20 walkers are out, and logs the number of `ecoVersion` bumps. One run on this machine while
+writing this page: 42.9 µs/tick, up to 43 walkers, 96 combat hits, 15 `ecoVersion` bumps in 800 ticks (early game 27.1, late
+game 346.2 in the same run; these vary between runs). The late-game and war-game cases fail only above 16 000 µs/tick.
+
 Scaling, same layout and flat map, 100 ticks each:
 
 | Map | Houses | Walkers | µs/tick |

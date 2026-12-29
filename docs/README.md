@@ -96,9 +96,9 @@ Requirements: Node 24 and pnpm (see [technologies.md](technologies.md)).
 |---|---|
 | `pnpm install` | Install dependencies. |
 | `pnpm dev` | Vite dev server (default port 5173; pass `--port N --strictPort` to pin one). |
-| `pnpm typecheck` | `tsc --noEmit` over `src/`. |
+| `pnpm typecheck` | `tsc --noEmit` over `src/` and `tests/` (strict). |
 | `pnpm test` | Vitest, headless (`vitest run`). Tests live in `tests/`. |
-| `pnpm build` | `tsc && vite build`; emits every HTML entry listed in [`vite.config.ts`](../vite.config.ts) into `dist/`. |
+| `pnpm build` | `tsc && vite build`: type-checks `src/` and `tests/`, then emits every HTML entry listed in [`vite.config.ts`](../vite.config.ts) (`index.html`, `preview.html`, `ui-preview.html`, `docs.html`) into `dist/`. |
 | `pnpm docs:check` | Verify that every anchored code link in `docs/**/*.md` points at its symbol. |
 | `pnpm docs:fix` | Rewrite drifted anchors to the symbol's declaration line. |
 
@@ -120,7 +120,7 @@ Pages served by the dev server:
 | `tier=1..5` | Frame the blue house of that tier up close. Add `red=1` for the red one. |
 | `view=village` / `view=red` | High three-quarter view over the blue / red village. |
 | `walkers=N` | Number of preview walkers (default 80, 240 with `perf=1`). |
-| `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). |
+| `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). The sun is frozen at `t = 0` unless `sunT` is given. |
 | `q=low\|medium\|high\|ultra` | Apply a render preset. |
 | `hide=veg,walkers,...` | Hide scene objects whose name starts with one of the prefixes. |
 
@@ -141,10 +141,10 @@ and does not start the game. Sections (each has a `#hash` URL):
 
 | Section | What it does | Code |
 |---|---|---|
-| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L177), [`renderTunables`](../src/docs/tunables.ts#L14) |
-| `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L59) |
+| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L187), [`renderTunables`](../src/docs/tunables.ts#L14) |
+| `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L62) |
 | `#presets` | `RenderSettings` across low/medium/high/ultra with differences highlighted, settings-panel ranges and hints, and your stored `gg.renderSettings` if present. | [`renderPresets`](../src/docs/presets.ts#L10) |
-| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L165) |
+| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L166) |
 | `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L45) |
 
 To extend it: add rows in `src/docs/data.ts` (exported values are imported, private ones use `constNumber`/`matchNumber`),

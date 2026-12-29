@@ -7,15 +7,30 @@ by one shared TSL entity material.
 
 - [`Kit`](../../src/render/propsKit.ts#L160): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
   `build(scale, ao)` merges everything into one geometry and welds it with `mergeVertices` (indexed).
-- Per-vertex attributes: `color` (albedo), `aMat` (surface id), `aTribe` (1 where the tribe colour replaces albedo:
-  banners, roof trim, tunics), `aPat` (pattern coordinates), `aSwing` (walker limb swing).
+- Every Kit geometry has exactly four vertex attributes (four vertex buffers):
+  - `position`, `normal`;
+  - `color` vec4: rgb = albedo (sRGB hex converted to linear), a = walker limb pivot height (0 on rigid parts);
+  - `aMat` vec4: x = surface id (`MAT`), y = packed flags, zw = pattern coordinates in world-sized units.
+
+  The flags are [`packEntityFlags`](../../src/render/propsKit.ts#L102)`(tribe, swingSign)` = `(tribe ? 1 : 0) + 2 × (sign + 1)`:
+  the tribe-tint bit (banners, roof trim, tunics) and the walker limb swing sign (−1, 0, 1).
+  [`unpackEntityFlags`](../../src/render/propsKit.ts#L107) reverses it; the shader decodes the same way.
 - [`MAT`](../../src/render/propsKit.ts#L33): surface ids `PLASTER 0, WOOD 1, STONE 2, SHINGLE 3, THATCH 4, GLASS 5, CLOTH 6, METAL 7, PLAIN 8,
   EMBER 9, PLANK 10, TILE 11, COBBLE 12, WATTLE 13, WOOL 14, SOIL 15`. Each selects a procedural pattern (stone courses, shingles,
   thatch, planks...) with bump and roughness in the shader.
 - [`C`](../../src/render/propsKit.ts#L54): the sRGB colour palette.
 - [`TRIBE_COLORS`](../../src/render/propsKit.ts#L782): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
-- [`makeEntityMaterial`](../../src/render/propsKit.ts#L630)`(mode)`: `'instanced'` (houses, instanced props), `'batched'` (BatchedMesh props),
-  `'walker'` (vertex walk cycle). A `MeshStandardNodeMaterial`, so lighting, shadows, fog and IBL apply.
+- [`makeEntityMaterial`](../../src/render/propsKit.ts#L630)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
+  `'batched'` (BatchedMesh props; tint from `batchColor`), `'walker'` (walk cycle; tint from `aWalk.z`). A `MeshStandardNodeMaterial`
+  (a `WalkerNodeMaterial` subclass for walkers), so lighting, shadows, fog and IBL apply. All three modes use the procedural pattern bump.
+- Walker limb swing: `WalkerNodeMaterial` overrides `setupPosition` and rotates `positionLocal`, `normalLocal` and (when TRAA's
+  velocity pass needs it) `positionPrevious` about the model's local X axis through `(0, pivot, 0)` by
+  `sin(aWalk.x) × WALK_SWING × aWalk.y × swingSign`, **before** three applies the instance transform.
+  [`WALK_SWING`](../../src/render/propsKit.ts#L113) = 0.75 rad. Rigid parts have sign 0, so the rotation is an exact identity there.
+  [`walkerSwingLocal`](../../src/render/propsKit.ts#L120) is the CPU mirror used by tests.
+- [`instanceOrigin()`](../../src/render/propsKit.ts#L621): a TSL node for the drawn instance's translation, read from column 3 of the
+  object's `instanceMatrix` (same GPU buffer, one extra attribute location, no extra vertex buffer). `InstancedMesh` only.
+  Vegetation uses it for per-plant sway phase.
 - Shared builders: `gableRoof`, `windowAt`, `doorAt`, `barrel`, `woodpile`, `fence`, `crate`, `banner`, `flag`, `timberFrame`.
 
 ## Houses and walkers: `models.ts`
@@ -36,9 +51,24 @@ blue banners; the rival's is stone with terracotta roofs and red banners.
 | [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L612) | 160 | Walkers not drawn beyond this. |
 
 [`createEntityLayer`](../../src/render/models.ts#L616)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L573):
-ten house layers (5 tiers × 2 tribes, 32-tile chunks), two walker layers (16-tile chunks, no shadows, dynamic), plus the
-props layer. Houses refill only when houses or terrain change; walkers every frame. `setForceLod(true)` forces far house
+ten house layers (5 tiers × 2 tribes, 32-tile chunks), two walker layers (16-tile chunks, no shadows, dynamic, `color: false`,
+per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or terrain change; walkers every frame. `setForceLod(true)` forces far house
 geometry for the reflection pass. `setProps(on)` toggles settlement props.
+
+## WebGPU vertex-buffer budget
+
+WebGPU allows 8 vertex buffers per render pipeline ([`WEBGPU_MAX_VERTEX_BUFFERS`](../../src/render/propsKit.ts#L128)).
+[`countVertexBuffers`](../../src/render/propsKit.ts#L137)`(mesh, velocity = true)` gives an upper bound: every geometry attribute
+(interleaved attributes sharing a buffer count once), plus `instanceMatrix`, `instanceColor` if present, and the previous
+`instanceMatrix` that the TRAA velocity pass adds. `BatchedMesh` adds none (matrices and colours come from textures).
+
+| Mesh | Buffers |
+|---|---|
+| Instanced house or prop | 4 geometry + `instanceMatrix` + `instanceColor` + previous matrix = 7 |
+| Walker | 4 geometry + `instanceMatrix` + `aWalk` + previous matrix = 7 (no `instanceColor`) |
+
+`tests/renderMaterials.test.ts` checks that every house, walker, prop, animal, vegetation, river and effect mesh stays at
+≤ 7, one below the limit, and also covers the flag packing, local-space swing and the bloom node lifecycle.
 
 ## Settlement props: `props.ts`
 
@@ -71,3 +101,12 @@ cap 2048) and `props-tall` (watchtower, windmill, cap 512). Animals (sheep, cow,
 | Tribe colours | `TRIBE_COLORS` (props and walkers). Banner cloth colours in worldView.ts are separate. |
 | Prop variety per tier | `SLOTS` and `CHORES` in props.ts. |
 | Distance LOD | `HOUSE_LOD_DISTANCE`, `WALKER_LOD_DISTANCE`, `WALKER_MAX_DISTANCE`. |
+| Walk cycle amplitude | `WALK_SWING` in propsKit.ts. |
+
+## Known limitations
+
+- The walker vertex-buffer budget is full: 7 of the 7 the test allows (8 is the WebGPU limit). Any new per-vertex or per-instance
+  data for walkers has to be packed into an existing attribute; `aWalk.w` is the only unused component. Instanced houses and
+  animals are also at 7.
+- `countVertexBuffers` is an upper bound computed in Node; the real WGSL pipeline can't be built under Vitest, so the budget
+  test does not compile shaders.

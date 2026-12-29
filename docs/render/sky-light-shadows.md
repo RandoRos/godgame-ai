@@ -1,4 +1,4 @@
-# Sky, light, clouds and shadows (`envSky.ts`, `envLight.ts`, `envClouds.ts`)
+# Sky, light, clouds and shadows (`envSky.ts`, `envLight.ts`, `shadowCache.ts`, `envClouds.ts`)
 
 ## Sky and image-based lighting: `envSky.ts`
 
@@ -31,6 +31,38 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 
 `setShadowsEnabled(false)` turns off `castShadow`; turning it back on creates a fresh `CSMShadowNode`.
 `setBounds(size, ...)` recentres the sun target on the map and updates `maxFar`.
+`setCamera(camera)` pins the cascades to the main camera (`createWorldView` passes its camera). `invalidateShadows()` and
+`shadowStats()` belong to the shadow cache below.
+
+## Shadow cache
+
+Cascade maps are not re-rendered every frame. [`createSunRig`](../../src/render/envLight.ts#L82) wraps two methods of each
+`CSMShadowNode` it creates: `updateFrustums` (fit the cascades, then widen them and invalidate every map) and `updateBefore`
+(after three updates the cascade lights, decide which cascade maps render this frame). It drives this through each cascade
+light's `shadow.autoUpdate = false` and `shadow.needsUpdate`.
+
+| Constant | Value | Meaning |
+|---|---|---|
+| [`CASCADE_MARGIN`](../../src/render/envLight.ts#L45) | 0.15 | Each cascade's ortho frustum is widened by 15% of its fitted half-width on every side, so the cached map still covers the slice after small camera moves. |
+| [`SHADOW_SUN_EPS`](../../src/render/envLight.ts#L47) | 0.002 rad | The sun has to turn more than this since a cascade was rendered to mark it stale ([`sunTurned`](../../src/render/shadowCache.ts#L53)). |
+| [`SHADOW_BUDGET`](../../src/render/envLight.ts#L49) | 1 | Stale cascades refreshed per frame. Forced refreshes don't count against it. |
+| [`CASTER_REFRESH_MS`](../../src/render/envLight.ts#L54) | 250 ms | `invalidateShadows()` calls are coalesced: pending caster changes mark the cascades stale at most once per 250 ms. |
+| [`SOFT_MOVE`](../../src/render/shadowCache.ts#L27) | 0.5 | A cascade whose light moved more than half its margin becomes a (budgeted) refresh candidate. |
+
+[`planCascadeUpdates`](../../src/render/shadowCache.ts#L35) (pure, no three.js) picks the cascades to render each main-camera frame:
+
+1. **Forced**: a cascade with no valid map (first frame, map re-created, `setShadowMapSize`, `updateFrustums`) or whose light
+   moved, perpendicular to the light direction, more than its margin since its last render.
+2. **Budgeted**: among the rest, stale cascades (sun turned, casters changed) and those past `SOFT_MOVE` share `SHADOW_BUDGET`
+   refreshes, longest-unrendered first, ties to the nearest cascade.
+
+Frames rendered from other cameras (the ocean reflection) sample the cached maps and never refresh them.
+
+`WorldView.render()` calls `rig.invalidateShadows()` when static casters may have changed: vegetation or entity chunks switched
+LOD or visibility (`updateView` returned true), `vegetation.version`, `entities.version` or `rivers.version` changed, the terrain
+changed, or banners moved. `renderStats().shadows` reports `{ cascadeRenders, lastFrame, cascades }`.
+
+Tests: `tests/renderPerf.test.ts` covers `planCascadeUpdates` and `sunTurned`.
 
 ## Time of day
 
@@ -53,4 +85,16 @@ post pipeline. The layer fades in only when the camera is above `CLOUD_Y + 3` (f
 | Ambient level | Hemisphere intensity in envLight.ts; `scene.environmentIntensity` (0.75) in worldView.ts. |
 | Sky colours | `HORIZON_*`, `ZENITH_*`, `makeSky()` parameters in envSky.ts. |
 | Shadow sharpness | `shadowMapSize` setting; cascade count and `lightMargin` in `makeCsm`. |
+| Shadow refresh cost vs. lag | `CASCADE_MARGIN` (wider = fewer view-forced refreshes, blurrier maps), `SHADOW_SUN_EPS`, `SHADOW_BUDGET`, `CASTER_REFRESH_MS` in envLight.ts. |
 | Cloud height or ring | `CLOUD_Y`, ring radii in `makeCloudDensityFn`. |
+
+## Known limitations
+
+- The shadow cache depends on `CSMShadowNode` internals in three r188: it replaces `updateFrustums` and `updateBefore` on the
+  instance and reads `node.lights`, `node.camera` and each cascade light's `shadow.camera` and `shadow.map`. A three.js upgrade
+  that renames or restructures these breaks the cache.
+- Cached shadows freeze animated casters until the next refresh. Swaying trees (vertex-shader wind), spinning waterwheels
+  (`river-wheels`, `castShadow = true`) and the flapping banner cloth all cast map shadows, but their shadows only move when a
+  cascade re-renders. Walkers, animals and windmill sails do not cast map shadows.
+- New static casters (a new house, re-scattered trees) appear in the shadow map up to `CASTER_REFRESH_MS` later, plus one frame
+  per stale cascade (`SHADOW_BUDGET` = 1, three cascades).

@@ -69,6 +69,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Ecology tick | [`ECO_PERIOD`](../src/sim/ecology.ts#L9) | 20 ticks (2 s) | Forest growth, road decay cadence. |
 | Road threshold | [`ROAD_THRESHOLD`](../src/sim/ecology.ts#L11) | 55 / 255 | Wear for a tile to count as a road (faster walking, preferred path). |
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L13) | 95 / 255 | Density for the timber bonus. |
+| Ecology publish cadence | [`ECO_PUBLISH_PERIOD`](../src/sim/ecology.ts#L22) | 60 ticks (6 s) | How often visible forest/road changes bump `ecoVersion` (at most 100 bumps per 10-minute game). Lower = forest and roads show up sooner in the renderer, more vegetation re-scatters. Keep it a multiple of `ECO_PERIOD`; the check runs inside `stepEcology`. Terrain-edit forest clearing ignores it. Render only: sim results don't depend on it. See [ecology](sim/ecology.md#publishing-cadence). |
 | Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L178) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
 | Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L277) | 0.85×..1.35× | Growth speed from soil moisture. |
 | Springs | [`seedSprings`](../src/sim/hydrology.ts#L58) | 2..4 (3 on 64), avg height ≥ 3 | Number and spacing of rivers. |
@@ -85,6 +86,8 @@ Tests: `tests/ecology.test.ts`.
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L76) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L78) | 2 px | Lower = more triangles. |
+| Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L641), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L643), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L645) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
+| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L37) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
 | Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L614), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L610), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L612), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L638), [`GRASS_RADIUS`](../src/render/vegetation.ts#L639) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
@@ -108,6 +111,11 @@ Tests: `tests/ecology.test.ts`.
 | Sky colours | [`SKY_GAIN`](../src/render/envSky.ts#L29), `HORIZON_*`, `ZENITH_*` in envSky.ts | 0.22 |
 | IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L85) | 0.75 |
 | Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L76), `makeCsm` | 3 cascades, 512/1024/2048 px |
+| Shadow cache margin | [`CASCADE_MARGIN`](../src/render/envLight.ts#L45) | 0.15 | Extra cascade half-width. Wider = camera can move further before a forced re-render, but fewer texels per world unit. |
+| Shadow cache sun threshold | [`SHADOW_SUN_EPS`](../src/render/envLight.ts#L47) | 0.002 rad | Sun turn that marks cascades stale. Raise it if a slowly moving sun re-renders too often. |
+| Shadow refreshes per frame | [`SHADOW_BUDGET`](../src/render/envLight.ts#L49) | 1 | Stale (not view-forced) cascade re-renders per frame. |
+| Shadow caster coalescing | [`CASTER_REFRESH_MS`](../src/render/envLight.ts#L54) | 250 ms | Caster changes (houses, trees, banners, river props) apply at most this often. Lower = new shadows appear sooner, more re-renders at high game speed. |
+| Early refresh point | [`SOFT_MOVE`](../src/render/shadowCache.ts#L27) | 0.5 | Fraction of the margin after which a cascade becomes a budgeted refresh candidate. |
 | Grade | `uShadowTint`, `uHighTint`, `uVignette` in [`createPostPipeline`](../src/render/postPipeline.ts#L66) | |
 
 There is no automatic day/night cycle in the game. To animate the sun, call `view.setSunAngles(az, el)` from the frame loop

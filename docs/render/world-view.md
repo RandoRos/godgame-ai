@@ -17,7 +17,7 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 | `setQuality('low' \| 'high')` | `applySettings(PRESETS[q])`. |
 | `setSunAngles(azimuth, elevation)` | `applySettings({ sunAzimuth, sunElevation })`. |
 | `backend()` | `'webgpu'` or `'webgl2'` ([backend](backend.md)). |
-| `renderStats()` | GPU caps, terrain LOD stats, vegetation/entity chunk stats, active post passes, shadow map size. |
+| `renderStats()` | GPU caps, terrain LOD stats, vegetation/entity chunk stats (vegetation adds re-scatter counters), active post passes, shadow map size, `shadows` (`{ cascadeRenders, lastFrame, cascades }` from the [shadow cache](sky-light-shadows.md#shadow-cache)), `riverRebuilds`. |
 | `dispose()` | Frees everything and removes the canvas. |
 
 ## Module-level constants
@@ -68,8 +68,10 @@ With `events` (the game path), it sets dirty flags from the event kinds:
 | `bannerPlaced` (+ bounce), `bannerCleared`, `stanceChanged` | banners |
 
 Then: terrain rebuild (incremental, only changed rows) if dirty; entity layer update; swamp mesh and banners if dirty;
-effects for the events; terrain shader house/ecology inputs; rivers; vegetation. Rivers and vegetation also watch
-`ecology.hydroVersion` / `ecoVersion` themselves.
+effects for the events; terrain shader house/ecology inputs; rivers; vegetation. Vegetation and the ground splat also watch
+`ecology.hydroVersion` / `ecoVersion` themselves; rivers watch `hydroVersion` and their own road/house key ([rivers](rivers.md)).
+Vegetation applies changes per dirty chunk within ~1 ms per frame ([vegetation](vegetation.md#incremental-re-scatter)).
+Terrain changes and banner moves mark shadow casters dirty.
 
 Without `events` (the render preview), it hashes `terrain.heights` each frame and diffs houses and swamps instead.
 
@@ -77,6 +79,8 @@ Without `events` (the render preview), it hashes `terrain.heights` each frame an
 
 1. Sun rig update (colour and intensity from elevation).
 2. Per-chunk terrain LOD (`updateLod`, 2 px target), vegetation and entity chunk LOD/culling from the camera position.
+   If chunk visibility changed, shadow casters are dirty, or `vegetation.version`, `entities.version` or `rivers.version`
+   changed, it calls `rig.invalidateShadows()`; the cascades then refresh within ~250 ms, one stale cascade per frame.
 3. Sky/IBL update, water and cloud uniforms (time, sun direction and colour, horizon/zenith).
 4. If `reflections` is on: force coarse LODs (terrain LOD 2, low-poly houses and trees), render the ocean's planar
    reflection, restore LODs.

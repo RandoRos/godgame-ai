@@ -35,7 +35,8 @@
    first `AI_EDITS_PER_STEP`.
 2. **Stance** (only after `aiAttackGraceTicks` = 7 min):
    - not attacking, ≥ `aiAttackMinWalkers` (10) walkers out, and population ≥ 85% of the player's: place a banner at
-     the player's densest spot and switch to `attack`;
+     the player's densest spot and switch to `attack`. The two actions are queued back to back, so they form an
+     [atomic order](actions.md#details): if the banner tile is water, the AI stays in its current stance that step;
    - attacking and ≤ `aiRetreatWalkers` (4) walkers: clear the banner, back to `settle`;
    - attacking without a banner: place one at the densest spot.
 3. **Power** (only when `allowPower`): with chance `AI_POWER_CHANCE`, cast the first power in `AI_POWERS` it can afford

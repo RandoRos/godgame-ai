@@ -16,11 +16,11 @@ happens inside [`tickWorld`](../../src/sim/world.ts#L62).
 
 The [`WorldState`](../../src/sim/types.ts#L141) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
 `mana: [player, rival]`, `actions` (FIFO), `swamps`, `events` (FIFO), `stances`, `banners`, `winner`,
-optional `ecology` and optional `bothTribesActive`.
+optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` sets it to `false`).
 
 ## `createWorld(terrain, seed)`
 
-1. Builds an empty world: tick 0, mana `[0, 0]`, both stances `'settle'`, no banners, `winner: null`.
+1. Builds an empty world: tick 0, mana `[0, 0]`, both stances `'settle'`, no banners, `winner: null`, `bothTribesActive: false`.
 2. Collects every flat tile (`terrain.isFlat`). If there is none it returns the empty world (no walkers, no ecology).
 3. With `mulberry32(seed)`: picks a random flat tile for tribe 0, then samples 40 more and keeps the one
    farthest from tribe 0 for tribe 1.
@@ -33,15 +33,17 @@ optional `ecology` and optional `bothTribesActive`.
 ## `tickWorld(world, rng)`, step by step
 
 1. `world.tick++`.
-2. If both tribes have at least one house or walker, set the index flag `bothTribesActive` (stored on the
-   [spatial index](spatial-index.md), see the caveat in [overview](../architecture/overview.md#determinism-rules)).
+2. If both tribes have at least one house or walker, set `world.bothTribesActive = true`. The flag lives on `WorldState`,
+   so a cloned or serialized world keeps it. A world without the field (hand-built in tests) is treated as not yet active.
 3. [`applyQueuedActions`](../../src/sim/actions.ts#L110): drain `world.actions` FIFO ([actions](actions.md)).
 4. [`stepPeople`](../../src/sim/people.ts#L373): evictions, drowning, swamps, settling, movement, merging, combat, raids,
    house growth and releases ([people and houses](people-and-houses.md)).
 5. Every [`ECO_PERIOD`](../../src/sim/ecology.ts#L9) (20) ticks: [`stepEcology`](../../src/sim/ecology.ts#L205) ([ecology](ecology.md)).
+   On ticks that are also multiples of [`ECO_PUBLISH_PERIOD`](../../src/sim/ecology.ts#L22) (60) it publishes pending visible
+   forest/road changes by bumping `ecoVersion`.
 6. Mana: each walker adds `MANA_PER_WALKER × strength`, each house adds `MANA_PER_POP × housePopulation(h)`.
    Both tribes are then clamped to `MAX_MANA`.
-7. Win check, only while `winner === null` and after both tribes were active once: if exactly one tribe has
+7. Win check, only while `winner === null` and `world.bothTribesActive === true`: if exactly one tribe has
    any house or walker left, it wins and a `gameOver` event is emitted.
 8. If there is no winner and `world.tick % AI_PERIOD === 0` (75), [`stepAI`](../../src/sim/ai.ts#L32) runs for tribe 1. The AI only
    queues actions, so they apply at the start of the next tick ([rival AI](ai.md)).
@@ -66,3 +68,8 @@ optional `ecology` and optional `bothTribesActive`.
 | World/spawn seed | `createWorld(terrain, seed)` in `main.ts`. |
 | Tick rng seed | `mulberry32(12345)` in `main.ts`. |
 | Tick order | `tickWorld` body. Changing the order changes every replay; tests in `tests/world.test.ts`, `tests/integration.test.ts` and `tests/pacing.test.ts` depend on it. |
+
+Tests: `tests/world.test.ts` checks that a cloned world keeps the `bothTribesActive` gate and still declares a winner, and that
+an undefined gate never ends the game. `tests/integration.test.ts` compares a full-state snapshot (walkers, houses, mana, swamps,
+actions, events, stances, banners, winner, `bothTribesActive`, heights, and every ecology array plus `ecoVersion` and
+`hydroVersion`) of two identical runs: 2000 ticks, and a 6000-tick game that includes combat, attack stances and banners.

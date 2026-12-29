@@ -43,7 +43,8 @@ Raids are not limited to the `attack` stance; any walker next to an enemy house 
 ## Player controls
 
 The [command bar](../ui/command-bar.md) sets stances: Settle (`Q`), Gather (`E`, then click a tile), Attack (`R`, then click),
-Cancel (`X`/`Esc`). A Gather/Attack click queues `placeBanner` then `setStance`.
+Cancel (`X`/`Esc`). A Gather/Attack click queues `placeBanner` then `setStance`. The pair is applied atomically: a banner target on water
+or off the grid rejects the stance change too ([actions](actions.md#details)).
 
 ## What to change
 

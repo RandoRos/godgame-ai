@@ -2,7 +2,7 @@
 
 ## Stack
 
-Versions are from `package.json` and the installed `node_modules` at commit `9f45868`.
+Versions are from `package.json` and the installed `node_modules` at commit `fe6cd6e`.
 
 | Technology | Version | Used for | Why (as far as the code and AGENTS.md show) |
 |---|---|---|---|
@@ -19,10 +19,9 @@ Versions are from `package.json` and the installed `node_modules` at commit `9f4
 ### TypeScript settings ([`tsconfig.json`](../tsconfig.json))
 
 `target es2023`, `module esnext`, `moduleResolution bundler`, `types: ["vite/client"]`, `noEmit`, `verbatimModuleSyntax`,
-`erasableSyntaxOnly`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `include: ["src"]`.
-`strict` is not set explicitly. AGENTS.md says the project is strict; with TypeScript 7.1 strict checks are on by default
-(I checked: a scratch file with an implicit `any` parameter and `let x: string = null` fails to compile with this compiler).
-`tests/` is not in `include`, so `pnpm typecheck` does not type-check tests; Vitest transpiles them without type checks.
+`strict`, `erasableSyntaxOnly`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `include: ["src", "tests"]`.
+Because `tests/` is included, `pnpm typecheck` and the `tsc` step of `pnpm build` type-check the tests too, so a type error in
+a test fails the build. Vitest itself still only transpiles.
 
 ### Vite multi-page build ([`vite.config.ts`](../vite.config.ts))
 

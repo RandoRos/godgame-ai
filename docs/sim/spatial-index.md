@@ -15,7 +15,6 @@ The design and benchmarks are in [architecture/simulation.md](../architecture/si
 | `flatGen` / `flatH` | memo | `isFlat ? height : NaN`, valid for the current pass. |
 | `mergeGen` / `mergeSlot` | `Int32Array(2·size²)` | Merge-pass scratch per tribe and tile. |
 | `removeMark` / `foughtMark` | `Uint8Array` | Per-walker scratch flags. |
-| `bothTribesActive` | boolean | Gates win/loss; see the caveat in [overview](../architecture/overview.md#determinism-rules). |
 
 ## Functions
 
@@ -30,6 +29,8 @@ The design and benchmarks are in [architecture/simulation.md](../architecture/si
 | [`beginFlatPass`](../../src/sim/spatial.ts#L156), [`flatHeight`](../../src/sim/spatial.ts#L161) | Flatness memo. |
 | [`removeMarks`](../../src/sim/spatial.ts#L173), [`foughtMarks`](../../src/sim/spatial.ts#L180), [`compactMarked`](../../src/sim/spatial.ts#L187) | Order-preserving in-place removal. |
 | [`tileIndex`](../../src/sim/spatial.ts#L66) | World position to tile index, or −1. |
+
+The win/loss gate `bothTribesActive` used to live here; it is now a `WorldState` field ([world and tick](world-and-tick.md)).
 
 ## Rules
 

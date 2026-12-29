@@ -1,6 +1,6 @@
 // Pacing calculator: how long things take in real time at a given game speed, frame rate and village size.
 // All inputs come from the real PACING / POWER_COST / ECO_PERIOD values.
-import { PACING, POWER_COST, ECO_PERIOD, HOUSE_LEVELS } from '../sim';
+import { PACING, POWER_COST, ECO_PERIOD, ECO_PUBLISH_PERIOD, HOUSE_LEVELS } from '../sim';
 import { HOUSE_LEVEL_NAMES, SPEED_MAX, SPEED_MIN, SLIDER_STEPS, sliderToSpeed, speedToSlider, formatSpeed } from '../ui/debugPanelLogic';
 import { MAX_STEPS_PER_FRAME, TICK_MS, TICKS_PER_SEC } from './data';
 import { fmtSeconds, h } from './dom';
@@ -52,7 +52,10 @@ function rows(fertility: number, timber: number, housed: number): { group: strin
       { what: 'Power consideration period', ticks: P.aiPowerPeriodTicks },
       { what: 'Starts flattening 5×5 yards', ticks: P.aiBigYardAfterTick },
     ] },
-    { group: 'Ecology', items: [{ what: 'Ecology step', ticks: ECO_PERIOD }] },
+    { group: 'Ecology', items: [
+      { what: 'Ecology step', ticks: ECO_PERIOD },
+      { what: 'Forest/road changes reach the renderer (up to)', ticks: ECO_PUBLISH_PERIOD },
+    ] },
   ];
 }
 

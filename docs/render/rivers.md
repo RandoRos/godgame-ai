@@ -14,8 +14,21 @@ pools and mist, plus riverside landmarks built from the prop kit.
 - `river-mist` mesh: three crossed soft quads at each waterfall base.
 - A river props layer (`river-props`, a `BatchedMesh`) from [`createRiverPropsLayer`](../../src/render/riverProps.ts#L247).
 
-`update(world, time)` rebuilds only when `ecology.hydroVersion`, `ecology.ecoVersion`, the house count or the map size
-changed. `animate(time)` advances the shader time and spins waterwheels every frame.
+`update(world, time)` rebuilds in two cases:
+
+- **Hydrology**: `ecology.hydroVersion` or the map size changed. Rebuilds at once and recomputes
+  [`riverReach`](../../src/render/rivers.ts#L45) (tiles within [`BRIDGE_REACH`](../../src/render/rivers.ts#L32) = 2,
+  [`BLOCK_REACH`](../../src/render/rivers.ts#L30) = 3 and [`MILL_REACH`](../../src/render/rivers.ts#L28) = 5 of a flowing tile).
+- **Detail**: [`riverDetailKey`](../../src/render/rivers.ts#L75) changed. It hashes road wear bands (≥ 40, ≥ 50) on tiles near rivers
+  (bridges), level 2+ houses within `MILL_REACH` (position, tribe; watermills) and any house within `BLOCK_REACH` (blocks a mill
+  spot). These rebuilds are rate-limited to one per [`RIVER_DETAIL_INTERVAL`](../../src/render/rivers.ts#L37) = 1 s.
+
+Forest growth, roads away from water and house upgrades beyond level 2 no longer rebuild rivers. The key reads `ecology.roads`
+directly every frame, so it does not wait for `ecoVersion`. `version` bumps on every rebuild (river props cast shadows, so the
+world view uses it to invalidate the shadow cache); `renderStats().riverRebuilds` reports it.
+`animate(time)` advances the shader time and spins waterwheels every frame.
+
+Tests: `tests/renderPerf.test.ts` "river rebuild gating".
 
 ## What `rebuild` places
 

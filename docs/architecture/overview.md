@@ -79,14 +79,17 @@ this by convention, and the rules are listed in AGENTS.md:
 - Arrays are processed in order and removals keep order ([`compactMarked`](../../src/sim/spatial.ts#L187)), because every walker
   draws from the shared rng in array order. See [architecture/simulation.md](simulation.md).
 
-Two caveats visible in the code:
+Caveats visible in the code:
 
 - The debug panel's single-step button calls `tickWorld(world, rng)` directly from `main.ts`
   (`onStep`). That is still a normal tick, so replay is unaffected.
 - Some sim bookkeeping lives outside `WorldState`: the id counter ([`allocId`](../../src/sim/people.ts#L73), a `WeakMap`) and the
-  spatial index cache, including its `bothTribesActive` flag ([`SimIndex`](../../src/sim/spatial.ts#L8)). `types.ts` also declares
-  an optional `WorldState.bothTribesActive`, but at commit `9f45868` [`tickWorld`](../../src/sim/world.ts#L62) reads and writes the
-  copy on the index, not the `WorldState` field. A cloned world therefore restarts the elimination gate.
+  [spatial index](../sim/spatial-index.md) cache. The win/loss gate `bothTribesActive` is a `WorldState` field, so cloned worlds keep it.
+- `WorldEcology.ecoPending` is render bookkeeping inside the state: it only decides when `ecoVersion` is bumped and never
+  feeds back into sim results ([ecology](../sim/ecology.md#publishing-cadence)).
+
+`tests/integration.test.ts` checks determinism with a full-state snapshot, including every ecology array, `ecoVersion` and
+`bothTribesActive`, over 2000 ticks and over a 6000-tick game with combat.
 
 ## Where to go next
 

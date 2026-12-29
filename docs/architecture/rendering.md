@@ -13,7 +13,7 @@ This page is the summary. Each module has its own page under [`docs/render/`](..
 | Terrain | `terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`, `heightField.ts` | [terrain](../render/terrain.md) |
 | Ocean | `ocean.ts`, `oceanWaves.ts`, `oceanTextures.ts`, `water.ts` | [ocean](../render/ocean.md) |
 | Rivers | `rivers.ts`, `riverProps.ts` | [rivers](../render/rivers.md) |
-| Sky, sun, clouds, shadows | `envSky.ts`, `envLight.ts`, `envClouds.ts` | [sky, light, shadows](../render/sky-light-shadows.md) |
+| Sky, sun, clouds, shadows | `envSky.ts`, `envLight.ts`, `shadowCache.ts`, `envClouds.ts` | [sky, light, shadows](../render/sky-light-shadows.md) |
 | Post | `postPipeline.ts` | [post pipeline](../render/post-pipeline.md) |
 | Houses, villagers, props | `models.ts`, `props.ts`, `propsKit.ts` | [models and props](../render/models-and-props.md) |
 | Vegetation | `vegetation.ts` | [vegetation](../render/vegetation.md) |
@@ -26,7 +26,10 @@ This page is the summary. Each module has its own page under [`docs/render/`](..
 
 `WorldView.update(world, events)` runs once per frame. With the drained sim events it rebuilds only what changed:
 terrain rows after `tileEdited` or an earthquake/flood, house and prop layout after house events, the swamp mesh after swamp
-events, banners after banner/stance events. Rivers and vegetation also watch `ecology.hydroVersion` and `ecoVersion`.
+events, banners after banner/stance events. Vegetation and the ground splat also watch `ecology.hydroVersion` and `ecoVersion`
+(the sim bumps `ecoVersion` at most every 6 s for slow ecology, see [ecology](../sim/ecology.md#publishing-cadence)); vegetation
+re-scatters only dirty 16×16-tile chunks within ~1 ms per frame. Rivers rebuild on `hydroVersion` or when roads/houses near
+water change ([rivers](../render/rivers.md)).
 Walkers and animals are refilled every frame. Without events (the render preview) it hashes and diffs state instead.
 
 `WorldView.render()` then:
@@ -37,7 +40,9 @@ Walkers and animals are refilled every frame. Without events (the render preview
 4. renders through the TSL post pipeline (scene MRT → TRAA → GTAO → contact and cloud shadows → bloom → grade and god rays →
    AgX + sRGB), or straight to the canvas when no post effect is enabled.
 
-Shadows come from a 3-cascade `CSMShadowNode` on the sun ([sky, light, shadows](../render/sky-light-shadows.md)).
+Shadows come from a 3-cascade `CSMShadowNode` on the sun ([sky, light, shadows](../render/sky-light-shadows.md)). Cascade maps
+are cached and re-rendered only when the view leaves a 15% margin, the sun turns, or static casters change
+([shadow cache](../render/sky-light-shadows.md#shadow-cache)).
 
 ## Performance techniques still in the code
 
@@ -47,6 +52,9 @@ Shadows come from a 3-cascade `CSMShadowNode` on the sun ([sky, light, shadows](
 - **Far LODs** for houses (40 units), villagers (18), trees and bushes (26); grass hidden beyond 34.
 - **Coarse reflection pass**: terrain LOD 2, far houses and trees, small objects culled by name prefix.
 - **Lazy post**: the pipeline is built only when needed, and GTAO, bloom and TRAA leave the node graph when off.
+- **Shadow cache**: cascade maps are reused across frames; at most one stale cascade refresh per frame.
+- **Incremental vegetation**: per-chunk re-scatter from per-tile input signatures, ~1 ms per frame budget.
+- **Gated rebuilds**: rivers ignore ecology changes away from water; the ground splat rewrites only changed channels.
 
 ## Historical performance notes (WebGL renderer)
 

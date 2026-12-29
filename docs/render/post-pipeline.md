@@ -18,6 +18,8 @@ scene pass  (MRT: colour + depth + velocity, samples: 0)
 
 GTAO, bloom and TRAA are left out of the node graph when off (the graph is rebuilt, keyed on those three flags), so they
 cost nothing. Contact shadows, cloud shadows, god rays and saturation are uniforms and change without recompiling.
+Each graph rebuild disposes the previous `BloomNode` (its render targets and materials) before creating a new one, and
+`dispose()` frees the current one; `tests/renderMaterials.test.ts` "postPipeline bloom lifecycle" checks both.
 
 ## Exports
 

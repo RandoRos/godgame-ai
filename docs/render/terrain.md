@@ -26,6 +26,12 @@ changed; `updateLod(camera, viewHeightPx, maxPixelError)` picks the coarsest LOD
 `setForceLod(lod | null)` (used for the reflection pass); `setHouses` and `setEcology` fill the `uSettle` texture
 (one RGBA8 texel per tile: R trampled ground around houses, G moisture, B road wear, A river-bank wetness); `lodStats()`.
 
+`setEcology` writes only the channels whose source changed, through [`writeEcologySplat`](../../src/render/terrainMesh.ts#L268):
+G and A when `hydroVersion` changed, B when `ecoVersion` changed. The texture is flagged for upload only if a byte actually
+changed. three r188's WebGPU backend ignores `Texture.updateRanges`, so a changed texture is uploaded whole (16 KB at 64×64).
+Road wear on the ground therefore updates on the sim's `ecoVersion` cadence, up to 6 s late
+([ecology](../sim/ecology.md#publishing-cadence)). Tests: `tests/renderPerf.test.ts` "ground splat ecology channels".
+
 ## Material: `terrainLook.ts`
 
 [`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L54) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
