@@ -21,10 +21,10 @@
 | [`stepAI`](../../src/sim/ai.ts#L35) | `(world, tribe, rng, allowPower = true, allowEarthquake = true)` | One decision step. |
 | [`aiMayCastPower`](../../src/sim/ai.ts#L54) | `(tick) => boolean` | `tick ≥ aiPowerGraceTicks` and `(tick − grace) % aiPowerPeriodTicks === 0`. |
 | [`aiMayCastEarthquake`](../../src/sim/ai.ts#L59) | `(tick) => boolean` | `tick ≥ aiEarthquakeGraceTicks`. |
-| [`densestSpot`](../../src/sim/ai.ts#L220) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
+| [`densestSpot`](../../src/sim/ai.ts#L227) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
 | [`aiDominance`](../../src/sim/ai.ts#L75) | `(world, tribe) => number` | `(own population / opponent population) / aiAttackStrengthRatio`, clamped to `0..aiMaxDominance`. ≥ 1 = strong enough to attack. |
 | [`aiMayAttack`](../../src/sim/ai.ts#L64) | `(world, tribe) => boolean` | Grace period over (or provoked) and wave cooldown over. |
-| [`attackTarget`](../../src/sim/ai.ts#L132) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
+| [`attackTarget`](../../src/sim/ai.ts#L139) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
 
 AI memory lives in [`aiState.ts`](../../src/sim/aiState.ts): a per-world `WeakMap` (like the spatial index) because
 `WorldState` has no field for it. It is not part of a world snapshot, so a cloned or deserialized world starts unprovoked
@@ -32,10 +32,10 @@ with no wave or cooldown running.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`aiMemory`](../../src/sim/aiState.ts#L20) | `(world) => AiMemory` | `provokedAt`, `waveStart`, `cooldownUntil`, each per tribe. |
-| [`noteProvocation`](../../src/sim/aiState.ts#L30) | `(world, victim)` | Records the first tick `victim` was provoked. |
-| [`isProvoked`](../../src/sim/aiState.ts#L36) | `(world, tribe) => boolean` | |
-| [`powerProvokes`](../../src/sim/aiState.ts#L44) | `(world, caster, power, x, z) => boolean` | Flood always; Earthquake/Swamp when an enemy house is within `aiProvokeRadius`. |
+| [`aiMemory`](../../src/sim/aiState.ts#L31) | `(world) => AiMemory` | Per tribe: `provokedAt`, `waveStart`, `cooldownUntil`, `waveDominance` (dominance at launch), and the wave draft `draftBudget`, `draftStrength`, `draftCount` (written by `recruitRaiders` and house muster in people.ts). |
+| [`noteProvocation`](../../src/sim/aiState.ts#L44) | `(world, victim)` | Records the first tick `victim` was provoked. |
+| [`isProvoked`](../../src/sim/aiState.ts#L50) | `(world, tribe) => boolean` | |
+| [`powerProvokes`](../../src/sim/aiState.ts#L58) | `(world, caster, power, x, z) => boolean` | Flood always; Earthquake/Swamp when an enemy house is within `aiProvokeRadius`. |
 
 `tickWorld` calls `stepAI(world, 1, rng, aiMayCastPower(tick), aiMayCastEarthquake(tick))` when
 `tick % AI_PERIOD === 0` and there is no winner.
@@ -61,7 +61,8 @@ recorded with `noteProvocation` and ends the grace period for good:
 - a player power succeeds and `powerProvokes` is true: Flood always, Earthquake or Swamp aimed within
   `aiProvokeRadius` (6 tiles, Chebyshev) of a rival house.
 
-Raids by settling walkers that only damage a house do not count. AI powers have their own grace
+Settling walkers never raid or start fights ([combat](combat-stances-banners.md#melee-stepwalkercombat-every-combatperiodticks--5)), so a passive player can't
+provoke the rival by accident. AI powers have their own grace
 (`aiPowerGraceTicks` = 20 min, Earthquake 25 min).
 
 ## Attack waves
@@ -69,15 +70,17 @@ Raids by settling walkers that only damage a house do not count. AI powers have 
 - **Launch** (in `settle`): `aiMayAttack`, at least `aiAttackMinWalkers` (10) walkers out and `aiDominance ≥ 1` (rival
   population ≥ 1.2 × the player's). The AI queues `placeBanner` at `attackTarget` and `setStance('attack')` back to back,
   an [atomic order](actions.md#details). `attackTarget` never returns water, so the order is not dropped.
-- **Size**: only raiders march, up to `musterShare[1]` (25%) of the rival's people and `aiWaveMaxRaiders` (12) walkers;
-  the rest keep settling ([partial musters](combat-stances-banners.md#attack-waves-partial-musters)).
+- **Size**: only raiders march. A wave drafts at most `musterShare[1]` (25%) of the rival's people at its start and
+  `aiWaveMaxRaiders` (12) walkers in total; fallen raiders are not replaced. The rest keep settling
+  ([partial musters](combat-stances-banners.md#attack-waves-partial-musters)).
 - **End**: when raiders drop to `aiRetreatWalkers` (4) or fewer (checked from two AI steps after launch, so houses
-  have time to muster), or after `aiWaveMaxTicks × dominance` (1 to 3 min). The AI clears the banner, returns to
-  `settle` and sets a cooldown of `aiWaveCooldownTicks / dominance` (5 min down to 1 min 40 s).
+  have time to muster), or after `aiWaveMaxTicks × dominance at launch` (1 to 1.5 min). The AI clears the banner,
+  returns to `settle` and sets a cooldown of `aiWaveCooldownTicks / dominance` (6 min down to 4 min).
 - **Banner lost** while attacking (e.g. flooded): a new one is placed at `attackTarget`.
 
 A much stronger rival therefore attacks longer and more often, so a weak player still loses, while a player close to the
-rival's size sees occasional short waves. Measured results are in [pacing](pacing.md#measured-pacing-default-game).
+rival's size sees occasional short waves. Each wave is a bounded blow: it costs the player roughly the wave's own
+size (about 40 to 60 people), and the player recovers during the cooldown. Measured results are in [pacing](pacing.md#measured-pacing-default-game).
 
 ## What to change
 

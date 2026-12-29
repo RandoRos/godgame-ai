@@ -94,6 +94,7 @@ function stanceStep(world: WorldState, tribe: TribeId): void {
   const cur = world.stances[tribe];
   if (cur !== 'attack') {
     mem.waveStart[tribe] = -1;
+    mem.waveDominance[tribe] = -1;
     if (!aiMayAttack(world, tribe) || myWalkers < PACING.aiAttackMinWalkers) return;
     if (aiDominance(world, tribe) < 1) return;
     const target = attackTarget(world, tribe);
@@ -101,9 +102,13 @@ function stanceStep(world: WorldState, tribe: TribeId): void {
     queueAction(world, { kind: 'placeBanner', tribe, x: target[0], z: target[1] });
     queueAction(world, { kind: 'setStance', tribe, stance: 'attack' });
     mem.waveStart[tribe] = world.tick;
+    mem.waveDominance[tribe] = aiDominance(world, tribe);
     return;
   }
-  if (mem.waveStart[tribe] < 0) mem.waveStart[tribe] = world.tick; // attack set from outside (tests, cloned world)
+  if (mem.waveStart[tribe] < 0) { // attack set from outside (tests, cloned world)
+    mem.waveStart[tribe] = world.tick;
+    mem.waveDominance[tribe] = aiDominance(world, tribe);
+  }
   // Fighters of the wave: raiders when only part of the tribe goes to war, otherwise every walker.
   let fighters = 0;
   const partial = PACING.musterShare[tribe]! < 1;
@@ -111,11 +116,13 @@ function stanceStep(world: WorldState, tribe: TribeId): void {
   const age = world.tick - mem.waveStart[tribe];
   // Houses need a moment to muster the first raiders, so the fighter count is checked from the second step on.
   const beaten = fighters <= PACING.aiRetreatWalkers && (!partial || age >= 2 * PACING.aiPeriod);
-  const d = aiDominance(world, tribe);
-  if (beaten || age >= PACING.aiWaveMaxTicks * Math.max(1, d)) {
+  // The wave's length is fixed by the dominance at launch: a player bleeding during the wave doesn't prolong it.
+  if (beaten || age >= PACING.aiWaveMaxTicks * Math.max(1, mem.waveDominance[tribe])) {
+    const d = aiDominance(world, tribe);
     queueAction(world, { kind: 'clearBanner', tribe });
     queueAction(world, { kind: 'setStance', tribe, stance: 'settle' });
     mem.waveStart[tribe] = -1;
+    mem.waveDominance[tribe] = -1;
     mem.cooldownUntil[tribe] = world.tick + Math.round(PACING.aiWaveCooldownTicks / Math.max(1, d));
   } else if (world.banners[tribe] === null) {
     const target = attackTarget(world, tribe);

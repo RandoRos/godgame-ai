@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 import {
   GRID_SIZE, PACING, addWalker, aiDominance, aiMayAttack, applyQueuedActions, attackTarget, createTerrain, createWorld,
-  isProvoked, isRaider, isWaterTile, mulberry32, noteProvocation, queueAction, stepAI, tickWorld,
+  isProvoked, isRaider, isWaterTile, mulberry32, noteProvocation, queueAction, stepAI, stepPeople, tickWorld,
 } from '../src/sim';
 import type { PlayerAction, Terrain, WorldState } from '../src/sim';
 
@@ -162,6 +162,104 @@ describe('rival AI attack waves scale with relative strength', () => {
   });
 });
 
+describe('a wave is a fixed draft, not a stream', () => {
+  it('fallen raiders are not replaced: a wave drafts at most musterShare of its starting people and aiWaveMaxRaiders walkers', () => {
+    const w = mkWorld(flat(48));
+    w.stances = ['settle', 'attack'];
+    w.houses.push({ id: 1, tribe: 0, x: 4.5, z: 4.5, level: 1 });
+    // Rival: six full manors (12 people each) that keep mustering, and no walkers out.
+    for (let i = 0; i < 6; i++) {
+      const h = { id: 10 + i, tribe: 1 as const, x: 26.5 + 4 * (i % 3), z: 30.5 + 4 * Math.floor(i / 3), level: 4, pop: 12 };
+      w.houses.push(h);
+    }
+    const start = 6 * 12;
+    const rng = mulberry32(8);
+    const drafted = new Map<number, number>();
+    for (let i = 0; i < 4 * MIN; i++) {
+      w.tick++;
+      stepPeople(w, rng); // people only: no AI step, so the rival never ends its wave
+      for (const k of w.walkers) if (k.tribe === 1 && isRaider(k) && !drafted.has(k.id)) drafted.set(k.id, k.strength);
+      w.walkers = w.walkers.filter((k) => !(k.tribe === 1 && isRaider(k))); // every raider falls at once
+    }
+    const total = [...drafted.values()].reduce((a, b) => a + b, 0);
+    expect(drafted.size).toBeGreaterThan(0);
+    expect(drafted.size).toBeLessThanOrEqual(PACING.aiWaveMaxRaiders);
+    expect(total).toBeLessThan(PACING.musterShare[1] * start + PACING.maxStrength);
+  });
+
+  it('the wave length is set by the dominance at launch, not by the player bleeding during the wave', () => {
+    const w = mkWorld(flat(32));
+    w.tick = PACING.aiAttackGraceTicks;
+    for (let i = 0; i < 12; i++) addWalker(w, 0, 2 + (i % 4), 2 + Math.floor(i / 4), 2); // 24 player people
+    for (let i = 0; i < 12; i++) addWalker(w, 1, 20 + (i % 4), 20 + Math.floor(i / 4), 3); // 36 rival people
+    const d0 = aiDominance(w, 1);
+    expect(d0).toBeGreaterThanOrEqual(1);
+    expect(d0).toBeLessThan(PACING.aiMaxDominance);
+    const rng = mulberry32(3);
+    stepAI(w, 1, rng, false, false);
+    applyQueuedActions(w, rng);
+    expect(w.stances[1]).toBe('attack');
+    w.walkers = w.walkers.filter((k) => k.tribe === 1 || k.id === w.walkers.find((p) => p.tribe === 0)!.id);
+    expect(aiDominance(w, 1)).toBe(PACING.aiMaxDominance); // the player has all but collapsed
+    const start = w.tick;
+    let ended = -1;
+    for (let t = start; t <= start + 10 * PACING.aiWaveMaxTicks && ended < 0; t += PACING.aiPeriod) {
+      w.tick = t;
+      for (const k of w.walkers) if (k.tribe === 1) (k as { raider?: boolean }).raider = true;
+      stepAI(w, 1, rng, false, false);
+      applyQueuedActions(w, rng);
+      if (w.stances[1] === 'settle') ended = t;
+    }
+    expect(ended - start).toBeLessThanOrEqual(PACING.aiWaveMaxTicks * d0 + PACING.aiPeriod);
+  });
+});
+
+describe('settlers keep the peace', () => {
+  /** No tile is flat on a checkerboard, so walkers wander and never settle. */
+  const bumpy = () => fakeTerrain(16, (x, z) => 1 + ((x + z) & 1));
+
+  it('two settling walkers of rival tribes never fight; a walker under an Attack order does', () => {
+    const run = (stances: WorldState['stances']) => {
+      const w = mkWorld(bumpy());
+      w.stances = stances;
+      const a = addWalker(w, 0, 7, 8, 3);
+      const b = addWalker(w, 1, 8, 8, 3);
+      const rng = mulberry32(6);
+      let hits = 0;
+      for (let i = 0; i < 300; i++) {
+        a.x = 7.5; a.z = 8.5; b.x = 8.5; b.z = 8.5; // pinned side by side
+        tickWorld(w, rng);
+        for (const e of w.events) if (e.kind === 'combatHit') hits++;
+        w.events.length = 0;
+        if (!w.walkers.includes(a) || !w.walkers.includes(b)) break;
+      }
+      return hits;
+    };
+    expect(run(['settle', 'settle'])).toBe(0);
+    expect(run(['attack', 'settle'])).toBeGreaterThan(0);
+    expect(run(['settle', 'attack'])).toBeGreaterThan(0); // the rival's walkers are raiders under its order
+  });
+
+  it('settlers next to an enemy house neither raid nor capture it', () => {
+    const w = mkWorld(flat(16));
+    w.houses.push({ id: 1, tribe: 1, x: 8.5, z: 8.5, level: 1 });
+    const a = addWalker(w, 0, 7, 8, PACING.maxStrength);
+    const b = addWalker(w, 0, 9, 8, PACING.maxStrength);
+    const rng = mulberry32(5);
+    let raided = 0;
+    for (let i = 0; i < 600; i++) {
+      a.x = 7.5; a.z = 8.5; b.x = 9.5; b.z = 8.5;
+      w.walkers = w.walkers.filter((k) => k === a || k === b);
+      tickWorld(w, rng);
+      for (const e of w.events) if (e.kind === 'houseDamaged' || e.kind === 'houseCaptured') raided++;
+      w.events.length = 0;
+    }
+    expect(raided).toBe(0);
+    expect(w.houses[0]!.tribe).toBe(1);
+    expect(isProvoked(w, 1)).toBe(false); // so a passive player's settlers never end the grace period
+  });
+});
+
 describe('house capture needs a siege', () => {
   it('a lone raider (even one that never tires) cannot capture a tent; a siege of captureMinStrength people can', () => {
     expect(PACING.captureMinStrength).toBeGreaterThan(PACING.maxStrength); // one walker is never a siege
@@ -194,18 +292,21 @@ describe('house capture needs a siege', () => {
 });
 
 describe('default game pacing (main.ts seeds: terrain 1, world 1, tick rng 12345)', () => {
-  it('a passive player is not attacked during the grace period and survives at least 30 min', () => {
+  // Measured: first wave at 20.0 min, 9 waves, player alive at 60 min (see docs/sim/pacing.md). Bounds keep a margin.
+  it('a passive player is not attacked during the grace period, is alive at 40 min and not eliminated before 45 min', () => {
     const w = createWorld(createTerrain(GRID_SIZE, 1), 1);
     const rng = mulberry32(12345);
-    let firstAttack = -1, capturedBeforeGrace = 0;
-    while (w.tick < 30 * MIN && w.winner === null) {
+    let firstAttack = -1, capturedBeforeGrace = 0, aliveAt40 = false;
+    while (w.tick < 45 * MIN && w.winner === null) {
       tickWorld(w, rng);
       for (const e of w.events)
         if (e.kind === 'houseCaptured' && e.fromTribe === 0 && w.tick < PACING.aiAttackGraceTicks) capturedBeforeGrace++;
       w.events.length = 0;
       if (firstAttack < 0 && w.stances[1] === 'attack') firstAttack = w.tick;
+      if (w.tick === 40 * MIN) aliveAt40 = w.houses.some((h) => h.tribe === 0);
     }
     expect(w.winner).toBeNull();
+    expect(aliveAt40).toBe(true);
     expect(w.houses.some((h) => h.tribe === 0)).toBe(true);
     expect(firstAttack < 0 || firstAttack >= PACING.aiAttackGraceTicks).toBe(true);
     expect(capturedBeforeGrace).toBe(0);

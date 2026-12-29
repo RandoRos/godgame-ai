@@ -1,7 +1,7 @@
-// Rival AI memory: provocation and attack-wave timing. Pure TS, deterministic.
+// Rival AI memory: provocation, attack-wave timing and the wave's draft budget. Pure TS, deterministic.
 // WorldState (types.ts) has no field for this yet, so it lives in a per-world WeakMap, like the spatial index.
 // Unlike the index it cannot be rebuilt from WorldState: a cloned or deserialized world starts with a fresh
-// memory (not provoked, no wave, no cooldown).
+// memory (not provoked, no wave, no cooldown; a wave in progress drafts a fresh budget).
 import { PACING } from './pacing';
 import type { PowerId, TribeId, WorldState } from './types';
 
@@ -12,6 +12,17 @@ export interface AiMemory {
   waveStart: [number, number];
   /** Per tribe: no new wave before this tick (set when a wave ends). */
   cooldownUntil: [number, number];
+  /** Per tribe: `aiDominance` when the current wave was launched (sets its length), or -1 when not attacking. */
+  waveDominance: [number, number];
+  /**
+   * Per tribe: people the current partial wave may draft in total (musterShare x population when its first
+   * raiders are drafted), or -1 when no wave is drafting. Fallen raiders are not replaced beyond this.
+   */
+  draftBudget: [number, number];
+  /** Per tribe: strength drafted into the current wave so far (walkers called up plus mustered fighters). */
+  draftStrength: [number, number];
+  /** Per tribe: walkers drafted into the current wave so far (capped at aiWaveMaxRaiders). */
+  draftCount: [number, number];
 }
 
 const memories = new WeakMap<WorldState, AiMemory>();
@@ -20,7 +31,10 @@ const memories = new WeakMap<WorldState, AiMemory>();
 export function aiMemory(world: WorldState): AiMemory {
   let m = memories.get(world);
   if (!m) {
-    m = { provokedAt: [-1, -1], waveStart: [-1, -1], cooldownUntil: [0, 0] };
+    m = {
+      provokedAt: [-1, -1], waveStart: [-1, -1], cooldownUntil: [0, 0], waveDominance: [-1, -1],
+      draftBudget: [-1, -1], draftStrength: [0, 0], draftCount: [0, 0],
+    };
     memories.set(world, m);
   }
   return m;

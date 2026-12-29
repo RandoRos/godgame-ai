@@ -15,10 +15,10 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Speed slider range | [`SPEED_MIN`](../src/ui/debugPanelLogic.ts#L3), [`SPEED_MAX`](../src/ui/debugPanelLogic.ts#L4), [`SPEED_SNAPS`](../src/ui/debugPanelLogic.ts#L5) | 0.1×..20× | Debug panel speed control. | `tests/debugPanel.test.ts`. The chosen speed is stored in `gg.debugPanel`. |
 | All gameplay timings | [`PACING`](../src/sim/pacing.ts#L6) | see [pacing](sim/pacing.md) | Walker speed, build and growth times, mana, AI timing. | `tests/pacing.test.ts` checks: first house < 60 s; no house above cottage after 10 min idle; castle in 4..15 min; Swamp affordable in 3..8 min, Earthquake ≥ 1.5 min later, no Flood in 10 min. |
 | Walker step time | [`walkerMoveTicks`](../src/sim/pacing.ts#L11), [`marchMoveTicks`](../src/sim/pacing.ts#L13) | 15 (1.5 s), 10 (1 s) | Ticks per tile while settling / under orders. ×0.75 on roads (min 4). | `tests/pacing.test.ts` "walkers move at most one tile per walkerMoveTicks". |
-| House upgrade times | [`upgradeTicks`](../src/sim/pacing.ts#L76) | `[0, 0, 450, 900, 1800, 2400]` | Hut 45 s, cottage 1.5 min, manor 3 min, castle 4 min. | Castle total must stay in 4..15 min for the pacing test. Woodland nearby speeds up by up to 20%. |
-| Population growth | [`growthTicks`](../src/sim/pacing.ts#L82), [`capacity`](../src/sim/pacing.ts#L80) | `[0, 600, 500, 400, 320, 250]`, `[0, 3, 5, 8, 12, 18]` | Ticks per new person; cap per tier. | Affects mana income and thus power timing tests. |
-| Mana income | [`manaPerPop`](../src/sim/pacing.ts#L90), [`manaPerWalker`](../src/sim/pacing.ts#L92) | 0.0012, 0.0002 per tick | Income per housed person / walker strength. | Pacing test windows for Swamp/Earthquake/Flood. |
-| Mana cap | [`maxMana`](../src/sim/pacing.ts#L94) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
+| House upgrade times | [`upgradeTicks`](../src/sim/pacing.ts#L77) | `[0, 0, 450, 900, 1800, 2400]` | Hut 45 s, cottage 1.5 min, manor 3 min, castle 4 min. | Castle total must stay in 4..15 min for the pacing test. Woodland nearby speeds up by up to 20%. |
+| Population growth | [`growthTicks`](../src/sim/pacing.ts#L83), [`capacity`](../src/sim/pacing.ts#L80) | `[0, 600, 500, 400, 320, 250]`, `[0, 3, 5, 8, 12, 18]` | Ticks per new person; cap per tier. | Affects mana income and thus power timing tests. |
+| Mana income | [`manaPerPop`](../src/sim/pacing.ts#L91), [`manaPerWalker`](../src/sim/pacing.ts#L93) | 0.0012, 0.0002 per tick | Income per housed person / walker strength. | Pacing test windows for Swamp/Earthquake/Flood. |
+| Mana cap | [`maxMana`](../src/sim/pacing.ts#L95) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
 
 ## Powers
 
@@ -33,16 +33,16 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L101) | 75 ticks (7.5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
-| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L103) | 1 | How fast the AI flattens. |
-| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L105), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L107) | 20 min, 25 min | No powers / no Earthquake before these. |
-| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L109), [`aiPowerChance`](../src/sim/pacing.ts#L111), [`aiManaSpareFactor`](../src/sim/pacing.ts#L113) | 3 min, 0.4, 2.5× | Consider a power every 3 min, cast with 40% if mana ≥ 2.5× cost. |
-| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L121), [`aiProvokeRadius`](../src/sim/pacing.ts#L123) | 20 min, 6 tiles | No wave before 20 min unless the player provokes (attack order, capture, power near rival houses, any Flood). |
-| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L127), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L125) | 1.2×, 10 | Needs 20% more people than the player and 10 walkers out. Raise the ratio for a calmer rival. |
-| Wave size | [`musterShare`](../src/sim/pacing.ts#L44)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L141) | 25%, 12 | Share of rival people that marches; the rest keep settling. |
-| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L136), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L143), [`aiMaxDominance`](../src/sim/pacing.ts#L132), [`aiRetreatWalkers`](../src/sim/pacing.ts#L134) | 1 min, 5 min, 3, 4 | Length × dominance, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
-| Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L46), [`raidLevelDefence`](../src/sim/pacing.ts#L48), [`captureMinStrength`](../src/sim/pacing.ts#L53) | 3, 0.5, 6 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. |
-| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L115) | 9 min | From then on it flattens 5×5 yards around cottages. |
+| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L102) | 75 ticks (7.5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
+| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L104) | 1 | How fast the AI flattens. |
+| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L106), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L108) | 20 min, 25 min | No powers / no Earthquake before these. |
+| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L110), [`aiPowerChance`](../src/sim/pacing.ts#L112), [`aiManaSpareFactor`](../src/sim/pacing.ts#L114) | 3 min, 0.4, 2.5× | Consider a power every 3 min, cast with 40% if mana ≥ 2.5× cost. |
+| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L122), [`aiProvokeRadius`](../src/sim/pacing.ts#L124) | 20 min, 6 tiles | No wave before 20 min unless the player provokes (attack order, capture, power near rival houses, any Flood). |
+| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L128), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L126) | 1.2×, 10 | Needs 20% more people than the player and 10 walkers out. Raise the ratio for a calmer rival. |
+| Wave size | [`musterShare`](../src/sim/pacing.ts#L45)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L144) | 25%, 12 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
+| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L138), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L146), [`aiMaxDominance`](../src/sim/pacing.ts#L134), [`aiRetreatWalkers`](../src/sim/pacing.ts#L136) | 1 min, 6 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
+| Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L47), [`raidLevelDefence`](../src/sim/pacing.ts#L49), [`captureMinStrength`](../src/sim/pacing.ts#L54) | 3, 0.5, 6 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. |
+| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L116) | 9 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L24) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
 ## House tiers
@@ -50,9 +50,9 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | What | Where | Current | Effect |
 |---|---|---|---|
 | Number of tiers | [`HOUSE_LEVELS`](../src/sim/types.ts#L31) | 5 | Contract constant. Changing it touches every level-indexed `PACING` array, `levelFor`, render models and UI names. |
-| Land per tier | [`hutFree3x3`](../src/sim/pacing.ts#L65), [`cottageFree3x3`](../src/sim/pacing.ts#L67), [`manorFree5x5`](../src/sim/pacing.ts#L69), [`castleFree5x5`](../src/sim/pacing.ts#L71) | 7, 9, 24, 25 | Free flat tiles needed. `tests/pacing.test.ts` "houseLevelFor follows the land". |
-| Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L57), [`yardFromLevel`](../src/sim/pacing.ts#L63), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L21) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
-| Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L78) | 50 (5 s) | Grace before a house loses a level after its land changes. |
+| Land per tier | [`hutFree3x3`](../src/sim/pacing.ts#L66), [`cottageFree3x3`](../src/sim/pacing.ts#L68), [`manorFree5x5`](../src/sim/pacing.ts#L70), [`castleFree5x5`](../src/sim/pacing.ts#L72) | 7, 9, 24, 25 | Free flat tiles needed. `tests/pacing.test.ts` "houseLevelFor follows the land". |
+| Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L58), [`yardFromLevel`](../src/sim/pacing.ts#L64), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L21) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
+| Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L79) | 50 (5 s) | Grace before a house loses a level after its land changes. |
 | Names | [`HOUSE_LEVEL_NAMES`](../src/ui/debugPanelLogic.ts#L12) | Tent..Castle | Debug panel labels. |
 | Model size per tier | [`TIER_SCALE`](../src/render/models.ts#L25) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Render only. |
 

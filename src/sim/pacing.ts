@@ -39,7 +39,8 @@ export const PACING = {
    * Per tribe (index = tribe id), share of the tribe's people (house population + walker strength) that
    * goes to war under an Attack order. Player 1 = everyone (all walkers march, houses muster up to
    * musterMaxWalkers). Below 1 (rival 0.25) the tribe sends partial waves: only raiders (walkers called up
-   * at the order, then mustered fighters) attack, up to this share and aiWaveMaxRaiders; the rest keep settling.
+   * at the order, then mustered fighters) attack. A wave drafts at most this share of the people counted at
+   * its start and aiWaveMaxRaiders walkers in total; the rest keep settling.
    */
   musterShare: [1, 0.25] as const,
   /** A raided house fights back as if it had at least this many defenders (people), so tents aren't free. */
@@ -127,20 +128,22 @@ export const PACING = {
   aiAttackStrengthRatio: 1.2,
   /**
    * Cap on dominance (population ratio / aiAttackStrengthRatio). Waves last up to aiWaveMaxTicks x dominance
-   * and cooldowns shrink to aiWaveCooldownTicks / dominance, so at 3 a crushed player sees 3 min waves 1:40 apart.
+   * (taken at launch) and cooldowns shrink to aiWaveCooldownTicks / dominance, so at 1.5 a crushed player sees
+   * waves of up to 1.5 min, 4 min apart.
    */
-  aiMaxDominance: 3,
+  aiMaxDominance: 1.5,
   /** Rival AI ends a wave (back to 'settle') when its raiders fall to or below this count... */
   aiRetreatWalkers: 4,
   /** ...or when the wave has lasted this many ticks x dominance (600 = 1 min at dominance 1). */
   aiWaveMaxTicks: 600,
   /**
-   * Max raiders (walkers) in one rival wave; with musterShare this caps the wave. Applies to every tribe whose
-   * musterShare is below 1 (only the rival by default), in place of musterMaxWalkers.
+   * Max raiders (walkers) drafted over one rival wave; with musterShare this caps the wave. Fallen raiders are
+   * not replaced. Applies to every tribe whose musterShare is below 1 (only the rival by default), in place of
+   * musterMaxWalkers.
    */
   aiWaveMaxRaiders: 12,
-  /** Ticks after a wave ends before the rival may launch the next one (5 min of settling). */
-  aiWaveCooldownTicks: 5 * 600,
+  /** Ticks after a wave ends before the rival may launch the next one (6 min of settling, / dominance). */
+  aiWaveCooldownTicks: 6 * 600,
 } as const;
 
 /** Highest house level (castle). */
