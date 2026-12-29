@@ -33,6 +33,19 @@ export interface PerfReport {
   calls: number;
   triangles: number;
   passes: Record<string, PassStats>;
+  /** True if the run hit its time limit before collecting `frames` frames. */
+  timedOut?: boolean;
+  /** Wall time of the whole run (warmup + collection), ms. */
+  wallMs?: number;
+}
+
+/** Options for PerfProbe.run. */
+export interface PerfRunOptions {
+  sync?: boolean;
+  /** Hard limit for the whole run (warmup + collection), ms. Default 15000. */
+  maxMs?: number;
+  /** Warmup ends after `warmup` frames or this many ms, whichever comes first. Default 2000. */
+  warmupMs?: number;
 }
 
 interface FrameRec {
@@ -46,8 +59,12 @@ interface FrameRec {
 export interface PerfProbe {
   /** Wraps one frame: `update` and `render` are timed separately on the CPU. */
   frame(update: () => void, render: () => void): void;
-  /** Collects `frames` frames after `warmup` frames and resolves with the report. */
-  run(frames?: number, warmup?: number, opts?: { sync?: boolean }): Promise<PerfReport>;
+  /**
+   * Collects `frames` frames (default 120) after `warmup` frames (default 20) and resolves with the
+   * report. Always resolves within `opts.maxMs` (default 15 s), with however many frames it got,
+   * so slow scenes (1-8 fps) still print a `[perf]` report.
+   */
+  run(frames?: number, warmup?: number, opts?: PerfRunOptions): Promise<PerfReport>;
   /** Throughput benchmark: renders `n` frames back to back and reports median ms/frame. */
   bench(n?: number, variants?: Record<string, string[]>, reps?: number): Promise<Record<string, BenchResult>>;
   dispose(): void;
@@ -73,7 +90,10 @@ export function createPerfProbe(renderer: WebGPURenderer, _worldScene: THREE.Sce
   let lastStart = -1;
   let lastUpdate: (() => void) | null = null;
   let lastRenderFn: (() => void) | null = null;
-  let collecting: { frames: number; warmup: number; seen: number; recs: FrameRec[]; resolve: (r: PerfReport) => void } | null = null;
+  let collecting: {
+    frames: number; warmup: number; seen: number; recs: FrameRec[]; resolve: (r: PerfReport) => void;
+    t0: number; maxMs: number; warmupMs: number; warm: boolean; timer: ReturnType<typeof setTimeout> | null;
+  } | null = null;
 
   function p95(a: number[]): number {
     if (!a.length) return 0;
@@ -83,8 +103,9 @@ export function createPerfProbe(renderer: WebGPURenderer, _worldScene: THREE.Sce
   const avg = (a: number[]): number => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
   const r2 = (v: number): number => Math.round(v * 100) / 100;
 
-  function finish(): void {
+  function finish(timedOut = false): void {
     if (!collecting) return;
+    if (collecting.timer !== null) clearTimeout(collecting.timer);
     const recs = collecting.recs;
     const cpu = recs.map((r) => r.cpuUpdate + r.cpuRender);
     const intervals = recs.map((r) => r.interval).filter((v) => v > 0);
@@ -114,6 +135,8 @@ export function createPerfProbe(renderer: WebGPURenderer, _worldScene: THREE.Sce
       passes: {
         frame: { gpuMs: 0, syncMs: 0, calls: avgCalls, triangles: avgTris },
       },
+      timedOut,
+      wallMs: Math.round(performance.now() - collecting.t0),
     };
     const res = collecting.resolve;
     collecting = null;
@@ -127,10 +150,12 @@ export function createPerfProbe(renderer: WebGPURenderer, _worldScene: THREE.Sce
       lastRenderFn = render;
       if (collecting && collecting.recs.length >= collecting.frames) finish();
       const t0 = performance.now();
+      if (collecting && t0 - collecting.t0 > collecting.maxMs) finish(true);
       const interval = lastStart < 0 ? 0 : t0 - lastStart;
       lastStart = t0;
       const c = collecting;
-      const record = !!c && c.seen >= c.warmup && c.recs.length < c.frames;
+      if (c && !c.warm && (c.seen >= c.warmup || t0 - c.t0 > c.warmupMs)) c.warm = true;
+      const record = !!c && c.warm && c.recs.length < c.frames;
       update();
       const t1 = performance.now();
       render();
@@ -148,9 +173,17 @@ export function createPerfProbe(renderer: WebGPURenderer, _worldScene: THREE.Sce
         }
       }
     },
-    run(frames = 300, warmup = 60) {
+    run(frames = 120, warmup = 20, opts = {}) {
+      if (collecting) finish(true);
+      const maxMs = opts.maxMs ?? 15000;
       return new Promise((resolve) => {
-        collecting = { frames, warmup, seen: 0, recs: [], resolve };
+        const c = {
+          frames, warmup, seen: 0, recs: [] as FrameRec[], resolve, t0: performance.now(), maxMs,
+          warmupMs: opts.warmupMs ?? 2000, warm: false, timer: null as ReturnType<typeof setTimeout> | null,
+        };
+        // Safety net if frames stop arriving (hidden tab, GPU stall): report what we have.
+        c.timer = setTimeout(() => { if (collecting === c) finish(true); }, maxMs + 2000);
+        collecting = c;
       });
     },
     async bench(n = 60, variants = { full: [] }, reps = 3) {
@@ -175,6 +208,7 @@ export function createPerfProbe(renderer: WebGPURenderer, _worldScene: THREE.Sce
       return out;
     },
     dispose() {
+      if (collecting?.timer) clearTimeout(collecting.timer);
       collecting = null;
     },
   };
