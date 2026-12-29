@@ -1,0 +1,96 @@
+# Simulation: data layout and performance
+
+## Data layout
+
+`WorldState` (`src/sim/types.ts`) is the only simulation state, and a snapshot of it is a full save:
+
+- `terrain.heights`: a `Float32Array` of `(size+1)²` vertex heights, row-major (`z * (size+1) + x`).
+- `walkers`, `houses`, `swamps`: plain arrays of small objects (array of structs). Houses also carry
+  sim-private fields (`pop`, `build`, `decay`) that are added lazily in `people.ts`.
+- `actions`: the FIFO of player/AI intents, drained at the start of `tickWorld`.
+
+Array order matters: walkers are processed in array order and each one draws from the seeded rng. Removals
+therefore use in-place, order-preserving compaction (`compactMarked` in `spatial.ts`) rather than swap-remove.
+Swap-remove would be O(1), but it would reorder walkers and change every game after the first death.
+
+## Spatial index (`src/sim/spatial.ts`)
+
+`SimIndex` is a derived cache kept in a `WeakMap<WorldState, SimIndex>`, like the id allocator. It is not part
+of `WorldState`, and it never decides anything that the world arrays don't already imply.
+
+| Grid | Type | Per tile | Maintained |
+|---|---|---|---|
+| `houseCount` | `Int32Array(size²)` | houses on the tile | rebuilt by `syncIndex`, then `+1` per new house in `stepPeople` |
+| `swampCount` | `Int32Array(size²)` | swamps on the tile | rebuilt by `syncIndex`, `+1/-1` on cast / trigger |
+| `yardCover` | `Int32Array(size²)` | claimed 5x5 yards covering the tile | recomputed once per `stepPeople` |
+| `flatGen`/`flatH` | `Int32Array`/`Float32Array` | memoised `isFlat ? height : NaN` | lazily filled, invalidated per pass by a generation counter |
+| `mergeGen`/`mergeSlot` | `Int32Array(2·size²)` | first unmerged walker per tribe and tile | written during the merge pass, generation-stamped, never cleared |
+
+How the cache is kept valid:
+
+- **Sync on entry.** `stepPeople`, `castPower` (swamp), `stepAI` and `houseLevelFor` call `syncIndex(world)` first.
+  The sync clears only the tiles it stamped last time and re-stamps every house and swamp, so it costs
+  O(houses + swamps) and never O(tiles). Code outside the sim (render preview, tests) may therefore keep pushing
+  into `world.houses` / `world.swamps` directly.
+- **Incremental inside a tick.** Within `stepPeople`, new houses and consumed swamps update the grids in place.
+  Houses are only removed in `removeInvalidHouses`, which runs a sync right after it compacts the array.
+- **Flatness memo.** Terrain never changes inside `stepPeople`, so each call starts a new flatness pass. Every
+  `isFlat` + `heightAt` pair is then computed at most once per tile per tick.
+- **Determinism.** The index stores only counts and per-pass scratch data. Every query returns the same answer
+  as the old linear scan (`tests/spatial.test.ts` checks this on random worlds, including after `stepPeople`'s
+  incremental updates). Before the tile-edit change landed, 6 long runs (8000-tick island games with powers,
+  a 6000-tick plateau, and 1500 ticks of the stress scenario) produced byte-identical snapshots with the old and
+  new code.
+
+Queries that became O(1) or O(r²) instead of O(houses) or O(swamps): house on tile, swamp on tile, house
+spacing (3x3), cottage yards (1 lookup), the 25-tile `houseLevelFor` scan, swamp candidates, AI house corners,
+and the walker merge (an `Int32Array` slot instead of a `Map` with string keys).
+
+The per-tick paths no longer build filtered arrays, `Set`s, `Map`s or string keys. What remains per tick is
+`removeInvalidHouses`' (usually empty) result array and a 2-element counter. Other allocations happen only when
+something does: a house is evicted, founded, or releases a walker, or the AI steps (every 60 ticks).
+
+`densestSpot` (AI power targeting) is still O(E²). It runs at most once per 2 minutes of game time (~1 ms at
+800 entities), so it was left alone.
+
+## Benchmark
+
+`tests/simPerf.test.ts` (runs in `pnpm test`; `SIM_BENCH_TICKS=1000 pnpm vitest run tests/simPerf.test.ts`
+gives steadier numbers). Node 24, Apple Silicon, mean µs per `tickWorld`:
+
+| Scenario | Before | After index | After index + tile edits |
+|---|---|---|---|
+| Early game: 64x64 island, 8 walkers, first 1200–4000 ticks | 44 | 13 | 14 |
+| Late game: flat 128x128, 300 houses, 500 walkers, 20 swamps | 1060 | 287 | 295 |
+
+The last column includes the AI behaviour change from tile edits and `aiPeriod` 50 → 60, so it is not a pure
+perf comparison. A profile of the late game shows `houseLevelFor` (25 tile reads per house, about 1.6 times
+per house per tick) as the main remaining cost, followed by the flatness memo misses.
+
+Scaling, same layout and flat map, 100 ticks each:
+
+| Map | Houses | Walkers | µs/tick |
+|---|---|---|---|
+| 128 | ~340 | ~320 | ~350 |
+| 256 | ~1800 | ~1250 | ~1600 |
+| 512 | ~7200 | ~5200 | ~6200 |
+
+Cost is close to linear: about 0.4–0.5 µs per entity per tick.
+
+## Is a full ECS or a Web Worker worth it?
+
+**Not at our entity counts.** Pacing caps walkers at 60 per tribe, and a 64x64 map holds at most a few hundred
+houses at the spacing rules. That is well under 1000 entities and under 0.3 ms per tick. At 10 ticks per
+second the sim uses less than 0.3% of the main thread. The renderer is the more likely bottleneck.
+
+- **Struct-of-arrays ECS (bitECS style).** The remaining cost is grid reads around each house, not object
+  field access. SoA would mainly speed up the walker loop, perhaps by 1.5–2x. It would also replace
+  `WorldState`'s object arrays (a contract change touching render, UI and every test), complicate snapshots,
+  and lose the readable house/walker objects. It becomes worth it if we need around 20k or more moving entities,
+  or if profiling shows GC or cache misses from the object arrays. Even then, a cheaper first step is
+  per-house caching of `houseLevelFor`, invalidated by terrain edits near the house.
+- **Web Worker.** A worker is only useful once one tick costs a noticeable part of a frame, since a tick that
+  lands inside a frame delays that frame. With a ~4 ms threshold (a quarter of a 60 fps frame), that is roughly
+  8–10k entities at the measured cost. Below that, the price outweighs the gain: posting or transferring a
+  snapshot every tick, render interpolation on stale data, an async action queue, and harder debugging. If we
+  ever get there, the sim is already a good fit: it is pure, deterministic, headless, and driven by a queue.
