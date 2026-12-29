@@ -3,8 +3,8 @@ import { fakeTerrain } from './helpers/fakeTerrain';
 import { asciiMap } from './helpers/asciiMap';
 import {
   FLOW_DIRS, GRID_SIZE, GREAT_RIVER_DISCHARGE, LAKE_RADIUS_MAX, START_MIN_FLAT, START_SITE_RADIUS, applyAction,
-  createEmptyEcology, createTerrain, createWorld, isRiverTile, isWaterTile, mulberry32, recomputeHydrology, riverWidth,
-  riverWidthAt, terrainFeatures, tileCornerHeights,
+  createEmptyEcology, createTerrain, createWorld, houseLevelFor, isRiverTile, isWaterTile, mulberry32, recomputeHydrology,
+  removeInvalidHouses, riverWidth, riverWidthAt, stepPeople, terrainFeatures, tileCornerHeights,
 } from '../src/sim';
 import type { Terrain, WorldEcology, WorldState } from '../src/sim';
 
@@ -257,6 +257,41 @@ describe('great rivers and lakes: hydrology', () => {
     for (const i of ls[0]!) expect(eco.waterSurface![i]).toBe(3);
     expect(ls[0]!.length).toBeGreaterThanOrEqual(4);
     expect(trace(w, 8 * 16 + 8).sea).toBe(true); // over the plateau and off the map edge
+  });
+
+  it('flowing rivers destroy houses on impact, evict to dry land, and block building on water (#38)', () => {
+    const t = fakeTerrain(16, () => 2);
+    const w = mkWorld(t);
+    w.ecology = createEmptyEcology(16);
+    w.houses.push({ id: 1, tribe: 0, x: 8.5, z: 8.5, level: 2 });
+    // Before river flows through (8, 8): flat land supports upgrades and house survives.
+    expect(houseLevelFor(w, 8, 8)).toBeGreaterThan(0);
+    expect(removeInvalidHouses(w)).toEqual([]);
+
+    // Now flood tile (8, 8) with flowing river water.
+    w.ecology.flow[8 * 16 + 8] = 4;
+    expect(isRiverTile(w, 8, 8)).toBe(true);
+    expect(houseLevelFor(w, 8, 8)).toBe(0);
+    const destroyed = removeInvalidHouses(w);
+    expect(destroyed).toEqual([1]);
+    expect(w.houses).toEqual([]);
+    expect(w.events.some((e) => e.kind === 'houseDestroyed' && e.id === 1)).toBe(true);
+    // Evicted occupant spawns on dry, river-free land nearby.
+    expect(w.walkers.length).toBe(1);
+    const wk = w.walkers[0]!;
+    expect(isRiverTile(w, Math.floor(wk.x), Math.floor(wk.z))).toBe(false);
+
+    // Walkers standing on river tiles cannot settle there.
+    const w2 = mkWorld(t);
+    w2.ecology = createEmptyEcology(16);
+    w2.ecology.flow[8 * 16 + 8] = 3;
+    w2.walkers.push({ id: 5, tribe: 0, x: 8.5, z: 8.5, strength: 1 });
+    const rng = mulberry32(1);
+    for (let i = 0; i < 60; i++) {
+      w2.walkers[0]!.x = 8.5; w2.walkers[0]!.z = 8.5;
+      stepPeople(w2, rng);
+    }
+    expect(w2.houses).toEqual([]);
   });
 });
 

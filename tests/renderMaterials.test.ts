@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { createEntityLayer, makeWalkerGeometry } from '../src/render/models';
+import { createEntityLayer, makeWalkerGeometry, stepWalkerVisual, type WalkerVis } from '../src/render/models';
 import { createVegetationLayer } from '../src/render/vegetation';
 import { createRiverLayer } from '../src/render/rivers';
 import { createEffectsLayer } from '../src/render/effects';
@@ -45,7 +45,11 @@ function populatedWorld() {
       id++;
     }
   }
-  return { ...world, houses };
+  const walkers = [
+    ...world.walkers,
+    { id: 9001, tribe: 0 as const, x: world.walkers[0]!.x, z: world.walkers[0]!.z, strength: 6, soldier: true },
+  ];
+  return { ...world, houses, walkers };
 }
 
 describe('render materials: WebGPU vertex-buffer budget', () => {
@@ -68,7 +72,7 @@ describe('render materials: WebGPU vertex-buffer budget', () => {
     // Sanity: the layers this budget is about actually produced meshes.
     const required = [
       ...[1, 2, 3, 4, 5].flatMap((l) => [`houses-${l}-blue`, `houses-${l}-red`]),
-      'walkers-0', 'walkers-1', 'props-field', 'props-small', 'props-tall', 'props-sheep', 'props-cow', 'props-sails',
+      'walkers-0', 'walkers-1', 'walkers-2', 'props-field', 'props-small', 'props-tall', 'props-sheep', 'props-cow', 'props-sails',
       'veg-conifer', 'veg-oak', 'veg-rock', 'veg-tuft', 'rivers', 'river-props', 'vfx-particles', 'vfx-rings',
     ];
     for (const n of required) expect(names.has(n), n).toBe(true);
@@ -107,6 +111,43 @@ describe('render materials: WebGPU vertex-buffer budget', () => {
     }
     for (const t of tribes) expect([0, 1]).toContain(t);
     entities.dispose();
+  });
+
+  it('castle soldier geometry (variant 2) builds within WebGPU budget and has limbs swinging (#41)', () => {
+    const hi = makeWalkerGeometry(2, false);
+    const lo = makeWalkerGeometry(2, true);
+    expect(Object.keys(hi.attributes).sort()).toEqual(['aMat', 'color', 'normal', 'position']);
+    expect(hi.index!.count).toBeGreaterThan(lo.index!.count);
+    const aMat = hi.getAttribute('aMat');
+    const signs = new Set<number>();
+    for (let i = 0; i < aMat.count; i++) signs.add(unpackEntityFlags(aMat.getY(i)).swingSign);
+    expect([...signs].sort()).toEqual([-1, 0, 1]);
+    hi.dispose();
+    lo.dispose();
+  });
+
+  it('stepWalkerVisual glides at steady velocity across tiles instead of lunging and pausing (#39)', () => {
+    const v: WalkerVis = {
+      x: 5.5, z: 5.5, simX: 5.5, simZ: 5.5, fromX: 5.5, fromZ: 5.5,
+      t: 1, sinceStep: -1, stepDur: 1.5, yaw: 0, phase: 0, bob: 0, seen: 0,
+    };
+    // Sim moves 1 tile at t = 0; sample 3 equal 0.4s windows during the 1.44s glide.
+    const dts = [0.4, 0.4, 0.4];
+    const deltas: number[] = [];
+    for (const dt of dts) {
+      const prevX = v.x;
+      stepWalkerVisual(v, 6.5, 5.5, dt);
+      deltas.push(v.x - prevX);
+    }
+    // Constant velocity: every 0.4s window covers essentially identical distance (~0.278 tiles).
+    expect(deltas[0]!).toBeCloseTo(deltas[1]!, 3);
+    expect(deltas[1]!).toBeCloseTo(deltas[2]!, 3);
+    expect(deltas[0]!).toBeGreaterThan(0.2);
+    expect(v.x).toBeLessThan(6.5); // hasn't lunged to destination after 1.2s of a 1.5s step
+    // Finish the step and verify bob settles toward 0 when stationary.
+    for (let i = 0; i < 15; i++) stepWalkerVisual(v, 6.5, 5.5, 0.1);
+    expect(v.x).toBeCloseTo(6.5, 4);
+    expect(v.bob).toBeLessThan(0.05);
   });
 });
 

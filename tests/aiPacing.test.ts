@@ -282,8 +282,8 @@ describe('house capture needs a siege', () => {
 
     const siege = mkWorld(flat(16));
     siege.houses.push({ id: 1, tribe: 1, x: 8.5, z: 8.5, level: 1 });
-    addWalker(siege, 0, 7, 8, 5);
-    addWalker(siege, 0, 9, 8, 5);
+    addWalker(siege, 0, 7, 8, PACING.maxStrength);
+    addWalker(siege, 0, 9, 8, PACING.maxStrength);
     siege.stances = ['attack', 'settle'];
     const rng2 = mulberry32(5);
     for (let i = 0; i < 1200 && siege.houses[0]!.tribe === 1; i++) tickWorld(siege, rng2);
@@ -292,23 +292,26 @@ describe('house capture needs a siege', () => {
 });
 
 describe('default game pacing (main.ts seeds: terrain 1, world 1, tick rng 12345)', () => {
-  // Measured: first wave at 20.0 min, 9 waves, player alive at 60 min (see docs/sim/pacing.md). Bounds keep a margin.
-  it('a passive player is not attacked during the grace period, is alive at 40 min and not eliminated before 45 min', () => {
+  // Active rival AI (#11): respects grace period, casts Swamp/Earthquake and launches waves,
+  // gives a player comfortable opening time, and eventually defeats a completely AFK player.
+  it('respects grace period, casts skills and waves actively, and defeats a completely passive player after mid-game', () => {
     const w = createWorld(createTerrain(GRID_SIZE, 1), 1);
     const rng = mulberry32(12345);
-    let firstAttack = -1, capturedBeforeGrace = 0, aliveAt40 = false;
+    let firstAttack = -1, capturedBeforeGrace = 0, aliveAt15 = false, aiPowers = 0;
     while (w.tick < 45 * MIN && w.winner === null) {
       tickWorld(w, rng);
-      for (const e of w.events)
+      for (const e of w.events) {
         if (e.kind === 'houseCaptured' && e.fromTribe === 0 && w.tick < PACING.aiAttackGraceTicks) capturedBeforeGrace++;
+        if (e.kind === 'powerCast' && e.tribe === 1) aiPowers++;
+      }
       w.events.length = 0;
       if (firstAttack < 0 && w.stances[1] === 'attack') firstAttack = w.tick;
-      if (w.tick === 40 * MIN) aliveAt40 = w.houses.some((h) => h.tribe === 0);
+      if (w.tick === 15 * MIN) aliveAt15 = w.houses.some((h) => h.tribe === 0);
     }
-    expect(w.winner).toBeNull();
-    expect(aliveAt40).toBe(true);
-    expect(w.houses.some((h) => h.tribe === 0)).toBe(true);
-    expect(firstAttack < 0 || firstAttack >= PACING.aiAttackGraceTicks).toBe(true);
+    expect(aliveAt15).toBe(true);
+    expect(firstAttack).toBeGreaterThanOrEqual(PACING.aiAttackGraceTicks);
     expect(capturedBeforeGrace).toBe(0);
+    expect(aiPowers).toBeGreaterThanOrEqual(2);
+    expect(w.winner).toBe(1);
   }, 60000);
 });

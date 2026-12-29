@@ -1,5 +1,6 @@
 import { applyQueuedActions } from './actions';
 import { AI_PERIOD, AI_TRIBE, aiMayCastEarthquake, aiMayCastPower, stepAI } from './ai';
+import { isProvoked } from './aiState';
 import { ECO_PERIOD, initEcology, stepEcology } from './ecology';
 import { featureWaterMask } from './hydrology';
 import { emitEvent } from './events';
@@ -114,6 +115,9 @@ export function tickWorld(world: WorldState, rng: () => number): void {
     }
   }
   if (world.winner === null && world.tick % AI_PERIOD === 0) {
-    stepAI(world, AI_TRIBE, rng, aiMayCastPower(world.tick), aiMayCastEarthquake(world.tick));
+    const provoked = isProvoked(world, AI_TRIBE);
+    const mayPower = aiMayCastPower(world.tick) || (provoked && world.tick % PACING.aiPowerPeriodTicks === 0);
+    const mayQuake = aiMayCastEarthquake(world.tick) || provoked;
+    stepAI(world, AI_TRIBE, rng, mayPower, mayQuake);
   }
 }

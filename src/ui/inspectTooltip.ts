@@ -49,7 +49,7 @@ const CSS = `
 function renderInspectHtml(data: Exclude<TileInspect, null>): string {
   const tribeName = data.tribe === 0 ? 'Your' : 'Rival';
   if (data.kind === 'walker') {
-    const role = data.raider ? 'Raider' : 'Follower';
+    const role = data.soldier ? (data.raider ? 'Soldier (Raider)' : 'Soldier') : data.raider ? 'Raider' : 'Follower';
     return `<div class="gg-insp-hd"><span class="gg-insp-title"><span class="gg-insp-dot t${data.tribe}"></span>${tribeName} ${role}</span><span class="gg-insp-lvl">Str ${data.strength}</span></div>`;
   }
   const { info } = data;
@@ -60,6 +60,7 @@ function renderInspectHtml(data: Exclude<TileInspect, null>): string {
     ? `<div class="gg-insp-bar"><div class="gg-insp-fill" style="width:${upgPct}%"></div></div>`
     : '';
   const req = data.requirementLabel ? `<div class="gg-insp-req">${data.requirementLabel}</div>` : '';
+  const train = data.trainingLabel ? `<div class="gg-insp-req">${data.trainingLabel}</div>` : '';
   const eco = data.bonusLabel ? `<div class="gg-insp-eco">${data.bonusLabel}</div>` : '';
   return [
     `<div class="gg-insp-hd"><span class="gg-insp-title"><span class="gg-insp-dot t${data.tribe}"></span>${tribeName} ${data.name}</span><span class="gg-insp-lvl">Lv ${info.level}/${info.maxLevel}</span></div>`,
@@ -68,6 +69,7 @@ function renderInspectHtml(data: Exclude<TileInspect, null>): string {
     `<div class="gg-insp-upg${upgClass}">${data.upgradeLabel}</div>`,
     upgBar,
     req,
+    train,
     eco,
   ].join('');
 }

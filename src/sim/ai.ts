@@ -175,6 +175,10 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
   let houseCount = 0, walkerCount = 0;
   for (const h of world.houses) if (h.tribe === tribe) houseCount++;
   for (const w of world.walkers) if (w.tribe === tribe) walkerCount++;
+  // Once established (>= 4 houses), pace sculpting while saving mana so the AI reliably casts powers (#11).
+  if (houseCount >= 4 && world.mana[tribe] < POWER_COST.swamp * AI_MANA_SPARE_FACTOR && world.tick % (AI_PERIOD * 2) !== 0) {
+    return;
+  }
   const total = houseCount + walkerCount;
   if (total === 0) return;
   const i = Math.floor(rng() * total);

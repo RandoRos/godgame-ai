@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 import {
   GRID_SIZE, HOUSE_YARD_RADIUS, MAX_HOUSE_LEVEL, PACING, POWER_COST, addWalker, aiMayCastPower, createTerrain,
-  createWorld, houseCapacity, houseLevelFor, housePopulation, mulberry32, stepPeople, tickWorld,
+  createWorld, houseCapacity, houseLevelFor, housePopulation, houseStrengthBonus, houseUpgradeInfo, isSoldier,
+  mulberry32, stepPeople, tickWorld,
 } from '../src/sim';
 import type { House, Terrain, WorldState } from '../src/sim';
 
@@ -118,8 +119,40 @@ describe('population', () => {
       stepPeople(w, rng); ticks++;
     }
     expect(w.walkers.length).toBe(1);
-    expect(w.walkers[0]!.strength).toBe(Math.max(1, Math.floor(cap / 2)));
+    const expectedStr = Math.min(PACING.maxStrength, Math.max(1, Math.floor(cap / 2)) + houseStrengthBonus(w.houses[0]!));
+    expect(w.walkers[0]!.strength).toBe(expectedStr);
     expect(ticks).toBeGreaterThanOrEqual((cap - 1) * PACING.growthTicks[1]! - 1); // starts with 1 person
+  });
+
+  it('houses train stronger settlers the longer they stand, up to tier & maxStrength caps (#40)', () => {
+    const w = mkWorld(flat(16));
+    const h: House = { id: 1, tribe: 0, x: 8.5, z: 8.5, level: 3 };
+    w.houses.push(h);
+    const rng = mulberry32(1);
+    expect(houseStrengthBonus(h)).toBe(0);
+    for (let i = 0; i < PACING.houseVeteranTicks; i++) stepPeople(w, rng);
+    expect(houseStrengthBonus(h)).toBe(1);
+    for (let i = 0; i < PACING.houseVeteranTicks * 6; i++) stepPeople(w, rng);
+    const cap = PACING.houseMaxBonus[h.level]!;
+    expect(houseStrengthBonus(h)).toBe(cap);
+    const info = houseUpgradeInfo(w, h);
+    expect(info.veteranBonus).toBe(cap);
+    expect(info.nextVeteranTicks).toBeNull();
+    for (const wk of w.walkers) expect(wk.strength).toBeLessThanOrEqual(PACING.maxStrength);
+  });
+
+  it('castles spawn walkers marked as soldiers, while lower-tier houses spawn regular settlers (#41)', () => {
+    const w = mkWorld(flat(16));
+    const castle = { id: 1, tribe: 0 as const, x: 8.5, z: 8.5, level: MAX_HOUSE_LEVEL, pop: houseCapacity(MAX_HOUSE_LEVEL) };
+    const tent = { id: 2, tribe: 1 as const, x: 2.5, z: 2.5, level: 1, pop: houseCapacity(1) };
+    w.houses.push(castle, tent);
+    stepPeople(w, mulberry32(1));
+    const blue = w.walkers.find((k) => k.tribe === 0);
+    const red = w.walkers.find((k) => k.tribe === 1);
+    expect(blue).toBeDefined();
+    expect(red).toBeDefined();
+    expect(isSoldier(blue!)).toBe(true);
+    expect(isSoldier(red!)).toBe(false);
   });
 
   it('walkers move at most one tile per PACING.walkerMoveTicks', () => {
