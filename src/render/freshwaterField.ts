@@ -1,4 +1,4 @@
-import { FLOW_DIRS } from '../sim/hydrology';
+import { FLOW_DIRS, RIVER_BANK_FLOW_SHARE, riverWidth } from '../sim/hydrology';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldEcology } from '../sim/types';
 
@@ -16,6 +16,13 @@ export interface FreshField {
   pool: Uint8Array;
   /** True when `surf` comes from `ecology.waterSurface` (carved channels, real depth). */
   measured: boolean;
+  /**
+   * 1 on wetted bank tiles of a wide river (the sim gives them RIVER_BANK_FLOW_SHARE of their channel's
+   * flow and a flowDir pointing sideways into it): part of the channel's water, never a stream of their own.
+   */
+  bank: Uint8Array;
+  /** Render lift added to the sim surface on flowing tiles (see `riverLift`), 0 elsewhere. */
+  lift: Float32Array;
 }
 
 /** Fallback surface lift above the tile's mean ground when the sim publishes no waterSurface. */
@@ -36,12 +43,56 @@ function tileMin(t: Heights, tx: number, tz: number): number {
   return Math.min(h[k]!, h[k + 1]!, h[k + n]!, h[k + n + 1]!);
 }
 
-export function buildFreshField(t: Heights, eco: Pick<WorldEcology, 'size' | 'flow' | 'flowDir' | 'waterSurface'>): FreshField {
+/**
+ * Apparent channel depth (world units) a flowing reach should show. The sim fills channel tiles to their
+ * own mean ground height (depth 0 at the centre of a flat-floored valley), which reads as a milky film of
+ * shore foam; the renderer lifts flowing water to this depth inside the carved banks.
+ */
+export function riverLift(flow: number): number {
+  return Math.min(0.28, 0.1 + 0.03 * Math.max(0, flow - 1));
+}
+
+/**
+ * Wetted bank tiles (see `FreshField.bank`): flowing, nothing flows into them, not a spring, same surface
+ * as the tile they point at, and RIVER_BANK_FLOW_SHARE of its flow.
+ */
+export function bankTiles(eco: Pick<WorldEcology, 'size' | 'flow' | 'flowDir' | 'waterSurface' | 'springs'>): Uint8Array {
+  const size = eco.size;
+  const { flow, flowDir } = eco;
+  const ws = eco.waterSurface;
+  const out = new Uint8Array(size * size);
+  const hasUp = new Uint8Array(size * size);
+  for (let i = 0; i < size * size; i++) {
+    const d = flowDir[i]!;
+    if (d < 0 || !(flow[i]! > 0)) continue;
+    const x = i % size, z = (i - x) / size;
+    const nx = x + FLOW_DIRS[d]![0], nz = z + FLOW_DIRS[d]![1];
+    if (nx >= 0 && nz >= 0 && nx < size && nz < size) hasUp[nz * size + nx] = 1;
+  }
+  const spring = new Set<number>();
+  for (const s of eco.springs ?? []) spring.add(s.z * size + s.x);
+  for (let i = 0; i < size * size; i++) {
+    const d = flowDir[i]!;
+    if (d < 0 || !(flow[i]! > 0) || hasUp[i] || spring.has(i)) continue;
+    const x = i % size, z = (i - x) / size;
+    const nx = x + FLOW_DIRS[d]![0], nz = z + FLOW_DIRS[d]![1];
+    if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+    const j = nz * size + nx;
+    if (Math.abs(flow[i]! - flow[j]! * RIVER_BANK_FLOW_SHARE) > 1e-4 * (1 + flow[j]!)) continue;
+    if (ws && ws.length === size * size && !(Math.abs(ws[i]! - ws[j]!) < 1e-4)) continue;
+    out[i] = 1;
+  }
+  return out;
+}
+
+export function buildFreshField(t: Heights, eco: Pick<WorldEcology, 'size' | 'flow' | 'flowDir' | 'waterSurface'> & Partial<Pick<WorldEcology, 'springs'>>): FreshField {
   const size = eco.size;
   const surf = new Float32Array(size * size).fill(NaN);
   const pool = new Uint8Array(size * size);
+  const lift = new Float32Array(size * size);
   const ws = eco.waterSurface;
   const measured = !!ws && ws.length === size * size;
+  const bank = bankTiles({ ...eco, springs: eco.springs ?? [] });
   for (let z = 0; z < size; z++) {
     for (let x = 0; x < size; x++) {
       const i = z * size + x;
@@ -52,6 +103,7 @@ export function buildFreshField(t: Heights, eco: Pick<WorldEcology, 'size' | 'fl
       surf[i] = s;
     }
   }
+  if (measured) liftChannels(t, eco, surf, bank, lift);
   // Still water: wet, no outflow, and either carrying flow or not beside a flowing tile (wet tiles
   // beside a river channel with flow 0 are channel width, drawn by the river ribbon).
   const flowing = (x: number, z: number): boolean =>
@@ -67,15 +119,75 @@ export function buildFreshField(t: Heights, eco: Pick<WorldEcology, 'size' | 'fl
       if (!side) pool[i] = 1;
     }
   }
-  return { size, surf, pool, measured };
+  return { size, surf, pool, measured, bank, lift };
 }
 
 /**
- * Half channel width (world units) from river discharge `flow`: ~0.6 tiles wide for a mountain
- * stream (flow 1), ~2 tiles at flow 4, ~3 at flow 10, ~4 at flow 20 (great rivers), capped at 2.4.
+ * Lifts flowing measured water to `riverLift` depth above its tile's mean ground, without ever rising
+ * downstream (lake levels, outlets, the sea): each tile is capped by every upstream tile's lifted level and
+ * by the level of a lake it touches, and the lift fades out within ~0.6 of sea level so mouths meet the sea.
+ * Bank tiles take their channel tile's level.
+ */
+function liftChannels(
+  t: Heights, eco: Pick<WorldEcology, 'size' | 'flow' | 'flowDir'>, surf: Float32Array, bank: Uint8Array, lift: Float32Array,
+): void {
+  const size = eco.size;
+  const { flow, flowDir } = eco;
+  const S = surf.slice();
+  const down = new Int32Array(size * size).fill(-1);
+  for (let i = 0; i < size * size; i++) {
+    const d = flowDir[i]!;
+    if (d < 0 || !(flow[i]! > 0) || !Number.isFinite(surf[i]!) || bank[i]) continue;
+    const x = i % size, z = (i - x) / size;
+    const nx = x + FLOW_DIRS[d]![0], nz = z + FLOW_DIRS[d]![1];
+    if (nx >= 0 && nz >= 0 && nx < size && nz < size) down[i] = nz * size + nx;
+    const want = riverLift(flow[i]!) - Math.max(0, surf[i]! - tileGround(t, x, z));
+    if (want <= 0) continue;
+    const seaFade = Math.max(0, Math.min(1, (surf[i]! - SEA_Y) / 0.6));
+    let s = surf[i]! + want * seaFade;
+    // A lake (or still pool) beside a flowing tile is its source or its outlet: never stand above it.
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, zz = z + dz;
+        if (xx < 0 || zz < 0 || xx >= size || zz >= size || (!dx && !dz)) continue;
+        const j = zz * size + xx;
+        if (flowDir[j]! < 0 && Number.isFinite(surf[j]!)) s = Math.min(s, Math.max(surf[i]!, surf[j]!));
+      }
+    }
+    S[i] = s;
+  }
+  // Downstream never rises: relax along flowDir (chains are short; a few passes converge).
+  for (let pass = 0; pass < 64; pass++) {
+    let changed = false;
+    for (let i = 0; i < size * size; i++) {
+      const j = down[i]!;
+      if (j < 0 || flowDir[j]! < 0) continue;
+      const cap = Math.max(surf[j]!, S[i]!);
+      if (S[j]! > cap + 1e-6) { S[j] = cap; changed = true; }
+    }
+    if (!changed) break;
+  }
+  for (let i = 0; i < size * size; i++) {
+    if (!bank[i]) continue;
+    const d = flowDir[i]!;
+    const x = i % size, z = (i - x) / size;
+    const nx = x + FLOW_DIRS[d]![0], nz = z + FLOW_DIRS[d]![1];
+    S[i] = S[nz * size + nx]!;
+  }
+  for (let i = 0; i < size * size; i++) {
+    if (!Number.isFinite(surf[i]!)) continue;
+    lift[i] = S[i]! - surf[i]!;
+    surf[i] = S[i]!;
+  }
+}
+
+/**
+ * Half channel width (world units) from river discharge `flow`: half the sim's `riverWidth` (0.3 for a
+ * mountain stream at flow 1, 1.55 for a great river at flow 6, 2 at the 4-tile cap). Dry (flow 0) reads
+ * as a stream so ribbon math never collapses.
  */
 export function riverHalfWidth(flow: number): number {
-  return Math.min(2.4, 0.3 + 0.38 * Math.sqrt(Math.max(0, flow - 1)));
+  return riverWidth(Math.max(1, flow)) / 2;
 }
 
 /**
@@ -93,6 +205,101 @@ export function fallSurface(sA: number, sB: number, gA: number, gB: number, g: n
 }
 
 /**
+ * Open sea tiles: not freshwater, all four corners at or below sea level, and connected (8-way) to the
+ * map edge through such tiles. Valley floors carved down to sea level inland are not sea, even where
+ * the sea plane would stand above them.
+ */
+export function openSeaTiles(t: Heights, field: Pick<FreshField, 'size' | 'surf'>): Uint8Array {
+  const size = field.size;
+  const out = new Uint8Array(size * size);
+  const cand = (i: number): boolean => {
+    const x = i % size, z = (i - x) / size;
+    return !Number.isFinite(field.surf[i]!) && tileMin(t, x, z) <= WATER_LEVEL && tileGround(t, x, z) <= WATER_LEVEL + 0.01;
+  };
+  const queue = new Int32Array(size * size);
+  let qh = 0, qt = 0;
+  for (let i = 0; i < size * size; i++) {
+    const x = i % size, z = (i - x) / size;
+    if ((x === 0 || z === 0 || x === size - 1 || z === size - 1) && cand(i)) { out[i] = 1; queue[qt++] = i; }
+  }
+  while (qh < qt) {
+    const i = queue[qh++]!;
+    const x = i % size, z = (i - x) / size;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, zz = z + dz;
+        if (xx < 0 || zz < 0 || xx >= size || zz >= size) continue;
+        const j = zz * size + xx;
+        if (out[j] || !cand(j)) continue;
+        out[j] = 1;
+        queue[qt++] = j;
+      }
+    }
+  }
+  return out;
+}
+
+/** Tiles over which a river mouth cross-fades from fresh water into the sea. */
+export const ESTUARY_TILES = 2.5;
+
+/**
+ * Estuary mask (size*size*2 floats, RG per tile) shared by the ocean and freshwater shaders:
+ * R = fresh share, how much the ocean steps aside (1 on fresh water more than ESTUARY_TILES from the
+ * open sea, ramping to 0 at the mouth, dilated one tile onto dry banks so sea-level channel floors never
+ * show the sea plane's shore foam); G = sea share, how much freshwater fades (1 on open sea, 1 - R on
+ * fresh tiles, 0 on dry land so the shore ring keeps its banks).
+ */
+export function estuaryMask(t: Heights, field: Pick<FreshField, 'size' | 'surf'>, sea = openSeaTiles(t, field)): Float32Array {
+  const size = field.size;
+  const N = size * size;
+  const dist = new Float32Array(N).fill(Infinity);
+  const queue = new Int32Array(N);
+  let qh = 0, qt = 0;
+  for (let i = 0; i < N; i++) if (sea[i]) { dist[i] = 0; queue[qt++] = i; }
+  // BFS through fresh tiles only (unit steps, 8-way: an estuary ramp in tiles from the coast).
+  while (qh < qt) {
+    const i = queue[qh++]!;
+    const x = i % size, z = (i - x) / size;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, zz = z + dz;
+        if (xx < 0 || zz < 0 || xx >= size || zz >= size) continue;
+        const j = zz * size + xx;
+        if (dist[j] !== Infinity || !Number.isFinite(field.surf[j]!)) continue;
+        dist[j] = dist[i]! + 1;
+        queue[qt++] = j;
+      }
+    }
+  }
+  const out = new Float32Array(N * 2);
+  for (let i = 0; i < N; i++) {
+    if (sea[i]) { out[i * 2 + 1] = 1; continue; }
+    if (!Number.isFinite(field.surf[i]!)) continue;
+    const r = Math.max(0, Math.min(1, (dist[i]! - 0.5) / ESTUARY_TILES));
+    out[i * 2] = r;
+    out[i * 2 + 1] = 1 - r;
+  }
+  // Dilate R onto dry non-sea neighbours (bank tiles beside a sea-level channel).
+  const R = new Float32Array(N);
+  for (let i = 0; i < N; i++) R[i] = out[i * 2]!;
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const i = z * size + x;
+      if (sea[i] || Number.isFinite(field.surf[i]!)) continue;
+      let m = 0;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, zz = z + dz;
+          if (xx >= 0 && zz >= 0 && xx < size && zz < size) m = Math.max(m, R[zz * size + xx]!);
+        }
+      }
+      out[i * 2] = m;
+    }
+  }
+  return out;
+}
+
+/**
  * Bank dressing masks per tile (0..1): `sandbar` on the inside of river bends, along slow pool
  * shores and on low land around river mouths (delta bars). Only dry or very shallow tiles are marked.
  */
@@ -100,6 +307,7 @@ export function computeSandbars(t: Heights, field: FreshField, flowDir: Int8Arra
   const size = field.size;
   const out = new Float32Array(size * size);
   const { surf } = field;
+  const sea = openSeaTiles(t, field);
   const mark = (x: number, z: number, v: number, level: number): void => {
     if (x < 0 || z < 0 || x >= size || z >= size) return;
     const i = z * size + x;
@@ -120,7 +328,7 @@ export function computeSandbars(t: Heights, field: FreshField, flowDir: Int8Arra
       const nx = x + ox, nz = z + oz;
       const level = Number.isFinite(surf[i]!) ? surf[i]! : tileGround(t, x, z);
       // River mouth: next tile is sea. Bars fan out on both sides.
-      if (nx < 0 || nz < 0 || nx >= size || nz >= size || tileGround(t, nx, nz) <= WATER_LEVEL + 0.05) {
+      if (nx < 0 || nz < 0 || nx >= size || nz >= size || sea[nz * size + nx]) {
         for (let dz = -3; dz <= 3; dz++) {
           for (let dx = -3; dx <= 3; dx++) {
             const r = Math.hypot(dx, dz);
@@ -237,7 +445,8 @@ export function buildSurfaceGrid(
   const has = new Uint8Array(size * size);
   for (let i = 0; i < size * size; i++) {
     const d = flowDir[i]!;
-    if (d < 0 || !(flow[i]! > 0) || !Number.isFinite(surf[i]!)) continue;
+    // Bank tiles point sideways into their channel: they inherit its direction through the blur instead.
+    if (d < 0 || !(flow[i]! > 0) || !Number.isFinite(surf[i]!) || field.bank[i]) continue;
     const [ox, oz] = FLOW_DIRS[d]!;
     const l = Math.hypot(ox, oz);
     const w = Math.sqrt(flow[i]!);
@@ -284,7 +493,7 @@ export function buildSurfaceGrid(
       const v = b * n + a;
       const wx = a / sub, wz = b / sub;
       // Wet tiles touching this vertex and the extremes of their levels.
-      let touching = false, tMin = Infinity, tMax = -Infinity, tgMin = 0, tgMax = 0, tSum = 0, tN = 0, tDepth = Infinity;
+      let touching = false, tMin = Infinity, tMax = -Infinity, tgMin = 0, tgMax = 0, tSum = 0, tN = 0, tDepth = Infinity, tLift = Infinity;
       for (const [ex, ez] of [[-1e-3, -1e-3], [1e-3, -1e-3], [-1e-3, 1e-3], [1e-3, 1e-3]] as const) {
         const ti = Math.floor(wx + ex), tj = Math.floor(wz + ez);
         if (!wet(ti, tj)) continue;
@@ -292,6 +501,7 @@ export function buildSurfaceGrid(
         const s = surf[tj * size + ti]!;
         tSum += s; tN++;
         tDepth = Math.min(tDepth, s - tileG(ti, tj));
+        tLift = Math.min(tLift, field.lift[tj * size + ti]!);
         if (s < tMin) { tMin = s; tgMin = tileG(ti, tj); }
         if (s > tMax) { tMax = s; tgMax = tileG(ti, tj); }
       }
@@ -361,7 +571,8 @@ export function buildSurfaceGrid(
       y[v] = Math.max(SEA_Y + 0.02, yy);
       // Optical depth floor: the shallowest touching wet tile's depth below its surface. Narrow carved
       // channels read too shallow in the smoothed height field (their walls blur into the bed).
-      bias[v] = touching ? Math.max(0, Math.min(0.7, tDepth * 0.8)) : ringBias;
+      // Lifted flowing reaches (flat valley floors) get extra optical depth so they read turquoise, not as a film.
+      bias[v] = touching ? Math.max(0, Math.min(0.7, tDepth * 0.8 + tLift * 1.2)) : ringBias;
       const fl = Math.hypot(fx, fz);
       if (fl > 1e-4) { dirX[v] = fx / fl; dirZ[v] = fz / fl; }
       speed[v] = fs / sw;

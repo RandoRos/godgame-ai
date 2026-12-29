@@ -11,7 +11,7 @@ import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { createFreshwater } from './freshwater';
 import type { FreshwaterLightUniforms } from './freshwater';
-import { buildFreshField, buildSurfaceGrid, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
+import { buildFreshField, buildSurfaceGrid, estuaryMask, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
 import { createRiverPropsLayer } from './riverProps';
 import type { RiverPropPlacement, WaterwheelSlot } from './riverProps';
 import type { TerrainUniforms } from './terrainLook';
@@ -248,6 +248,8 @@ export interface RiverLayerOptions {
   hf?: TerrainUniforms;
   /** Sun and sky uniforms (the ocean's), so fresh and sea water are lit alike. */
   light?: FreshwaterLightUniforms;
+  /** The ocean's estuary mask slot: rivers.ts writes the mask, the ocean fades out over fresh water. */
+  estuary?: { value: THREE.Texture };
 }
 
 /**
@@ -318,6 +320,27 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
 
   const propsLayer = createRiverPropsLayer(scene);
 
+  // Estuary mask (see freshwaterField `estuaryMask`): shared by this layer and the ocean.
+  let maskTex: THREE.DataTexture | null = null;
+  let maskData = new Uint16Array(2);
+  const writeEstuary = (t: WorldState['terrain'], field: ReturnType<typeof buildFreshField>): void => {
+    const s = field.size;
+    const m = estuaryMask(t, field);
+    if (!maskTex || maskTex.image.width !== s) {
+      maskTex?.dispose();
+      maskData = new Uint16Array(s * s * 2);
+      maskTex = new THREE.DataTexture(maskData, s, s, THREE.RGFormat, THREE.HalfFloatType);
+      maskTex.magFilter = THREE.LinearFilter;
+      maskTex.minFilter = THREE.LinearFilter;
+      maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
+      maskTex.generateMipmaps = false;
+    }
+    for (let i = 0; i < m.length; i++) maskData[i] = THREE.DataUtils.toHalfFloat(m[i]!);
+    maskTex.needsUpdate = true;
+    fresh.setEstuaryMask(maskTex, s);
+    if (opts.estuary) opts.estuary.value = maskTex;
+  };
+
   let builtHydroVer = -1;
   let builtDetailKey = -1;
   let builtSize = -1;
@@ -338,6 +361,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const size = eco.size;
     const { flow, flowDir, roads } = eco;
     const field = buildFreshField(t, eco);
+    writeEstuary(t, field);
     const { surf: fSurf, pool: fPool, measured } = field;
     // One continuous surface over all wet tiles and a shore ring (rivers, lakes, junctions).
     const grid = measured ? buildSurfaceGrid(field, flow, flowDir, (x, z) => groundY(t, x, z), (x, z) => tileGround(t, x, z), 2) : null;
@@ -654,7 +678,8 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       starts.push({ x: sp.x, z: sp.z, spring: true });
     }
     for (let i = 0; i < size * size; i++) {
-      if (!(flow[i]! > 0) || flowDir[i]! < 0 || hasUp[i]) continue;
+      // Wetted bank tiles are part of their channel (drawn by the surface grid), not sideways streams.
+      if (!(flow[i]! > 0) || flowDir[i]! < 0 || hasUp[i] || field.bank[i]) continue;
       const x = i % size, z = (i - x) / size;
       if (!eco.springs.some((s) => s.x === x && s.z === z)) starts.push({ x, z, spring: false });
     }
@@ -947,6 +972,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       scene.remove(veilMesh);
       veilMesh.geometry.dispose();
       fresh.dispose();
+      maskTex?.dispose();
       scene.remove(mistMesh);
       mistMesh.geometry.dispose();
       mistMat.dispose();

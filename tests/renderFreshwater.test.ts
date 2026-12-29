@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  buildFreshField, buildSurfaceGrid, computeSandbars, FALLBACK_LIFT, fallSurface, riverHalfWidth, tileGround,
+  bankTiles, buildFreshField, buildSurfaceGrid, computeSandbars, estuaryMask, FALLBACK_LIFT, fallSurface, openSeaTiles,
+  riverHalfWidth, riverLift, tileGround,
 } from '../src/render/freshwaterField';
+import { RIVER_BANK_FLOW_SHARE, riverWidth } from '../src/sim/hydrology';
 import { createRiverFixture, FIXTURE_SIZE } from '../src/render/freshwaterFixture';
 import { createRiverLayer } from '../src/render/rivers';
 import { groundY } from '../src/render/terrainMesh';
@@ -24,8 +26,68 @@ describe('riverHalfWidth', () => {
     expect(riverHalfWidth(1)).toBeCloseTo(0.3);
     expect(riverHalfWidth(0)).toBeCloseTo(0.3);
     expect(riverHalfWidth(4)).toBeGreaterThan(riverHalfWidth(2));
-    expect(riverHalfWidth(20)).toBeGreaterThan(1.8);
-    expect(riverHalfWidth(1e6)).toBe(2.4);
+    expect(riverHalfWidth(6)).toBeCloseTo(riverWidth(6) / 2);
+    expect(riverHalfWidth(1e6)).toBeCloseTo(riverWidth(1e6) / 2);
+  });
+});
+
+describe('riverLift', () => {
+  it('deepens bigger rivers and caps', () => {
+    expect(riverLift(1)).toBeCloseTo(0.1);
+    expect(riverLift(4)).toBeGreaterThan(riverLift(2));
+    expect(riverLift(1e6)).toBeCloseTo(0.28);
+  });
+});
+
+/** 6x6 map, rows 0..2 used: a channel row z=1 flowing +x, bank tiles at z=0 and z=2 pointing into it. */
+function bankEco() {
+  const size = 6;
+  const flow = new Float32Array(size * size);
+  const flowDir = new Int8Array(size * size).fill(-1);
+  const waterSurface = new Float32Array(size * size).fill(NaN);
+  return { size, flow, flowDir, waterSurface, springs: [] as { x: number; z: number }[] };
+}
+
+describe('bankTiles', () => {
+  it('flags tiles feeding a channel sideways with the bank flow share, not the channel itself', async () => {
+    const { FLOW_DIRS } = await import('../src/sim/hydrology');
+    const e = bankEco();
+    const dir = (dx: number, dz: number) => FLOW_DIRS.findIndex(([a, b]) => a === dx && b === dz);
+    for (let x = 0; x < e.size; x++) {
+      const c = 1 * e.size + x;
+      e.flow[c] = 6 + x; e.flowDir[c] = x < e.size - 1 ? dir(1, 0) : -1; e.waterSurface[c] = 1;
+      if (x > 0 && x < e.size - 1) {
+        for (const [z, dz] of [[0, 1], [2, -1]] as const) {
+          const b = z * e.size + x;
+          e.flow[b] = e.flow[c]! * RIVER_BANK_FLOW_SHARE;
+          e.flowDir[b] = dir(0, dz); e.waterSurface[b] = 1;
+        }
+      }
+    }
+    const bank = bankTiles(e);
+    expect(bank[0 * e.size + 2]).toBe(1);
+    expect(bank[2 * e.size + 3]).toBe(1);
+    expect(bank[1 * e.size + 2]).toBe(0);
+    expect(bank[0 * e.size + 0]).toBe(0);
+  });
+});
+
+describe('estuary mask', () => {
+  it('fades the sea out over inland fresh water and fresh water out on open sea', () => {
+    const { terrain, ecology } = createRiverFixture();
+    const field = buildFreshField(terrain, ecology);
+    const sea = openSeaTiles(terrain, field);
+    const m = estuaryMask(terrain, field, sea);
+    let inland = 0, open = 0;
+    for (let i = 0; i < field.size * field.size; i++) {
+      const r = m[i * 2]!, g = m[i * 2 + 1]!;
+      expect(r).toBeGreaterThanOrEqual(0); expect(r).toBeLessThanOrEqual(1);
+      expect(g).toBeGreaterThanOrEqual(0); expect(g).toBeLessThanOrEqual(1);
+      if (sea[i]) { expect(r).toBe(0); expect(g).toBe(1); open++; }
+      if (Number.isFinite(field.surf[i]!) && r === 1) { expect(g).toBe(0); inland++; }
+    }
+    expect(open).toBeGreaterThan(0);
+    expect(inland).toBeGreaterThan(0);
   });
 });
 
