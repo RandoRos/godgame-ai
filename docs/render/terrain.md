@@ -1,0 +1,72 @@
+# Terrain rendering (`terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`, `heightField.ts`)
+
+**Purpose.** Turn the sim's integer vertex heights into the terraced, cliffed, grass-topped surface from the art
+direction, and give other layers an exact ground height.
+
+## Mesh: `terrainMesh.ts`
+
+Each tile is a bicubic Hermite patch through its four corner heights (gradients from central differences; vertices
+touching a fully flat tile get zero gradient, so `isFlat` tiles stay exactly flat). The patch is then reshaped by a
+steep step profile (`terraceAt`) so every one-level step reads as a cliff, with noise wobbling the contour.
+At the waterline step the profile blends toward a soft ramp in places, which makes beaches; underwater steps are half-soft.
+
+| Symbol | Value / signature | Meaning |
+|---|---|---|
+| [`TERRAIN_SUB`](../../src/render/terrainMesh.ts#L18) | 10 | Each tile is subdivided 10×10 in the mesh. |
+| [`TERRAIN_CHUNK`](../../src/render/terrainMesh.ts#L222) | 8 | Tiles per chunk side. Each chunk is its own mesh (frustum culled, LOD per chunk). |
+| [`LOD_STEPS`](../../src/render/terrainMesh.ts#L224) | `[1, 2, 5, 10]` | Vertex strides per LOD. Coarse chunks add border "curtains" so there are no cracks. |
+| [`CLIFF_HALF`](../../src/render/terrainMesh.ts#L109) | 0.15 | Half-width of the cliff ramp in level space. Smaller = steeper cliffs. |
+| [`groundY`](../../src/render/terrainMesh.ts#L217) | `(terrain, x, z) => y` | Height of the drawn surface at a continuous point. Entities, swamps, banners, brush and camera use it. Re-exported from `worldView.ts`. |
+| [`surfaceHeight`](../../src/render/terrainMesh.ts#L180) | `(heights, size, x, z)` | Same, from a raw height array. |
+| [`sampleSurfaceGrid`](../../src/render/terrainMesh.ts#L193) | | Samples the surface on a regular grid (used by the height field). |
+| [`createTerrainRenderer`](../../src/render/terrainMesh.ts#L264) | `(makeMaterial) => TerrainRenderer` | Builds the chunked mesh. |
+
+[`TerrainRenderer`](../../src/render/terrainMesh.ts#L229) methods: `update(terrain)` rebuilds only changed rows and returns true if anything
+changed; `updateLod(camera, viewHeightPx, maxPixelError)` picks the coarsest LOD whose projected error stays under the target;
+`setForceLod(lod | null)` (used for the reflection pass); `setHouses` and `setEcology` fill the `uSettle` texture
+(one RGBA8 texel per tile: R trampled ground around houses, G moisture, B road wear, A river-bank wetness); `lodStats()`.
+
+## Material: `terrainLook.ts`
+
+[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L54) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
+colour, normal, roughness and AO come from one evaluated struct. Layers and their weights:
+
+- **Grass** base, tinted by moisture (emerald near rivers, warmer on dry ridges), sparse wildflowers.
+- **Dirt** where `uSettle.r` (around houses) or road wear is high, and on moderate slopes.
+- **Sand** below `WATER_Y + 0.45..0.7` and only on gentle slopes, so steep coasts show rock; wet darkening near the waterline.
+- **Wet river banks** from `uSettle.a`.
+- **Rock / strata** on cliffs (`slope` 0.36..0.56): triplanar rock texture plus procedural sedimentary bands, streaks,
+  grooves and cracks. A **grass lip** bends the normal up at the top of each step.
+- **Peaks**: rocky colour above height ~8.5..10.
+- **Seabed**: sand tint, then deep teal below the water.
+
+Many thresholds are inline literals in the `surfaceEval` function. Change them there.
+
+## Textures: `texturesTerrain.ts`
+
+[`createTerrainTextures`](../../src/render/texturesTerrain.ts#L352) generates, once at startup and with a fixed seed, two `DataArrayTexture`s of
+[`TERRAIN_TEX_SIZE`](../../src/render/texturesTerrain.ts#L12) = 512 px with one layer per [`TERRAIN_LAYERS`](../../src/render/texturesTerrain.ts#L10) entry
+(`grass 0, dirt 1, sand 2, rock 3, snow 4`):
+
+- `albedo`: sRGB colour, height in alpha (used for height-based blending),
+- `detail`: normal XY, roughness, cavity/AO.
+
+At this commit the material samples layers 0–3; the snow layer is generated but not sampled.
+
+## Height field: `heightField.ts`
+
+[`createHeightField`](../../src/render/heightField.ts#L40) keeps a half-float RG texture at [`HF_RES`](../../src/render/heightField.ts#L5) = 4 texels per tile:
+R = surface height (light blur), G = wide blur of `max(height, water − 2)` (a "coast proximity" field).
+The ocean uses it for depth colour, surf bands and shore foam.
+
+## What to change
+
+| Goal | Where |
+|---|---|
+| Cliff steepness | `CLIFF_HALF` in terrainMesh.ts (keep below 0.5). |
+| Beach vs. cliff coast mix | `cliffness()` noise thresholds (`0.42`, `0.16`). |
+| Mesh density | `TERRAIN_SUB` (must stay divisible by every `LOD_STEPS` entry). |
+| LOD aggressiveness | `TERRAIN_PIXEL_ERROR` in worldView.ts. |
+| Colours / layer blends | `surfaceEval` in terrainLook.ts, layer generators in texturesTerrain.ts. |
+
+Tests: `tests/terrainSurface.test.ts`, `tests/renderLod.test.ts`.

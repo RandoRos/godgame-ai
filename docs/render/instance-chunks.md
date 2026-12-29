@@ -1,0 +1,30 @@
+# Instance chunks (`src/render/instanceChunks.ts`)
+
+**Purpose.** three.js frustum-culls per object, so one map-wide `InstancedMesh` can't be culled. [`ChunkedInstances`](../../src/render/instanceChunks.ts#L69)
+splits a kind into square chunks of `chunk` tiles, each its own `InstancedMesh` with a bounding sphere, and adds distance LOD and culling.
+
+## Options ([`ChunkedInstancesOptions`](../../src/render/instanceChunks.ts#L15))
+
+| Option | Meaning |
+|---|---|
+| `name` | Mesh name prefix. Used by `hide=` in the preview and by the ocean's reflection cull list. |
+| `geometry`, `material` | Near geometry and material. |
+| `lodGeometry`, `lodDistance` | Low-poly stand-in beyond this distance. Shares the instance buffers, so switching is free. |
+| `maxDistance` | Chunks farther than this are hidden. |
+| `chunk` | Tiles per chunk side (16 for vegetation and walkers, 32 for houses and animals). |
+| `castShadow`, `receiveShadow`, `color`, `extras`, `dynamic` | Shadow flags, per-instance colour, extra per-instance float attributes, and whether the layer changes every frame. |
+
+## Use
+
+Per rebuild (or per frame for moving things): `begin()`, `push(matrixElements, color?, extras?, scale = 1)` per instance, `end()`.
+Only the used prefix of each buffer is uploaded (`addUpdateRange`). Per frame, `updateView(cameraPos)` picks near/far/hidden
+per chunk and returns true if shadow casters changed. `setForceLod(true)` forces the far geometry (reflection pass). `version` bumps when a non-dynamic layer changes, which the shadow cache uses.
+
+Other methods: `setMapSize`, `setEnabled`, `setShadow`, `setDistances(lod, max)`, `stats()` (`[near, far, hidden]`).
+
+## Who uses it
+
+Vegetation (one per kind), houses (10 layers), walkers (2), animals and windmill sails. Static settlement props use
+`BatchedMesh` instead ([models and props](models-and-props.md)).
+
+Tests: `tests/renderLod.test.ts`.

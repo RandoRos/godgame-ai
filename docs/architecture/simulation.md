@@ -1,5 +1,8 @@
 # Simulation: data layout and performance
 
+Background for the sim modules documented under [`docs/sim/`](../sim/). Behaviour and tunables are described there;
+this page covers data layout, the spatial index design and benchmarks.
+
 ## Data layout
 
 `WorldState` (`src/sim/types.ts`) is the only simulation state, and a snapshot of it is a full save:
@@ -48,9 +51,11 @@ and the walker merge (an `Int32Array` slot instead of a `Map` with string keys).
 
 The per-tick paths no longer build filtered arrays, `Set`s, `Map`s or string keys. What remains per tick is
 `removeInvalidHouses`' (usually empty) result array and a 2-element counter. Other allocations happen only when
-something does: a house is evicted, founded, or releases a walker, or the AI steps (every 60 ticks).
+something does: a house is evicted, founded, or releases a walker, or the AI steps (every `PACING.aiPeriod` = 75 ticks
+at the time of writing; it was 60 when this section was measured).
 
-`densestSpot` (AI power targeting) is still O(E²). It runs at most once per 2 minutes of game time (~1 ms at
+`densestSpot` (AI targeting) is still O(E²). It runs when the AI considers a power (at most once per
+`PACING.aiPowerPeriodTicks`, 3 minutes) and when the AI switches to attack or re-places its banner (~1 ms at
 800 entities), so it was left alone.
 
 ## Benchmark

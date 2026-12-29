@@ -1,0 +1,95 @@
+# Architecture overview
+
+The code is split into three modules with one-way dependencies, plus an entry file that wires them.
+
+| Folder | Owns | Imports | Key entry points |
+|---|---|---|---|
+| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L20), [`tickWorld`](../../src/sim/world.ts#L63), [`queueAction`](../../src/sim/actions.ts#L12), [`drainEvents`](../../src/sim/events.ts#L19) |
+| `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L85), [`RenderSettings`](../../src/render/settings.ts#L7) |
+| `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L58), [`attachInput`](../../src/ui/brush.ts#L171) |
+| `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L14), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L15) |
+| `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
+
+The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L135),
+[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L114).
+AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
+
+## Data flow in one frame
+
+`main.ts` registers one callback with `view.renderer.setAnimationLoop` once [`view.ready`](../../src/render/worldView.ts#L33)
+resolves (the `WebGPURenderer.init()` promise). Each frame it does the following, in this order:
+
+1. `dt` = time since the last frame, clamped to 0..250 ms. A smoothed FPS value is updated.
+2. [`advanceClock`](../../src/ui/debugPanelLogic.ts#L87)`(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME)` adds `dt × speed`
+   to an accumulator and returns how many whole ticks of `TICK_MS` (100 ms) are due. At most
+   `MAX_STEPS_PER_FRAME` (8) run; any extra backlog is dropped, so at high speed the game slows
+   down instead of stalling a frame. While paused the accumulator is cleared.
+3. [`tickWorld`](../../src/sim/world.ts#L63)`(world, rng)` runs that many times. It drains the action queue, steps people,
+   ecology, mana, the win check and the AI (see [world and tick](../sim/world-and-tick.md)).
+4. [`drainEvents`](../../src/sim/events.ts#L19)`(world)` takes every event emitted during those ticks (and by any direct sim call).
+5. The events go to the alert feed (`alerts.pushEvents`), then the debug panel gets fresh stats.
+6. `camCtl.update(dt)` moves the camera.
+7. [`view.update`](../../src/render/worldView.ts#L391)`(world, events)` syncs render state. With `events` given it rebuilds only what
+   the events say changed (terrain, houses, swamps, banners) and spawns effects.
+8. Brush feedback and cursor follow the power bar mode, then minimap, power bar, command bar, HUD and
+   game-over overlay update from `world`.
+9. [`view.render()`](../../src/render/worldView.ts#L482) draws: LOD and culling, sky and water uniforms, the optional ocean
+   reflection pass, then either the post pipeline or a direct render.
+
+Input does not touch the world directly. Pointer and key handlers call `emit`, which calls
+[`queueAction`](../../src/sim/actions.ts#L12). Queued actions apply at the start of the next `tickWorld`.
+Power actions arrive from the UI with integer tile coordinates; `emit` in `main.ts` shifts them to the
+tile centre (`x + 0.5`, `z + 0.5`) because the sim treats power targets as continuous points.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser (setAnimationLoop)
+  participant M as main.ts
+  participant UI as UI widgets / input
+  participant S as sim (tickWorld)
+  participant V as WorldView
+  UI->>S: queueAction(world, action)  (any time, from pointer/key handlers)
+  B->>M: frame(now)
+  M->>M: advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME)
+  loop steps (0..8)
+    M->>S: tickWorld(world, rng)
+    S->>S: applyQueuedActions, stepPeople, stepEcology (every ECO_PERIOD), mana, win check, stepAI (every AI_PERIOD)
+  end
+  M->>S: drainEvents(world)
+  S-->>M: SimEvent[]
+  M->>UI: alerts.pushEvents(events), debug.update(stats)
+  M->>UI: camCtl.update(dt)
+  M->>V: update(world, events)
+  M->>UI: brush, cursor, minimap, powerBar, commandBar, hud, gameOver .update(world)
+  M->>V: render()
+```
+
+## Determinism rules
+
+The sim must give the same result for the same seed and the same action sequence. The code enforces
+this by convention, and the rules are listed in AGENTS.md:
+
+- All randomness comes from [`mulberry32`](../../src/sim/terrain.ts#L7) generators passed in as `rng`. `main.ts` creates
+  `createTerrain()` (seed 1), `createWorld(terrain)` (seed 1) and the tick rng `mulberry32(12345)`.
+- No `Math.random()` or `Date.now()` in `src/sim`.
+- The sim advances only inside `tickWorld`, at a fixed step. Frame rate never changes the outcome;
+  only how many ticks run per frame.
+- Player and AI intents go through the action queue (`world.actions`) and are applied inside the tick.
+- Arrays are processed in order and removals keep order ([`compactMarked`](../../src/sim/spatial.ts#L190)), because every walker
+  draws from the shared rng in array order. See [architecture/simulation.md](simulation.md).
+
+Two caveats visible in the code:
+
+- The debug panel's single-step button calls `tickWorld(world, rng)` directly from `main.ts`
+  (`onStep`). That is still a normal tick, so replay is unaffected.
+- Some sim bookkeeping lives outside `WorldState`: the id counter ([`allocId`](../../src/sim/people.ts#L73), a `WeakMap`) and the
+  spatial index cache, including its `bothTribesActive` flag ([`SimIndex`](../../src/sim/spatial.ts#L8)). `types.ts` also declares
+  an optional `WorldState.bothTribesActive`, but at commit `9f45868` [`tickWorld`](../../src/sim/world.ts#L63) reads and writes the
+  copy on the index, not the `WorldState` field. A cloned world therefore restarts the elimination gate.
+
+## Where to go next
+
+- [Tuning cookbook](../tuning.md) for "where do I change X".
+- [Rendering summary](rendering.md) and the per-module pages under `docs/render/`.
+- [Simulation data layout and performance](simulation.md).
