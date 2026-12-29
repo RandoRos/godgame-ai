@@ -1,5 +1,8 @@
 # Simulation: data layout and performance
 
+Background for the sim modules documented under [`docs/sim/`](../sim/). Behaviour and tunables are described there;
+this page covers data layout, the spatial index design and benchmarks.
+
 ## Data layout
 
 `WorldState` (`src/sim/types.ts`) is the only simulation state, and a snapshot of it is a full save:
@@ -48,9 +51,11 @@ and the walker merge (an `Int32Array` slot instead of a `Map` with string keys).
 
 The per-tick paths no longer build filtered arrays, `Set`s, `Map`s or string keys. What remains per tick is
 `removeInvalidHouses`' (usually empty) result array and a 2-element counter. Other allocations happen only when
-something does: a house is evicted, founded, or releases a walker, or the AI steps (every 60 ticks).
+something does: a house is evicted, founded, or releases a walker, or the AI steps (every `PACING.aiPeriod` = 75 ticks
+at the time of writing; it was 60 when this section was measured).
 
-`densestSpot` (AI power targeting) is still O(E²). It runs at most once per 2 minutes of game time (~1 ms at
+`densestSpot` (AI targeting) is still O(E²). It runs when the AI considers a power (at most once per
+`PACING.aiPowerPeriodTicks`, 3 minutes) and when the AI switches to attack or re-places its banner (~1 ms at
 800 entities), so it was left alone.
 
 ## Benchmark
@@ -66,6 +71,12 @@ gives steadier numbers). Node 24, Apple Silicon, mean µs per `tickWorld`:
 The last column includes the AI behaviour change from tile edits and `aiPeriod` 50 → 60, so it is not a pure
 perf comparison. A profile of the late game shows `houseLevelFor` (25 tile reads per house, about 1.6 times
 per house per tick) as the main remaining cost, followed by the flatness memo misses.
+
+A third scenario, "war game", covers ecology and combat: the default 64×64 map (terrain and world seed 1) run to
+`PACING.aiAttackGraceTicks` (7 min), then both tribes ordered to `attack`, measured over 800 ticks of fighting. The test asserts
+combat hits happen and more than 20 walkers are out, and logs the number of `ecoVersion` bumps. One run on this machine while
+writing this page: 42.9 µs/tick, up to 43 walkers, 96 combat hits, 15 `ecoVersion` bumps in 800 ticks (early game 27.1, late
+game 346.2 in the same run; these vary between runs). The late-game and war-game cases fail only above 16 000 µs/tick.
 
 Scaling, same layout and flat map, 100 ticks each:
 

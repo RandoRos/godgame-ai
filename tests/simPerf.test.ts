@@ -2,10 +2,12 @@
 // SIM_BENCH_TICKS=<n> runs more ticks per scenario for steadier numbers (default keeps `pnpm test` fast).
 import { describe, expect, it } from 'vitest';
 import { flat } from './helpers/fakeTerrain';
-import { GRID_SIZE, addWalker, createTerrain, createWorld, mulberry32, tickWorld } from '../src/sim';
+import { GRID_SIZE, PACING, addWalker, createTerrain, createWorld, mulberry32, queueAction, tickWorld } from '../src/sim';
 import type { TribeId, WorldState } from '../src/sim';
 
-const TICKS = Number(process.env.SIM_BENCH_TICKS) || 300;
+// No @types/node in this project: read the env var through a typed view of globalThis.
+const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+const TICKS = Number(env.SIM_BENCH_TICKS) || 300;
 
 /** Fresh game on the default 64x64 island: 4 walkers per tribe, no houses. */
 function earlyGame(): WorldState {
@@ -31,15 +33,33 @@ export function lateGame(): WorldState {
   return w;
 }
 
-function usPerTick(make: () => WorldState, ticks: number): number {
+/**
+ * War game on the default 64x64 island with hydrology/ecology running: the default game is played to the end of
+ * the AI's attack grace period, then both tribes are ordered to attack, so walkers fight, raid houses and wear roads.
+ */
+function warGame(): WorldState {
+  const w = createWorld(createTerrain(GRID_SIZE, 1), 1);
+  const rng = mulberry32(12345);
+  while (w.tick < PACING.aiAttackGraceTicks) tickWorld(w, rng);
+  queueAction(w, { kind: 'setStance', tribe: 0, stance: 'attack' });
+  queueAction(w, { kind: 'setStance', tribe: 1, stance: 'attack' });
+  return w;
+}
+
+function usPerTick(make: () => WorldState, ticks: number, each?: (w: WorldState) => void): number {
   const warm = make();
   const wr = mulberry32(7);
   for (let i = 0; i < Math.min(ticks, 100); i++) tickWorld(warm, wr); // JIT warm-up
   const w = make();
   const rng = mulberry32(7);
-  const t0 = performance.now();
-  for (let i = 0; i < ticks; i++) tickWorld(w, rng);
-  return ((performance.now() - t0) * 1000) / ticks;
+  let total = 0;
+  for (let i = 0; i < ticks; i++) {
+    const t0 = performance.now();
+    tickWorld(w, rng);
+    total += performance.now() - t0;
+    each?.(w);
+  }
+  return (total * 1000) / ticks;
 }
 
 describe('sim benchmark', () => {
@@ -53,5 +73,26 @@ describe('sim benchmark', () => {
     );
     // Generous budget: one 100 ms sim step must never be close to a frame's worth of work.
     expect(late).toBeLessThan(16000);
+  }, 60000);
+
+  it('reports tickWorld cost (us/tick) for a war game with ecology and combat running', () => {
+    // The war (default seed) is decided ~850 ticks after the attack order, so measure the fighting only.
+    const WAR_TICKS = 800;
+    let hits = 0, ecoBumps = 0, lastEco = -1, walkers = 0;
+    const war = usPerTick(warGame, WAR_TICKS, (w) => {
+      for (const e of w.events) if (e.kind === 'combatHit') hits++;
+      w.events.length = 0;
+      const v = w.ecology!.ecoVersion;
+      if (lastEco !== -1 && v !== lastEco) ecoBumps++;
+      lastEco = v;
+      walkers = Math.max(walkers, w.walkers.length);
+    });
+    console.log(
+      `[sim bench] war game (64x64, ecology on, both tribes attacking, up to ${walkers} walkers, ${hits} combat hits, ` +
+      `${ecoBumps} ecoVersion bumps over ${WAR_TICKS} ticks): ${war.toFixed(1)} us/tick`,
+    );
+    expect(hits).toBeGreaterThan(0);
+    expect(walkers).toBeGreaterThan(20);
+    expect(war).toBeLessThan(16000);
   }, 60000);
 });

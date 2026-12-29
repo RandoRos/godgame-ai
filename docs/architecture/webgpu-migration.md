@@ -1,28 +1,53 @@
-# WebGPU + TSL Migration Plan (Three.js r188+)
+# WebGPU + TSL migration (three.js r188)
 
-This document tracks the two-phase upgrade of `src/render/` from WebGL2 `onBeforeCompile` shaders to Three.js r188's `WebGPURenderer` (with built-in WebGL2 fallback) and **TSL (Three Shading Language)**.
+Status at commit `fe6cd6e`: the renderer runs on `WebGPURenderer` from `three/webgpu` with its automatic WebGL2 fallback.
+A search of `src/` finds no `onBeforeCompile`, `ShaderMaterial`, `EffectComposer` or `WebGLRenderer` left; every custom
+material is a TSL node material. The current render architecture is described in [rendering.md](rendering.md) and the
+pages under [`docs/render/`](../render/).
 
-## Phase 3A (Completed on `render-scale`)
-Wins that work immediately on WebGL2 *and* carry over cleanly to WebGPU:
-- **Indexed welded procedural geometry** (`propsKit.ts`): `Kit.build()` runs `mergeVertices`, cutting vertex counts ~2.5–4× and restoring post-transform vertex cache reuse across all houses, props, walkers, and animals.
-- **Far LOD silhouettes for all 5 house tiers** (`models.ts`): Tier 4–5 houses drop from ~10–30k triangles to ~100–220 triangles beyond `HOUSE_LOD_DISTANCE` (40 world units) and in ocean reflections.
-- **`BatchedMesh` draw-call consolidation** (`props.ts`, `propsKit.ts`): All 11 static settlement prop kinds are packed into 3 `THREE.BatchedMesh` buckets (`props-field`, `props-small`, `props-tall`) with `USE_BATCHING_COLOR` tribe tint support, collapsing 44+ chunk draw calls into 3.
-- **Coarse reflection pass LOD** (`terrainMesh.ts`, `models.ts`, `vegetation.ts`, `worldView.ts`): Ocean reflections force terrain stride-5 LOD + far house/tree LODs and cull small props + VFX, cutting reflection pass triangle counts ~4–6×.
-- **Screen-space contact shadows & sun-projected god rays** (`postPipeline.ts`): 6-step view-space depth contact shadows ground dynamic walkers, animals, fences, and grass without dynamic shadow-map updates; god rays project from the real 3D sun direction and fade when looking away.
-- **Texel-snapped shadow frustum & stable shadow cache** (`envLight.ts`, `worldView.ts`): Shadow ortho bounds snap to texel increments, and camera-pan LOD switches no longer re-trigger 4096×4096 shadow map renders.
-- **GPU capability probe** (`backend.ts`): Exposes `navigator.gpu`, `WEBGL_multi_draw`, max texture size, and MSAA capabilities via `renderStats()`.
+## Phase 3A (done, on `render-scale`)
 
-## Phase 3B (Full `WebGPURenderer` + TSL Migration)
-`WebGPURenderer` in `three@0.188.0` (`three/webgpu`) compiles TSL `NodeMaterial` graphs to WGSL (WebGPU) and GLSL (WebGL2 fallback) automatically, but does **not** run legacy `onBeforeCompile` string patches or raw GLSL `ShaderMaterial`.
+Wins that worked on WebGL2 and carried over to WebGPU:
 
-Recommended module-by-module conversion order:
+- **Indexed welded procedural geometry** (`propsKit.ts`): `Kit.build()` runs `mergeVertices`, cutting vertex counts about 2.5–4× for
+  houses, props, walkers and animals.
+- **Far LOD silhouettes for all 5 house tiers** (`models.ts`): beyond `HOUSE_LOD_DISTANCE` (40 units) and in ocean reflections.
+- **`BatchedMesh` props** (`props.ts`): static settlement props in 3 buckets (`props-field`, `props-small`, `props-tall`) with per-instance colour.
+- **Coarse reflection pass LOD** (`terrainMesh.ts`, `models.ts`, `vegetation.ts`, `worldView.ts`): reflections force terrain LOD 2 plus far house
+  and tree LODs, and skip small props and VFX.
+- **Contact shadows and sun-projected god rays** (`postPipeline.ts`).
+- **GPU capability probe** (`backend.ts`). At this commit it reports `backend`, `webgpuSupported` and `maxTextureSize` only
+  (the earlier note also listed `WEBGL_multi_draw` and MSAA, which the current code does not report).
 
-| Order | Current File (GLSL) | TSL / Three r188 Target | Payoff |
+## Phase 3B (WebGPURenderer + TSL)
+
+Status of the planned conversion order, checked against the code:
+
+| Order | Area | Plan | Status at `fe6cd6e` |
 |---|---|---|---|
-| 1 | `postPipeline.ts` (`EffectComposer`) | `THREE.PostProcessing` + `pass()`, `GTAONode`, `BloomNode`, `TRAANode`, `GodraysNode` | Native GTAO + **TRAA** (eliminates grass/roof/ocean shimmer), fused passes |
-| 2 | `envLight.ts` (single 4096 shadow map) | `CSMShadowNode` (`three/addons/csm/CSMShadowNode.js`) | Crisp 3-cascade shadows on 128×128 / 256×256+ maps |
-| 3 | `propsKit.ts` + `vegetation.ts` | `MeshStandardNodeMaterial` (`colorNode`, `roughnessNode`, `positionLocal` wind/walk) | Removes fragile `onBeforeCompile` string hooks |
-| 4 | `terrainLook.ts` + `terrainMesh.ts` | GPU heightmap displacement + `DataArrayTexture` PBR splat + TSL normal/strata node | Constant triangle count for 64–512 maps; sub-ms edits via `texSubImage2D` |
-| 5 | `ocean.ts` + `envSky.ts` + `envClouds.ts` | TSL water material + optional WebGPU compute FFT spectrum + `SSRNode` | Eliminates `FramebufferTexture` stalls on tiled GPUs |
-| 6 | `instanceChunks.ts` | WebGPU compute frustum/distance culling + indirect draw buffers | 500k+ grass/trees in 1 draw call |
-| 7 | `ui/brushFeedback.ts` | TSL `MeshBasicNodeMaterial` for ribbon/curtain/ring overlays | Completes 100% node-material compliance |
+| 1 | `postPipeline.ts` | `RenderPipeline` + `pass()`, GTAO, Bloom, TRAA nodes | Done. God rays are analytic in the grade pass, not `GodraysNode`. |
+| 2 | `envLight.ts` | `CSMShadowNode` | Done: 3 cascades, practical split, fade. |
+| 3 | `propsKit.ts`, `vegetation.ts` | `MeshStandardNodeMaterial` with TSL wind/walk | Done. |
+| 4 | `terrainLook.ts`, `terrainMesh.ts` | GPU heightmap displacement + `DataArrayTexture` splat + TSL strata | Partly: TSL material with `DataArrayTexture` layers and strata is done; the mesh is still built on the CPU (chunked, LOD'd), not displaced on the GPU. |
+| 5 | `ocean.ts`, `envSky.ts`, `envClouds.ts` | TSL water, optional compute FFT, `SSRNode` | TSL water, sky (`SkyMesh`) and clouds done. Waves are 12 Gerstner components, not FFT; reflections are planar, not SSR. |
+| 6 | `instanceChunks.ts` | Compute culling + indirect draws | Not done: culling and LOD are still per chunk on the CPU. |
+| 7 | `ui/brushFeedback.ts` | TSL `MeshBasicNodeMaterial` | Done. |
+
+## Original motivation (written before the migration)
+
+three's `WebGPURenderer` with TSL node materials (WebGL 2 fallback built in):
+
+- **Compute shaders**: scatter vegetation, cull instances per instance against the frustum and
+  distance, and pick LOD on the GPU, writing an indirect draw buffer. That removes the CPU
+  bucketing and most draw calls, and culling becomes per instance instead of per chunk.
+- **Indirect and multi-draw**: one draw per material for all chunks and LODs, so CPU cost no
+  longer grows with chunk count.
+- **GPU terrain**: tessellate or displace terrain from a height texture in a compute pass. Edits
+  become a texture update, and LOD becomes continuous (no index rebuilds, no curtains).
+- **Real timestamp queries** (`timestamp-query`) for trustworthy per-pass GPU timings instead of
+  the broken WebGL timer extension on Metal.
+- **TSL post**: three's node-based GTAO, bloom and TRAA/FXAA (only TSL ships GTAO in r188), fused
+  into fewer passes, plus storage textures for an FFT ocean or particle systems.
+- **Costs**: every custom `onBeforeCompile` patch (terrain splat, wind, entity material, sky,
+  water) has to be rewritten in TSL, EffectComposer passes become node post-processing, and
+  testing needs a WebGPU-capable browser (`agent-browser --webgpu`).

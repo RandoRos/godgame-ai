@@ -118,7 +118,7 @@ class FakeTerrain implements Terrain {
  * Render-only preview with a fake world.
  * Query params: angle, dist, height (camera y), x, z, lookY (camera target), sunT (freeze the sun at time t),
  * tier=1..5 (frame the blue house of that tier up close), red=1 (use the red one), view=village|red (high
- * three-quarter view of a whole village), walkers=N, perf=1 (four villages, 60 houses, 240 walkers).
+ * three-quarter view of a whole village), walkers=N, perf=1 (four villages, 60 houses, 240 walkers, sun frozen unless sunT is given).
  */
 export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
@@ -208,14 +208,17 @@ export function startPreview(container: HTMLElement): () => void {
       return out.join('|');
     },
   });
-  // perf=1: expose the perf harness as window.__perf.run(frames, warmup) -> Promise<PerfReport>.
+  // perf=1: expose the perf harness as window.__perf.run(frames, warmup, { maxMs }) -> Promise<PerfReport>
+  // (defaults: 120 frames after 20 warmup frames, capped at 15 s; logs a `[perf]` line).
   let probe: ReturnType<typeof createPerfProbe> | null = null;
   let disposed = false;
   // q=low|medium|high|ultra applies a settings preset.
   const qual = q.get('q');
   if (qual && qual in PRESETS) view.applySettings(PRESETS[qual as QualityPreset]);
   Object.assign(window as object, { __presets: PRESETS });
-  const sunT = q.has('sunT') ? Number(q.get('sunT')) : undefined;
+  // perf=1 freezes the sun (unless sunT is given) so runs are comparable and the shadow cache
+  // measures camera motion, not a sun that moves every frame.
+  const sunT = q.has('sunT') ? Number(q.get('sunT')) : PERF ? 0 : undefined;
   const t0 = performance.now();
   const loop = (): void => {
     if (disposed) return;

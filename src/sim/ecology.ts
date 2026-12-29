@@ -11,6 +11,42 @@ export const ECO_PERIOD = 20;
 export const ROAD_THRESHOLD = 55;
 /** Forest density threshold above which a tile supplies woodland/timber. */
 export const FOREST_THRESHOLD = 95;
+/**
+ * Cadence (ticks, a multiple of ECO_PERIOD) at which slow visible ecology changes (forest growth and
+ * trampling, road wear and decay, house/swamp/water clearing) are published by bumping `ecoVersion`.
+ * 60 ticks = 6 s at 1x: at most 100 renderer rebuilds per 10-minute game from slow ecology (was 442
+ * before coalescing). The renderer re-scatters only changed vegetation chunks, so lower values are cheap
+ * but raise the publish count; higher values make tree growth/trampling show up later.
+ * Terrain-edit forest clearing (actions.ts) still publishes immediately.
+ */
+export const ECO_PUBLISH_PERIOD = 60;
+
+/** Note a visible roads/forest change; it is published at the next ECO_PUBLISH_PERIOD boundary. */
+export function markEcoVisible(eco: WorldEcology): void {
+  eco.ecoPending = true;
+}
+
+/** Publish all visible roads/forest changes now (renderers rebuild from the current arrays). */
+export function bumpEcoVersion(eco: WorldEcology): void {
+  eco.ecoVersion++;
+  eco.ecoPending = false;
+}
+
+/**
+ * True when a forest density change is visible to the renderer: the tile's density band
+ * (`forest >> 5`) changes, or woodland appears/disappears. See `WorldEcology.ecoVersion`.
+ */
+export function forestBandChanged(prev: number, next: number): boolean {
+  return (prev >> 5) !== (next >> 5) || (prev === 0) !== (next === 0);
+}
+
+/**
+ * True when a road wear change is visible to the renderer: the tile's wear band (`roads >> 5`)
+ * changes, or it crosses ROAD_THRESHOLD. See `WorldEcology.ecoVersion`.
+ */
+export function roadBandChanged(prev: number, next: number): boolean {
+  return (prev >> 5) !== (next >> 5) || (prev >= ROAD_THRESHOLD) !== (next >= ROAD_THRESHOLD);
+}
 
 function hash2(x: number, z: number, seed: number): number {
   let h = Math.imul(x + 374761393, 668265263) ^ Math.imul(z + 1274126177, 2246822519) ^ Math.imul(seed, 3266489917);
@@ -73,7 +109,7 @@ export function seedForest(world: WorldState, seed = 17): void {
   for (const w of world.walkers) {
     clearForestAround(eco, Math.floor(w.x), Math.floor(w.z), 2);
   }
-  eco.ecoVersion++;
+  bumpEcoVersion(eco);
 }
 
 /** Clear forest within Chebyshev radius `r` around tile (cx, cz). */
@@ -104,22 +140,28 @@ export function recordRoadStep(world: WorldState, tx: number, tz: number): void 
   if (!eco || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return;
   const size = eco.size;
   const idx = tz * size + tx;
-  const prev = eco.roads[idx]!;
-  const next = Math.min(255, prev + 24);
-  eco.roads[idx] = next;
+  const { roads, forest } = eco;
+  let visible = false;
+  const wear = (i: number, amount: number) => {
+    const p = roads[i]!;
+    const n = Math.min(255, p + amount);
+    roads[i] = n;
+    if (roadBandChanged(p, n)) visible = true;
+  };
+  wear(idx, 24);
   // Softly blend shoulders on orthogonal neighbours so multi-walker paths merge smoothly.
-  if (tx > 0) eco.roads[idx - 1] = Math.min(255, eco.roads[idx - 1]! + 3);
-  if (tx + 1 < size) eco.roads[idx + 1] = Math.min(255, eco.roads[idx + 1]! + 3);
-  if (tz > 0) eco.roads[idx - size] = Math.min(255, eco.roads[idx - size]! + 3);
-  if (tz + 1 < size) eco.roads[idx + size] = Math.min(255, eco.roads[idx + size]! + 3);
+  if (tx > 0) wear(idx - 1, 3);
+  if (tx + 1 < size) wear(idx + 1, 3);
+  if (tz > 0) wear(idx - size, 3);
+  if (tz + 1 < size) wear(idx + size, 3);
   // Heavy traffic wears clear paths through saplings/woodland.
-  const prevF = eco.forest[idx]!;
+  const prevF = forest[idx]!;
   if (prevF > 0) {
     const nextF = Math.max(0, prevF - 24);
-    eco.forest[idx] = nextF;
-    if (prevF >= 40 && nextF < 40) eco.ecoVersion++;
+    forest[idx] = nextF;
+    if (forestBandChanged(prevF, nextF)) visible = true;
   }
-  if (prev < ROAD_THRESHOLD && next >= ROAD_THRESHOLD) eco.ecoVersion++;
+  if (visible) markEcoVisible(eco);
 }
 
 /** True when tile (tx, tz) has enough foot traffic to act as an established dirt road. */
@@ -157,6 +199,8 @@ export function timberMultiplier(world: WorldState, tx: number, tz: number): num
  * 1. Houses clear forest in their immediate yards; swamps, rivers and water clear forest on their tiles.
  * 2. Unused dirt roads slowly grass back over (-1 wear per step).
  * 3. Moist, open tiles next to mature trees slowly grow saplings into new woodland.
+ * 4. Visible changes (see `forestBandChanged`/`roadBandChanged`) are published via `ecoVersion` every
+ *    ECO_PUBLISH_PERIOD ticks.
  */
 export function stepEcology(world: WorldState, rng: () => number): void {
   const eco = world.ecology;
@@ -187,13 +231,15 @@ export function stepEcology(world: WorldState, rng: () => number): void {
       const idx = row + x;
       const water = isWaterTile(t, x, z);
       if (water) {
-        if (roads[idx]! > 0) { roads[idx] = 0; changed = true; }
+        if (roads[idx]! > 0) { if (roadBandChanged(roads[idx]!, 0)) changed = true; roads[idx] = 0; }
         if (forest[idx]! > 0) { forest[idx] = 0; changed = true; }
         continue;
       }
-      if (roads[idx]! > 0) {
-        roads[idx] = roads[idx]! - 1;
-        changed = true;
+      const road = roads[idx]!;
+      if (road > 0) {
+        // Unused roads grass back over by one unit per step; only band crossings are visible.
+        roads[idx] = road - 1;
+        if (roadBandChanged(road, road - 1)) changed = true;
       }
       if (flow[idx]! > 0) {
         if (forest[idx]! > 0) { forest[idx] = 0; changed = true; }
@@ -204,8 +250,10 @@ export function stepEcology(world: WorldState, rng: () => number): void {
       if (cur > 0 && cur < 255 && roads[idx]! < ROAD_THRESHOLD) {
         // Existing saplings mature faster on moist soil.
         const grow = Math.round(4 + moisture[idx]! * 8);
-        forest[idx] = Math.min(255, cur + grow);
-        changed = true;
+        const prevF = forest[idx]!;
+        const nextF = Math.min(255, cur + grow);
+        forest[idx] = nextF;
+        if (forestBandChanged(prevF, nextF)) changed = true;
       } else if (cur === 0 && roads[idx]! < 25) {
         // Check if adjacent to a mature grove for natural seed spread.
         const hasSeedSource =
@@ -228,5 +276,7 @@ export function stepEcology(world: WorldState, rng: () => number): void {
     }
   }
 
-  if (changed) eco.ecoVersion++;
+  // Coalesce visible changes and publish them on a fixed cadence: one bump per ECO_PUBLISH_PERIOD at most.
+  if (changed) markEcoVisible(eco);
+  if (world.tick % ECO_PUBLISH_PERIOD === 0 && eco.ecoPending !== false) bumpEcoVersion(eco);
 }

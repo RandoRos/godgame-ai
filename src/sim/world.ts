@@ -4,7 +4,6 @@ import { ECO_PERIOD, initEcology, stepEcology } from './ecology';
 import { emitEvent } from './events';
 import { PACING } from './pacing';
 import { addWalker, housePopulation, stepPeople } from './people';
-import { peekIndex } from './spatial';
 import { mulberry32 } from './terrain';
 import type { Terrain, TribeId, WorldState } from './types';
 
@@ -20,7 +19,7 @@ export const MAX_MANA = PACING.maxMana;
 export function createWorld(terrain: Terrain, seed = 1): WorldState {
   const world: WorldState = {
     tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
-    stances: ['settle', 'settle'], banners: [null, null], winner: null,
+    stances: ['settle', 'settle'], banners: [null, null], winner: null, bothTribesActive: false,
   };
   const rng = mulberry32(seed);
   const flat: Array<[number, number]> = [];
@@ -62,9 +61,8 @@ function tribeAlive(world: WorldState, tribe: TribeId): boolean {
  */
 export function tickWorld(world: WorldState, rng: () => number): void {
   world.tick++;
-  const ix = peekIndex(world);
-  if (!ix.bothTribesActive && tribeAlive(world, 0) && tribeAlive(world, 1)) {
-    ix.bothTribesActive = true;
+  if (!world.bothTribesActive && tribeAlive(world, 0) && tribeAlive(world, 1)) {
+    world.bothTribesActive = true;
   }
   applyQueuedActions(world, rng);
   stepPeople(world, rng);
@@ -76,7 +74,7 @@ export function tickWorld(world: WorldState, rng: () => number): void {
   for (const h of world.houses) world.mana[h.tribe] += MANA_PER_POP * housePopulation(h);
   if (world.mana[0] > MAX_MANA) world.mana[0] = MAX_MANA;
   if (world.mana[1] > MAX_MANA) world.mana[1] = MAX_MANA;
-  if (world.winner === null && ix.bothTribesActive) {
+  if (world.winner === null && world.bothTribesActive === true) {
     const a0 = tribeAlive(world, 0);
     const a1 = tribeAlive(world, 1);
     if (a0 && !a1) {

@@ -1,98 +1,68 @@
 # Rendering architecture
 
-`src/render/` draws a `WorldState` with three.js (WebGL 2). It reads sim state and never writes it.
-`createWorldView(container)` in `worldView.ts` is the only entry point that `main.ts` and the UI use.
+`src/render/` draws a `WorldState` with three.js r188 `WebGPURenderer` (native WebGPU, automatic WebGL2 fallback) and
+TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L85) is the only entry point
+that `main.ts`, the previews and the UI use.
+
+This page is the summary. Each module has its own page under [`docs/render/`](../render/):
+
+| Area | Files | Page |
+|---|---|---|
+| Renderer and backend | `worldView.ts`, `backend.ts` | [backend](../render/backend.md) |
+| Orchestration | `worldView.ts` | [world view](../render/world-view.md) |
+| Terrain | `terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`, `heightField.ts` | [terrain](../render/terrain.md) |
+| Ocean | `ocean.ts`, `oceanWaves.ts`, `oceanTextures.ts`, `water.ts` | [ocean](../render/ocean.md) |
+| Rivers | `rivers.ts`, `riverProps.ts` | [rivers](../render/rivers.md) |
+| Sky, sun, clouds, shadows | `envSky.ts`, `envLight.ts`, `shadowCache.ts`, `envClouds.ts` | [sky, light, shadows](../render/sky-light-shadows.md) |
+| Post | `postPipeline.ts` | [post pipeline](../render/post-pipeline.md) |
+| Houses, villagers, props | `models.ts`, `props.ts`, `propsKit.ts` | [models and props](../render/models-and-props.md) |
+| Vegetation | `vegetation.ts` | [vegetation](../render/vegetation.md) |
+| Chunked instancing | `instanceChunks.ts` | [instance chunks](../render/instance-chunks.md) |
+| VFX | `effects.ts` | [effects](../render/effects.md) |
+| Preview and perf | `preview.ts`, `previewMain.ts`, `perfHarness.ts` | [perf harness](../render/perf-harness.md) |
+| Settings | `settings.ts` | [settings and presets](../render/settings.md) |
 
 ## Frame structure
 
-`WorldView.update(world)` runs once per frame and syncs render state with the sim:
-
-- **Terrain** (`terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`): each tile is a bicubic
-  Hermite patch, terraced into cliffs, and sampled 10x10 per tile (`TERRAIN_SUB`) into one shared
-  vertex buffer. A height edit rebuilds only the changed rows. `groundY` evaluates the same
-  triangles, so entities stand exactly on the drawn surface.
-- **Vegetation** (`vegetation.ts`): deterministic scatter, rebuilt only when heights, houses,
-  swamps or the density setting change. Wind sway runs in the vertex shader.
-- **Entities** (`models.ts`, `props.ts`, `propsKit.ts`): five house tiers per tribe, villagers,
-  and settlement props (fields, pens, mills, animals). Houses and static props are rebuilt only
-  when houses or terrain change; walkers and animals are refilled every frame.
-- **Environment** (`envSky.ts`, `envLight.ts`, `envClouds.ts`, `water.ts`): Preetham sky with a
-  PMREM bake for image-based lighting (re-baked only when the sun turns more than 2 degrees, at most
-  every 0.5 s), sun plus hemisphere light, a cloud layer, and the ocean (owned by the ocean module).
+`WorldView.update(world, events)` runs once per frame. With the drained sim events it rebuilds only what changed:
+terrain rows after `tileEdited` or an earthquake/flood, house and prop layout after house events, the swamp mesh after swamp
+events, banners after banner/stance events. Vegetation and the ground splat also watch `ecology.hydroVersion` and `ecoVersion`
+(the sim bumps `ecoVersion` at most every 6 s for slow ecology, see [ecology](../sim/ecology.md#publishing-cadence)); vegetation
+re-scatters only dirty 16×16-tile chunks within ~1 ms per frame. Rivers rebuild on `hydroVersion` or when roads/houses near
+water change ([rivers](../render/rivers.md)).
+Walkers and animals are refilled every frame. Without events (the render preview) it hashes and diffs state instead.
 
 `WorldView.render()` then:
 
-1. Picks a terrain LOD per chunk and toggles the near/far/hidden state of every instanced chunk
-   for the current camera.
-2. Re-renders the shadow map only if something that casts shadows changed.
-3. Lets the ocean render its planar reflection.
-4. Renders the post chain, or renders straight to the screen when no post effect is on.
+1. picks a terrain LOD per 8×8-tile chunk (2 px error target) and near/far/hidden per instance chunk,
+2. updates sky/IBL (re-baked only when the sun turns more than 2° and at most every 0.5 s), water and cloud uniforms,
+3. renders the ocean's planar reflection with forced coarse LODs, if reflections are on,
+4. renders through the TSL post pipeline (scene MRT → TRAA → GTAO → contact and cloud shadows → bloom → grade and god rays →
+   AgX + sRGB), or straight to the canvas when no post effect is enabled.
 
-Post chain (`postPipeline.ts`):
-`RenderPass -> AO + cloud shadows (half-res AO) -> Unreal bloom (quarter-res mips) -> grade + god rays + tone map + sRGB (one pass) -> SMAA`.
-A disabled effect's pass is switched off (`pass.enabled = false`). If AO, bloom, cloud shadows,
-god rays and SMAA are all off and saturation is 1, the composer is skipped and the scene renders
-straight to the MSAA default framebuffer.
+Shadows come from a 3-cascade `CSMShadowNode` on the sun ([sky, light, shadows](../render/sky-light-shadows.md)). Cascade maps
+are cached and re-rendered only when the view leaves a 15% margin, the sun turns, or static casters change
+([shadow cache](../render/sky-light-shadows.md#shadow-cache)).
 
-## Settings
+## Performance techniques still in the code
 
-`RenderSettings` (`settings.ts`, contract owned by the orchestrator) is applied with
-`view.applySettings(partial)` and read back with `view.getSettings()`. `setQuality('low' | 'high')`
-applies `PRESETS.low` / `PRESETS.high`. Every field takes effect immediately:
+- **Chunked terrain with LOD**: per-chunk index buffers for strides 1, 2, 5, 10 with crack-free curtains; flat tiles drawn as one quad.
+- **Chunked instancing**: `ChunkedInstances` per kind with frustum culling, distance LOD and draw-distance culling.
+- **BatchedMesh props**: static settlement props in three `BatchedMesh` buckets.
+- **Far LODs** for houses (40 units), villagers (18), trees and bushes (26); grass hidden beyond 34.
+- **Coarse reflection pass**: terrain LOD 2, far houses and trees, small objects culled by name prefix.
+- **Lazy post**: the pipeline is built only when needed, and GTAO, bloom and TRAA leave the node graph when off.
+- **Shadow cache**: cascade maps are reused across frames; at most one stale cascade refresh per frame.
+- **Incremental vegetation**: per-chunk re-scatter from per-tile input signatures, ~1 ms per frame budget.
+- **Gated rebuilds**: rivers ignore ecology changes away from water; the ground splat rewrites only changed channels.
 
-| Field | Effect |
-|---|---|
-| `renderScale` | pixel ratio = min(devicePixelRatio, 2) x renderScale; resizes composer, AO, bloom and ocean targets |
-| `shadows`, `shadowMapSize` | `sun.castShadow` (three recompiles the shaders), map size and filter radius |
-| `ao`, `aoIntensity` | AO sub-passes on/off; intensity scales the AO term |
-| `bloom`, `bloomStrength` | bloom pass on/off; 0.35 (the default) maps to the tuned UnrealBloom strength 0.18 |
-| `godRays`, `cloudShadows`, `clouds`, `antialias`, `saturation` | grade uniform, cloud-shadow composite, cloud layer visibility, SMAA pass, grade saturation |
-| `vegetationDensity` | re-scatter: below 1 keeps a stable hash-selected subset; above 1 adds extra grass tufts and bushes |
-| `grass`, `props` | grass tufts and flowers; fields, animals, pens, mills and other settlement props |
-| `fogDensity`, `exposure` | FogExp2 density multiplier; `renderer.toneMappingExposure` |
-| `sunAzimuth`, `sunElevation` | sun position; sky, IBL and fog follow through the throttled re-bake |
-| ocean fields | forwarded to the ocean's `applySettings` if it has one, otherwise `setReflections` |
+## Historical performance notes (WebGL renderer)
 
-In the direct-render path (no post), `antialias: false` still gets the default framebuffer's MSAA,
-because the WebGL context is created with `antialias: true`.
+The measurements below were taken before the WebGPU/TSL migration, when the renderer was `WebGLRenderer` with
+`EffectComposer`, SMAA and a single 4096 shadow map. They are kept for context. The current perf harness is described in
+[perf harness](../render/perf-harness.md); it no longer collects per-pass GPU timings.
 
-## Performance techniques
-
-- **Chunked terrain with LOD** (`terrainMesh.ts`). The terrain is split into 8x8-tile chunk meshes
-  that share the vertex buffer. Each chunk has its own index buffer that holds four LODs (vertex
-  strides 1, 2, 5, 10) back to back, and `drawRange` selects one. Each chunk stores a per-LOD
-  geometric error (distance to the coarse surface along its normal). Each frame the coarsest LOD
-  whose projected error is at most 2 px is chosen, with 20% hysteresis. Coarse chunks add
-  double-sided vertical "curtain" fans along their border through every full-resolution edge
-  vertex, so there are no cracks whatever LOD the neighbour uses. Flat tiles (four equal corners)
-  are exactly planar and always drawn as a single quad. In the perf scene that alone cuts the
-  terrain from 819k to 474k triangles. Chunks are frustum culled with per-chunk bounds, sorted
-  front to back for early-z, and the rebuild after a height edit stays incremental.
-- **Chunked instancing** (`instanceChunks.ts`). Vegetation, houses, props, walkers and animals are
-  split into 16- or 32-tile chunks, one `InstancedMesh` per chunk with a bounding sphere around its
-  instances, so three's frustum culling works. Before, one map-wide `InstancedMesh` per kind had
-  `frustumCulled = false`. Per chunk:
-  - a low-poly variant takes over beyond a distance (trees and bushes beyond 26 units, villagers
-    beyond 18); the variant shares the instance buffers, so switching costs nothing;
-  - grass is hidden beyond 34 units and walkers and animals beyond 160 and 120 units.
-  Only the used prefix of each instance buffer is uploaded (`addUpdateRange`). Houses used to
-  re-upload every slot of all ten house buffers every frame. They now upload only when a house
-  or the terrain changes.
-- **Cached shadow map.** `shadowMap.autoUpdate = false`. The map re-renders only when the sun turns
-  more than 0.25 degrees, the shadow frustum or map size changes, terrain heights change, a static
-  caster layer is rebuilt, or a terrain/instance chunk switches LOD. The shadow frustum stays
-  fitted to the whole map (`envLight.ts`) so that it stays cacheable; a camera-fitted frustum
-  would change every frame. Grass, walkers, animals and windmill sails don't cast: they are small,
-  and the moving ones would force a re-render every frame. Fields didn't cast before either.
-- **Terrain shader branching** (`terrainLook.ts`). The rock/strata layer (3 triplanar samples and
-  about 15 noise calls) and the dirt layer are evaluated only where their weight is above 0.001.
-  The blend function returns 0 below that weight, so the output is unchanged (screenshot diff
-  0.12/255 mean).
-- **Post.** Grade, god rays, tone mapping and sRGB conversion run in one full-screen pass (the grade
-  is spliced into three's `OutputPass`). Bloom starts its mip chain at quarter resolution. AO was
-  already half resolution and god rays are analytic in the grade pass, so neither needed more work.
-
-## Measuring
+### Measuring (old harness)
 
 `preview.html?perf=1` (four villages, 60 houses, 240 walkers) exposes `window.__perf`
 (`perfHarness.ts`). The harness wraps `renderer.render` and the shadow-map pass from outside, so
@@ -115,7 +85,7 @@ reliable. The rAF interval is capped at 16.7 ms by vsync. Other agents shared th
 these runs, so absolute numbers drifted by up to about 25% between runs. Before and after were
 always measured back to back for each scenario; trust the ratios more than the absolute values.
 
-## Measured before/after
+### Measured before/after
 
 Apple M3 Pro, Chrome (headless, agent-browser), 1920x1080, devicePixelRatio 1, `preview.html?perf=1`.
 "before" is commit `57b4ade` with the same harness copied in. GPU-bound ms/frame is the
@@ -152,7 +122,7 @@ more there. That case was not measured.
 CPU went up from about 1 to about 2.5 ms per frame because there are more draw calls (chunks).
 That fits the budget easily, and the main remaining CPU lever is listed below.
 
-## Not done / next steps
+### Next steps listed at the time
 
 - Per-tile terrain LOD. Chunk LOD rarely coarsens on a 64-tile map: the terraced cliffs have
   about 0.13 units of error at stride 2, so most chunks stay at full resolution. Per-tile strides
@@ -162,21 +132,6 @@ That fits the budget easily, and the main remaining CPU lever is listed below.
 - The ocean reflection pass (owned by the ocean module) re-renders the whole scene at reflection
   resolution. A layer mask for small objects (grass, walkers, props) would make it cheaper.
 
-## What a WebGPU migration would buy
+### What a WebGPU migration would buy (written before the migration)
 
-three's `WebGPURenderer` with TSL node materials (WebGL 2 fallback built in):
-
-- **Compute shaders**: scatter vegetation, cull instances per instance against the frustum and
-  distance, and pick LOD on the GPU, writing an indirect draw buffer. That removes the CPU
-  bucketing and most draw calls, and culling becomes per instance instead of per chunk.
-- **Indirect and multi-draw**: one draw per material for all chunks and LODs, so CPU cost no
-  longer grows with chunk count.
-- **GPU terrain**: tessellate or displace terrain from a height texture in a compute pass. Edits
-  become a texture update, and LOD becomes continuous (no index rebuilds, no curtains).
-- **Real timestamp queries** (`timestamp-query`) for trustworthy per-pass GPU timings instead of
-  the broken WebGL timer extension on Metal.
-- **TSL post**: three's node-based GTAO, bloom and TRAA/FXAA (only TSL ships GTAO in r188), fused
-  into fewer passes, plus storage textures for an FFT ocean or particle systems.
-- **Costs**: every custom `onBeforeCompile` patch (terrain splat, wind, entity material, sky,
-  water) has to be rewritten in TSL, EffectComposer passes become node post-processing, and
-  testing needs a WebGPU-capable browser (`agent-browser --webgpu`).
+See [webgpu-migration.md](webgpu-migration.md) for what has been done since.

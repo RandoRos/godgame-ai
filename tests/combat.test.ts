@@ -112,6 +112,41 @@ describe('stances, banners & input', () => {
     expect(applyAction(w, { kind: 'placeBanner', tribe: 0, x: 8, z: 8 }, rng)).toBe(false);
   });
 
+  it('applies an order (placeBanner + setStance) atomically: a water target changes neither', () => {
+    // Left half land (height 1), right half sea (height -1).
+    const t = fakeTerrain(16, (x) => (x <= 7 ? 1 : -1));
+    const w = mkWorld(t);
+    const rng = mulberry32(1);
+    const water = { tile: { x: 12, z: 8 } };
+    const mode = { kind: 'order' as const, stance: 'attack' as const };
+    const pick = { vertex: water.tile, tile: water.tile, point: { x: 12.5, z: 8.5 } };
+    for (const a of actionsFor(mode, pick)) queueAction(w, a);
+    tickWorld(w, rng);
+    expect(w.stances[0]).toBe('settle');
+    expect(w.banners[0]).toBeNull();
+    expect(drainEvents(w).some((e) => e.kind === 'stanceChanged' || e.kind === 'bannerPlaced')).toBe(false);
+
+    // Same pair queued stance-first is also atomic.
+    queueAction(w, { kind: 'setStance', tribe: 0, stance: 'gather' });
+    queueAction(w, { kind: 'placeBanner', tribe: 0, x: 12, z: 8 });
+    tickWorld(w, rng);
+    expect(w.stances[0]).toBe('settle');
+    expect(w.banners[0]).toBeNull();
+
+    // A valid land target applies both, in FIFO event order.
+    for (const a of actionsFor(mode, { ...pick, tile: { x: 3, z: 8 } })) queueAction(w, a);
+    tickWorld(w, rng);
+    expect(w.stances[0]).toBe('attack');
+    expect(w.banners[0]).toEqual({ x: 3, z: 8 });
+    const kinds = drainEvents(w).map((e) => e.kind).filter((k) => k === 'bannerPlaced' || k === 'stanceChanged');
+    expect(kinds).toEqual(['bannerPlaced', 'stanceChanged']);
+
+    // A lone setStance (no banner in the pair) still applies.
+    queueAction(w, { kind: 'setStance', tribe: 0, stance: 'gather' });
+    tickWorld(w, rng);
+    expect(w.stances[0]).toBe('gather');
+  });
+
   it('decideInputMode and actionsFor emit both placeBanner and setStance for RTS click orders', () => {
     const mode = decideInputMode({ button: 0, shiftKey: false, ctrlKey: false }, null, 'raise', 'attack');
     expect(mode).toEqual({ kind: 'order', stance: 'attack' });

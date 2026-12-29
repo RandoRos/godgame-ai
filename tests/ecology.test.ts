@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { flat } from './helpers/fakeTerrain';
 import {
+  ECO_PERIOD, ECO_PUBLISH_PERIOD, ROAD_THRESHOLD, bumpEcoVersion, createEmptyEcology, forestBandChanged, roadBandChanged,
   applyAction, createTerrain, createWorld, fertilityMultiplier, isRiverTile, isRoadTile,
   mulberry32, recomputeHydrology, recordRoadStep, stepEcology, tickWorld, timberMultiplier,
   housePopulation,
@@ -116,4 +118,81 @@ describe('hydrology & ecology simulation', () => {
     };
     expect(run()).toEqual(run());
   });
+});
+
+/** FNV-1a over byte arrays, chained. */
+const fnv = (h: number, a: Uint8Array) => {
+  for (let i = 0; i < a.length; i++) h = Math.imul(h ^ a[i]!, 16777619) >>> 0;
+  return h;
+};
+
+describe('ecoVersion bumps only on visible changes', () => {
+  it('classifies forest and road band crossings', () => {
+    expect(forestBandChanged(40, 44)).toBe(false); // same band (40 >> 5 === 44 >> 5)
+    expect(forestBandChanged(60, 64)).toBe(true); // band 1 -> 2
+    expect(forestBandChanged(0, 5)).toBe(true); // sapling appears
+    expect(forestBandChanged(5, 0)).toBe(true); // cleared
+    expect(roadBandChanged(100, 99)).toBe(false);
+    expect(roadBandChanged(96, 95)).toBe(true);
+    expect(roadBandChanged(ROAD_THRESHOLD, ROAD_THRESHOLD - 1)).toBe(true); // threshold inside band 1
+    expect(roadBandChanged(3, 6)).toBe(false);
+  });
+
+  it('ignores in-band decay and publishes band crossings on the ECO_PUBLISH_PERIOD cadence', () => {
+    expect(ECO_PUBLISH_PERIOD % ECO_PERIOD).toBe(0);
+    const t = flat(8);
+    const w = createWorld(t, 1);
+    w.walkers = [];
+    const eco = createEmptyEcology(8);
+    w.ecology = eco;
+    bumpEcoVersion(eco); // publish: nothing pending
+    const v0 = eco.ecoVersion;
+    const idx = 3 * 8 + 3;
+    const rng = mulberry32(1);
+
+    eco.roads[idx] = 100;
+    w.tick = ECO_PUBLISH_PERIOD;
+    stepEcology(w, rng); // 100 -> 99: same band, publish tick, nothing visible
+    expect(eco.roads[idx]).toBe(99);
+    expect(eco.ecoVersion).toBe(v0);
+
+    eco.roads[idx] = 96;
+    w.tick = ECO_PUBLISH_PERIOD + ECO_PERIOD;
+    stepEcology(w, rng); // 96 -> 95: band crossing, but not a publish tick
+    expect(eco.ecoVersion).toBe(v0);
+    w.tick = 2 * ECO_PUBLISH_PERIOD;
+    stepEcology(w, rng);
+    expect(eco.ecoVersion).toBe(v0 + 1);
+
+    // Foot traffic that crosses ROAD_THRESHOLD is pending until the next publish tick.
+    recordRoadStep(w, 5, 5);
+    recordRoadStep(w, 5, 5);
+    recordRoadStep(w, 5, 5);
+    expect(isRoadTile(w, 5, 5)).toBe(true);
+    expect(eco.ecoVersion).toBe(v0 + 1);
+    w.tick = 3 * ECO_PUBLISH_PERIOD;
+    stepEcology(w, rng);
+    expect(eco.ecoVersion).toBe(v0 + 2);
+  });
+
+  it('bumps far less over a 10-minute game while forest/roads stay byte-identical', () => {
+    // Default game (main.ts): createTerrain(), createWorld(terrain) with seed 1, tick rng mulberry32(12345).
+    const w = createWorld(createTerrain(), 1);
+    const rng = mulberry32(12345);
+    const eco = w.ecology!;
+    const v0 = eco.ecoVersion;
+    let edits = 0;
+    for (let i = 0; i < 6000; i++) {
+      tickWorld(w, rng);
+      for (const e of w.events) if (e.kind === 'tileEdited') edits++;
+      w.events.length = 0;
+    }
+    const bumps = eco.ecoVersion - v0;
+    // Before this change: 442 bumps. Now: at most one per ECO_PUBLISH_PERIOD (100 in 6000 ticks at 60)
+    // plus immediate bumps when a terrain edit clears a tree.
+    expect(bumps).toBeLessThanOrEqual(6000 / ECO_PUBLISH_PERIOD + edits);
+    expect(bumps).toBeLessThan(442 / 3);
+    // Hash of forest + roads after 6000 ticks, computed with the pre-change code (9f45868).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('260ebf9d');
+  }, 60000);
 });

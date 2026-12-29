@@ -1,5 +1,5 @@
 // Player/AI action queue. Actions are queued by UI or AI and applied only inside tickWorld.
-import { clearForestAround } from './ecology';
+import { bumpEcoVersion, clearForestAround } from './ecology';
 import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
 import { castPower } from './powers';
@@ -11,6 +11,29 @@ const VALID_STANCES: ReadonlySet<TribeStance> = new Set(['settle', 'gather', 'at
 /** Append an action to the world's FIFO queue. It takes effect at the start of the next tickWorld. */
 export function queueAction(world: WorldState, action: PlayerAction): void {
   world.actions.push(action);
+}
+
+type BannerAction = Extract<PlayerAction, { kind: 'placeBanner' }>;
+
+/** True when a banner may be placed: valid tribe, integer on-grid tile, not water. */
+function bannerTargetValid(world: WorldState, a: BannerAction): boolean {
+  const { tribe, x, z } = a;
+  if (tribe !== 0 && tribe !== 1) return false;
+  if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= world.terrain.size || z >= world.terrain.size) {
+    return false;
+  }
+  return !isWaterTile(world.terrain, x, z);
+}
+
+/**
+ * An RTS order is a placeBanner and a setStance for the same tribe queued back to back (either order).
+ * Returns the banner half when `a` and `b` form such a pair.
+ */
+function orderBanner(a: PlayerAction, b: PlayerAction | undefined): BannerAction | null {
+  if (!b) return null;
+  if (a.kind === 'placeBanner' && b.kind === 'setStance' && a.tribe === b.tribe) return a;
+  if (a.kind === 'setStance' && b.kind === 'placeBanner' && a.tribe === b.tribe) return b;
+  return null;
 }
 
 function applyActionInternal(world: WorldState, action: PlayerAction, rng: () => number, deferHydro: boolean): { ok: boolean; hydroDirty: boolean } {
@@ -30,7 +53,7 @@ function applyActionInternal(world: WorldState, action: PlayerAction, rng: () =>
       if (changed) {
         emitEvent(world, { kind: 'tileEdited', tick: world.tick, tribe: action.tribe, op: action.kind, x, z });
         if (world.ecology) {
-          if (clearForestAround(world.ecology, x, z, 0)) world.ecology.ecoVersion++;
+          if (clearForestAround(world.ecology, x, z, 0)) bumpEcoVersion(world.ecology);
           if (!deferHydro) recomputeHydrology(world, true);
         }
       }
@@ -51,11 +74,7 @@ function applyActionInternal(world: WorldState, action: PlayerAction, rng: () =>
     }
     case 'placeBanner': {
       const { tribe, x, z } = action;
-      if (tribe !== 0 && tribe !== 1) return { ok: false, hydroDirty: false };
-      if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= world.terrain.size || z >= world.terrain.size) {
-        return { ok: false, hydroDirty: false };
-      }
-      if (isWaterTile(world.terrain, x, z)) return { ok: false, hydroDirty: false };
+      if (!bannerTargetValid(world, action)) return { ok: false, hydroDirty: false };
       world.banners[tribe] = { x, z };
       emitEvent(world, { kind: 'bannerPlaced', tick: world.tick, tribe, x, z });
       return { ok: true, hydroDirty: false };
@@ -83,13 +102,26 @@ export function applyAction(world: WorldState, action: PlayerAction, rng: () => 
   return applyActionInternal(world, action, rng, false).ok;
 }
 
-/** Drain the queue FIFO, applying each action. Actions queued while draining wait for the next tick. */
+/**
+ * Drain the queue FIFO, applying each action. Actions queued while draining wait for the next tick.
+ * An order (adjacent placeBanner + setStance for one tribe, see `orderBanner`) is atomic: if the banner
+ * target is invalid (e.g. water), neither the banner nor the stance changes.
+ */
 export function applyQueuedActions(world: WorldState, rng: () => number): void {
   if (world.actions.length === 0) return;
   const pending = world.actions;
   world.actions = [];
   let hydroDirty = false;
-  for (const a of pending) {
+  for (let i = 0; i < pending.length; i++) {
+    const a = pending[i]!;
+    const banner = orderBanner(a, pending[i + 1]);
+    if (banner) {
+      const b = pending[++i]!;
+      if (!bannerTargetValid(world, banner)) continue;
+      applyActionInternal(world, a, rng, true); // keep FIFO order (and event order) within the pair
+      applyActionInternal(world, b, rng, true);
+      continue;
+    }
     if (applyActionInternal(world, a, rng, true).hydroDirty) hydroDirty = true;
   }
   if (hydroDirty && world.ecology) recomputeHydrology(world, true);
