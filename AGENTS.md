@@ -32,7 +32,7 @@ Hard rules:
 - No new dependencies without the user's approval.
 
 ## Art direction
-Target: `docs/art/reference-target.jpg`. Stylized-realistic premium fantasy god game, high detail, warm sunlight.
+Targets: `docs/art/reference-target.jpg` and `docs/art/reference-target-2.jpg` (the second is the closer in-game view and the current priority). Stylized-realistic premium fantasy god game, high detail, warm sunlight.
 - Terrain keeps the Populous terraced look, but each height step reads as a cliff with layered rock and earth strata, topped by lush grass with a soft grass lip. Sandy beaches, rocks in the surf.
 - Water: clear turquoise shallows, deep teal-blue sea, white surf foam along coasts, soft clouds and haze.
 - Buildings: dense medieval villages (thatched and timber-framed cottages, stone houses, red or blue roofs by tribe, castles with banners), fences, fields, animals, trees.
