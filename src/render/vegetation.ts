@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { surfaceHeight } from './terrainMesh';
+import { layoutSettlements, isClaimed } from './props';
 
 /**
  * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
@@ -89,15 +90,22 @@ const lin = (hex: string): THREE.Color => new THREE.Color(hex);
  * Lumpy foliage blob: displaced icosphere whose normals blend toward the canopy centre,
  * which gives soft, stylized volume shading instead of faceted leaves.
  */
-function blob(r: number, at: THREE.Vector3, canopyC: THREE.Vector3, seed: number, sy = 1): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(r, 1);
+function blob(r: number, at: THREE.Vector3, canopyC: THREE.Vector3, seed: number, sy = 1, detail = 2): THREE.BufferGeometry {
+  // Indexed sphere so the displacement and normals are smooth (rounded, painterly canopy volumes).
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(r, detail);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
   const pos = g.getAttribute('position');
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
-    const d = 0.78 + 0.4 * hash3(v.x + seed, v.y, v.z);
+    const n = v.clone().normalize();
+    // Low-frequency lumps (leaf clusters) rather than per-vertex noise.
+    const d = 0.86 + 0.2 * Math.sin(n.x * 5.1 + seed) * Math.sin(n.y * 4.3 + seed * 0.7) * Math.sin(n.z * 4.7 + seed * 1.3) + 0.06 * hash3(n.x + seed, n.y, n.z);
     v.multiplyScalar(d);
     v.y *= sy;
+    if (v.y < -r * 0.45) v.y = -r * 0.45 + (v.y + r * 0.45) * 0.35; // flatter underside
     pos.setXYZ(i, v.x + at.x, v.y + at.y, v.z + at.z);
   }
   g.computeVertexNormals();
@@ -107,8 +115,8 @@ function blob(r: number, at: THREE.Vector3, canopyC: THREE.Vector3, seed: number
     v.fromBufferAttribute(pos, i);
     n.fromBufferAttribute(nrm, i);
     radial.copy(v).sub(canopyC).normalize();
-    n.lerp(radial, 0.7).normalize();
-    n.y += 0.35; // bias up: brighter, softer canopies
+    n.lerp(radial, 0.45).normalize();
+    n.y += 0.2; // bias up: brighter, softer canopies
     n.normalize();
     nrm.setXYZ(i, n.x, n.y, n.z);
   }
@@ -119,8 +127,9 @@ function leafColor(dark: THREE.Color, mid: THREE.Color, light: THREE.Color, yLo:
   return (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color): void => {
     const t = sstep(yLo, yHi, p.y);
     const up = Math.max(0, n.y);
-    out.copy(dark).lerp(mid, t).lerp(light, up * up * t * 0.8);
-    const j = (hash3(p.x * 3, p.y * 3, p.z * 3) - 0.5) * 0.18;
+    const side = Math.max(0, Math.hypot(n.x, n.z));
+    out.copy(dark).lerp(mid, t * 0.8 + side * 0.25).lerp(light, up * up * (0.35 + 0.65 * t));
+    const j = (vnoise(p.x * 30 + 7, p.z * 30 + p.y * 20, 5) - 0.5) * 0.22;
     out.multiplyScalar(1 + j);
   };
 }
@@ -131,18 +140,19 @@ function trunkColor(base: THREE.Color) {
   };
 }
 
-/** Spruce: tapering trunk and five jagged, slightly rotated cone tiers. ~0.95 tall. */
+/** Spruce: tapering trunk and six jagged, slightly rotated dark cone tiers. ~1.3 tall. */
 function conifer(): THREE.BufferGeometry {
-  const H = 0.95;
+  const H = 1.3;
   const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.018, 0.032, 0.32, 7);
-  trunk.translate(0, 0.16, 0);
-  parts.push(finish(trunk, trunkColor(lin('#5a3c26')), (p) => (p.y / H) * 0.3));
-  const dark = lin('#284a30'), mid = lin('#3f7242'), light = lin('#7aa45a');
-  for (let i = 0; i < 5; i++) {
-    const r = 0.25 * (1 - i * 0.17);
-    const h = 0.3 * (1 - i * 0.07);
-    const y = 0.14 + i * 0.145;
+  const trunk = new THREE.CylinderGeometry(0.022, 0.04, 0.36, 7);
+  trunk.translate(0, 0.18, 0);
+  parts.push(finish(trunk, trunkColor(lin('#4a3020')), (p) => (p.y / H) * 0.3));
+  const dark = lin('#132a18'), mid = lin('#24492a'), light = lin('#4f7c40');
+  const TIERS = 6;
+  for (let i = 0; i < TIERS; i++) {
+    const r = 0.29 * (1 - i * 0.145);
+    const h = 0.33 * (1 - i * 0.07);
+    const y = 0.15 + i * 0.165;
     const cone = new THREE.ConeGeometry(r, h, 11, 2, true);
     const pos = cone.getAttribute('position');
     for (let k = 0; k < pos.count; k++) {
@@ -168,7 +178,7 @@ function conifer(): THREE.BufferGeometry {
     }
     const cone2 = finish(cone, (p, nn, out) => {
       const rr = Math.hypot(p.x, p.z) / r; // 0 at the axis, 1 at the rim
-      out.copy(dark).lerp(mid, Math.min(1, rr * 1.1)).lerp(light, sstep(0.7, 1.05, rr) * 0.6 + (i / 5) * 0.2);
+      out.copy(dark).lerp(mid, Math.min(1, rr * 1.1)).lerp(light, sstep(0.75, 1.05, rr) * 0.5 * Math.max(0, nn.y) + (i / TIERS) * 0.15);
       out.multiplyScalar(0.9 + 0.2 * hash3(p.x * 5, p.y * 5, p.z * 5) + Math.max(0, nn.y) * 0.05);
     }, (p) => Math.min(1, p.y / H));
     parts.push(cone2);
@@ -176,30 +186,34 @@ function conifer(): THREE.BufferGeometry {
   return merge(parts);
 }
 
-/** Oak: leaning trunk with branches and a lumpy canopy of 7 blobs. ~0.85 tall. */
+/** Broadleaf (oak): stout trunk with branches and a big rounded canopy of clustered clumps. ~1.15 tall. */
 function oak(): THREE.BufferGeometry {
-  const H = 0.85;
+  const H = 1.15;
   const parts: THREE.BufferGeometry[] = [];
-  const bark = lin('#5b4130');
-  const trunk = new THREE.CylinderGeometry(0.026, 0.045, 0.4, 8, 3);
-  trunk.translate(0, 0.2, 0);
+  const bark = lin('#4e3626');
+  const trunk = new THREE.CylinderGeometry(0.036, 0.062, 0.52, 8, 3);
+  trunk.translate(0, 0.26, 0);
   parts.push(finish(trunk, trunkColor(bark), (p) => (p.y / H) * 0.4));
-  for (let i = 0; i < 3; i++) {
-    const br = new THREE.CylinderGeometry(0.01, 0.017, 0.18, 5);
-    br.translate(0, 0.09, 0);
-    br.rotateZ(0.8);
-    br.rotateY(i * 2.1 + 0.4);
-    br.translate(0, 0.28 + i * 0.04, 0);
+  // Root flare.
+  const flare = new THREE.CylinderGeometry(0.06, 0.09, 0.05, 8);
+  flare.translate(0, 0.025, 0);
+  parts.push(finish(flare, trunkColor(bark), () => 0));
+  for (let i = 0; i < 4; i++) {
+    const br = new THREE.CylinderGeometry(0.012, 0.022, 0.24, 5);
+    br.translate(0, 0.12, 0);
+    br.rotateZ(0.75);
+    br.rotateY(i * 1.7 + 0.4);
+    br.translate(0, 0.36 + i * 0.04, 0);
     parts.push(finish(br, trunkColor(bark), (p) => (p.y / H) * 0.6));
   }
-  const cc = new THREE.Vector3(0, 0.56, 0);
-  const leafC = leafColor(lin('#3a5f25'), lin('#5f9638'), lin('#a8cc5c'), 0.38, 0.8);
+  const cc = new THREE.Vector3(0, 0.76, 0);
+  const leafC = leafColor(lin('#1a3a14'), lin('#376c20'), lin('#7aac3c'), 0.5, 1.12);
   const spots: [number, number, number, number][] = [
-    [0, 0.66, 0, 0.17], [0.15, 0.55, 0.04, 0.14], [-0.14, 0.56, 0.06, 0.14], [0.03, 0.54, 0.15, 0.13],
-    [-0.02, 0.55, -0.15, 0.14], [0.1, 0.45, -0.08, 0.11], [-0.1, 0.46, -0.06, 0.11],
+    [0, 0.9, 0, 0.24], [0.21, 0.76, 0.05, 0.19], [-0.2, 0.78, 0.08, 0.19], [0.05, 0.74, 0.21, 0.18],
+    [-0.04, 0.76, -0.21, 0.19], [0.15, 0.62, -0.13, 0.15], [-0.15, 0.62, -0.1, 0.15], [0.1, 1.04, 0.06, 0.14],
   ];
   spots.forEach(([x, y, z, r], i) => {
-    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 3.1), leafC, (p) => Math.min(1, p.y / H)));
+    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 3.1, 0.92, r > 0.17 ? 2 : 1), leafC, (p) => Math.min(1, p.y / H)));
   });
   return merge(parts);
 }
@@ -216,12 +230,12 @@ function birch(): THREE.BufferGeometry {
     out.copy(pale).lerp(mark, m > 0.78 ? 0.85 : 0);
   }, (p) => (p.y / H) * 0.5));
   const cc = new THREE.Vector3(0, 0.68, 0);
-  const leafC = leafColor(lin('#4c6e28'), lin('#80b040'), lin('#c4dc6a'), 0.45, 0.95);
+  const leafC = leafColor(lin('#355a1e'), lin('#66a036'), lin('#b4d462'), 0.45, 0.95);
   const spots: [number, number, number, number][] = [
     [0, 0.82, 0, 0.11], [0.07, 0.68, 0.03, 0.1], [-0.07, 0.66, -0.02, 0.1], [0.01, 0.56, 0.06, 0.09], [-0.02, 0.6, -0.07, 0.09],
   ];
   spots.forEach(([x, y, z, r], i) => {
-    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, 1.35), leafC, (p) => Math.min(1, p.y / H)));
+    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, 1.35, 1), leafC, (p) => Math.min(1, p.y / H)));
   });
   return merge(parts);
 }
@@ -230,9 +244,9 @@ function birch(): THREE.BufferGeometry {
 function bush(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const cc = new THREE.Vector3(0, 0.05, 0);
-  const leafC = leafColor(lin('#335a22'), lin('#558a34'), lin('#94b850'), 0.0, 0.16);
+  const leafC = leafColor(lin('#22441a'), lin('#3f7428'), lin('#86b448'), 0.0, 0.18);
   const spots: [number, number, number, number][] = [[0, 0.07, 0, 0.085], [0.07, 0.05, 0.03, 0.068], [-0.05, 0.05, -0.04, 0.066]];
-  spots.forEach(([x, y, z, r], i) => parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 7.7 + 9, 0.85), leafC, (p) => Math.min(1, p.y / 0.16) * 0.6)));
+  spots.forEach(([x, y, z, r], i) => parts.push(finish(blob(r * 1.35, new THREE.Vector3(x * 1.35, y * 1.2, z * 1.35), cc, i * 7.7 + 9, 0.85, 1), leafC, (p) => Math.min(1, p.y / 0.16) * 0.6)));
   const petal = lin('#f2eee4'), pink = lin('#e89ab8');
   for (let i = 0; i < 5; i++) {
     const a = i * 2.4, rr = 0.06 + (i % 3) * 0.015;
@@ -266,7 +280,7 @@ function rock(): THREE.BufferGeometry {
 /** Grass tuft: tapered, curved blades; normals point up so tufts shade like the ground below. */
 function tuft(flowers: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const base = lin('#2f5a1e'), tip = lin('#a6c860');
+  const base = lin('#3d6a22'), tip = lin('#b4d468');
   const BL = 9;
   for (let i = 0; i < BL; i++) {
     const a = (i / BL) * Math.PI * 2 + hash3(i, 1, 2) * 0.7;
@@ -384,7 +398,10 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
   const swamp = new Uint8Array(size * size);
   for (const s of world.swamps) if (s.x >= 0 && s.z >= 0 && s.x < size && s.z < size) swamp[s.z * size + s.x] = 1;
 
+  // Settlement props (fields, pens, wells...) and house cores claim their ground.
+  const layout = layoutSettlements(world);
   const clear = (px: number, pz: number, big: boolean): boolean => {
+    if (isClaimed(layout, px, pz, big ? 0.3 : 0.05)) return false;
     const tx = Math.floor(px), tz = Math.floor(pz);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -451,14 +468,23 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
         const y = surfaceHeight(h, size, x, z);
         if (y > W + 0.05 && clear(x, z, false)) put('rock', x, z, 0.5 + 1.1 * hashTile(tx, tz, 86 + c) ** 2, hashTile(tx, tz, 88 + c) * 6.28, 0.025);
       }
-      // Grass tufts on grassy land (not beach, not high rock/snow).
+      // Grass tufts: sparse on open grass, clumped along cliff tops (tiles next to a drop).
       if (havg < 8.5) {
-        const nT = Math.floor(2 + 5 * hashTile(tx, tz, 90) * (0.5 + forest));
+        let drop = false;
+        for (let dz = -1; dz <= 2 && !drop; dz++) {
+          for (let dx = -1; dx <= 2; dx++) {
+            const vx = tx + dx, vz = tz + dz;
+            if (vx < 0 || vz < 0 || vx > size || vz > size) continue;
+            if (h[vz * n + vx] < hmin) { drop = true; break; }
+          }
+        }
+        const nT = drop ? 3 + Math.floor(3 * hashTile(tx, tz, 90)) : hashTile(tx, tz, 90) < 0.3 ? 1 : 0;
         for (let c = 0; c < nT; c++) {
           const x = tx + hashTile(tx, tz, 100 + c), z = tz + hashTile(tx, tz, 120 + c);
           const y = surfaceHeight(h, size, x, z);
           if (y < W + 0.6 || !clear(x, z, false)) continue;
-          put(hashTile(tx, tz, 140 + c) < 0.18 ? 'flower' : 'tuft', x, z, 0.7 + 0.7 * hashTile(tx, tz, 160 + c), hashTile(tx, tz, 180 + c) * 6.28, 0.005);
+          const sc = drop ? 1.1 + 0.7 * hashTile(tx, tz, 160 + c) : 0.8 + 0.5 * hashTile(tx, tz, 160 + c);
+          put(hashTile(tx, tz, 140 + c) < 0.15 ? 'flower' : 'tuft', x, z, sc, hashTile(tx, tz, 180 + c) * 6.28, 0.005);
         }
       }
     }
