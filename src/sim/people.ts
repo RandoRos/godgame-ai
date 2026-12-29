@@ -32,6 +32,8 @@ interface HouseState extends House {
   build: number;
   /** Ticks spent on land that no longer supports the current level. */
   decay: number;
+  /** Ticks the house has stood intact for its current tribe (builds veteran settler strength). */
+  age: number;
 }
 
 function state(h: House): HouseState {
@@ -39,7 +41,15 @@ function state(h: House): HouseState {
   if (typeof s.pop !== 'number') s.pop = 1;
   if (typeof s.build !== 'number') s.build = 0;
   if (typeof s.decay !== 'number') s.decay = 0;
+  if (typeof s.age !== 'number') s.age = 0;
   return s;
+}
+
+/** Veteran strength bonus earned by a house standing intact over time (capped per house tier). */
+export function houseStrengthBonus(h: House): number {
+  const lv = clampLevel(h.level);
+  const cap = PACING.houseMaxBonus[lv] ?? 0;
+  return Math.min(cap, Math.floor(state(h).age / PACING.houseVeteranTicks));
 }
 
 /** People living in a house (whole persons). */
@@ -74,11 +84,18 @@ export function tribePopulation(world: WorldState, tribe: TribeId): number {
  */
 interface WalkerState extends Walker {
   raider?: boolean;
+  /** True for armed soldiers spawned from a Level 5 Castle (distinct from knights). */
+  soldier?: boolean;
 }
 
 /** True when `w` is a raider of the current attack wave (see WalkerState). */
 export function isRaider(w: Walker): boolean {
   return (w as WalkerState).raider === true;
+}
+
+/** True when `w` is a soldier spawned from a Level 5 Castle (renders with armour, shield & spear). */
+export function isSoldier(w: Walker): boolean {
+  return (w as WalkerState).soldier === true;
 }
 
 /** True when `tribe` sends only part of its people to war (PACING.musterShare < 1). */
@@ -189,7 +206,9 @@ export function removeInvalidHouses(world: WorldState): number[] {
   let j = 0;
   for (let i = 0; i < houses.length; i++) {
     const h = houses[i]!;
-    if (t.isFlat(Math.floor(h.x), Math.floor(h.z))) houses[j++] = h;
+    const hx = Math.floor(h.x), hz = Math.floor(h.z);
+    // Flowing rivers and lakes wash away houses on impact (#38); tilted/submerged tiles destroy them too.
+    if (t.isFlat(hx, hz) && !isRiverTile(world, hx, hz)) houses[j++] = h;
     else { (evict ??= []).push(h); removed.push(h.id); }
   }
   houses.length = j;
@@ -215,9 +234,10 @@ export function removeInvalidHouses(world: WorldState): number[] {
     for (const h of evict) {
       emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z));
-      const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h)));
+      const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h) + houseStrengthBonus(h)));
       if (spot) {
         const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
+        if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
         emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
       }
     }
@@ -231,7 +251,7 @@ function nearestLand(world: WorldState, ix: SimIndex, tx: number, tz: number): [
       for (let dx = -r; dx <= r; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
         const x = tx + dx, z = tz + dz;
-        if (!isWater(world, x, z) && !hasHouse(ix, x, z)) return [x, z];
+        if (!isWater(world, x, z) && !isRiverTile(world, x, z) && !hasHouse(ix, x, z)) return [x, z];
       }
   return null;
 }
@@ -269,10 +289,17 @@ export interface HouseUpgradeInfo {
   timberBonus: number;
   fertilityBonus: number;
   downgrading: boolean;
+  /** Veteran strength bonus currently granted to settlers/soldiers from this house. */
+  veteranBonus: number;
+  /** Maximum veteran strength bonus for this house level. */
+  maxVeteranBonus: number;
+  /** Ticks until the next +1 veteran strength tier, or null if at this level's cap. */
+  nextVeteranTicks: number | null;
 }
 
 /** Count free flat tiles around (tx, tz) at the same height and compute the supported level. */
 function landSupport(world: WorldState, ix: SimIndex, tx: number, tz: number): { level: number; free3x3: number; free5x5: number } {
+  if (isRiverTile(world, tx, tz)) return { level: 0, free3x3: 0, free5x5: 0 };
   const h = flatHeight(world, ix, tx, tz);
   if (Number.isNaN(h)) return { level: 0, free3x3: 0, free5x5: 0 };
   const s = ix.size, gen = ix.flatGeneration;
@@ -285,7 +312,7 @@ function landSupport(world: WorldState, ix: SimIndex, tx: number, tz: number): {
       const t = z * s + x;
       const fh = flatGen[t] === gen ? flatH[t]! : flatHeight(world, ix, x, z);
       if (fh !== h) continue;
-      if (t !== self && (houseCount[t]! > 0 || swampCount[t]! > 0)) continue;
+      if (t !== self && (houseCount[t]! > 0 || swampCount[t]! > 0 || isRiverTile(world, x, z))) continue;
       in5++;
       if (near3z && x >= tx - 1 && x <= tx + 1) in3++;
     }
@@ -322,6 +349,11 @@ export function houseUpgradeInfo(world: WorldState, house: House): HouseUpgradeI
   else if (lv === 2) { nextNeedGrid = 3; nextNeedTiles = PACING.cottageFree3x3; }
   else if (lv === 3) { nextNeedGrid = 5; nextNeedTiles = PACING.manorFree5x5; }
   else if (lv === 4) { nextNeedGrid = 5; nextNeedTiles = PACING.castleFree5x5; }
+  const maxVeteranBonus = PACING.houseMaxBonus[lv] ?? 0;
+  const veteranBonus = Math.min(maxVeteranBonus, Math.floor(s.age / PACING.houseVeteranTicks));
+  const nextVeteranTicks = veteranBonus < maxVeteranBonus
+    ? (veteranBonus + 1) * PACING.houseVeteranTicks - s.age
+    : null;
   return {
     level: lv,
     maxLevel: MAX_HOUSE_LEVEL,
@@ -337,6 +369,9 @@ export function houseUpgradeInfo(world: WorldState, house: House): HouseUpgradeI
     timberBonus,
     fertilityBonus,
     downgrading: sup.level < lv,
+    veteranBonus,
+    maxVeteranBonus,
+    nextVeteranTicks,
   };
 }
 
@@ -489,12 +524,18 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
   return best;
 }
 
-/** Release `strength` people from a house as one walker on its tile (they step off on their next move). */
-function release(world: WorldState, h: HouseState, strength: number, raider = false): void {
-  h.pop -= strength;
+/**
+ * Release `popOut` people from a house as one walker on its tile (they step off on their next move).
+ * Veteran training adds bonus combat strength (capped at MAX_STRENGTH), and Level 5 Castles spawn armed soldiers.
+ */
+function release(world: WorldState, h: HouseState, popOut: number, raider = false): number {
+  h.pop -= popOut;
+  const strength = Math.min(MAX_STRENGTH, Math.max(1, popOut + houseStrengthBonus(h)));
   const w = addWalker(world, h.tribe, Math.floor(h.x), Math.floor(h.z), strength);
   if (raider) (w as WalkerState).raider = true;
+  if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
   emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'release' });
+  return strength;
 }
 
 /** Advance all people by one tick. */
@@ -525,7 +566,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
       if (rng() >= PACING.settleChance) continue;
       const pop = Math.min(w.strength, houseCapacity(1));
-      const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0 };
+      const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0, age: 0 };
       world.houses.push(h);
       addHouseTile(ix, h.x, h.z);
       emitEvent(world, { kind: 'houseBuilt', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
@@ -561,6 +602,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const chance = stanceOf(world, w) === 'gather' ? PACING.gatherMergeChance : PACING.mergeChance;
     if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < chance) {
       other.strength += w.strength;
+      if (isSoldier(w)) (other as WalkerState).soldier = true;
       merged[i] = 1; anyMerged = true;
       emitEvent(world, { kind: 'walkerMerged', tick: world.tick, survivorId: other.id, absorbedId: w.id, tribe: w.tribe, x: other.x, z: other.z, strength: other.strength });
     } else if (!other) { ix.mergeGen[slot] = gen; ix.mergeSlot[slot] = i; }
@@ -603,6 +645,9 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const supported = levelFor(world, ix, tx, tz);
     // Build progress grows while the land supports more, pauses while it supports exactly the current level,
     // and is lost when the house downgrades.
+    if (supported >= h.level) {
+      h.age++;
+    }
     if (supported > h.level) {
       h.decay = 0;
       h.build += timberMultiplier(world, tx, tz);
@@ -642,11 +687,11 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       // until the tribe's walkers carry musterShare of its people, or (partial waves) the wave budget is drafted.
       const send = Math.min(MAX_STRENGTH, Math.max(1, Math.floor((Math.floor(h.pop) - 1) / 2)));
       const raider = drafting(h.tribe);
-      release(world, h, send, raider);
+      const releasedStr = release(world, h, send, raider);
       walkersOut[h.tribe]++;
       fighters[h.tribe]++;
-      fighterStrength[h.tribe] += send;
-      if (raider) { mem.draftCount[h.tribe]++; mem.draftStrength[h.tribe] += send; }
+      fighterStrength[h.tribe] += releasedStr;
+      if (raider) { mem.draftCount[h.tribe]++; mem.draftStrength[h.tribe] += releasedStr; }
     }
   }
 }
@@ -748,7 +793,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
       const hs = state(target);
       const dh = world.terrain.heightAt(wx, wz) - world.terrain.heightAt(nx, nz);
       const attPow = combatPower(w.strength, dh);
-      const garBase = Math.max(PACING.raidMinGarrison, housePopulation(target)) * (1 + PACING.raidLevelDefence * (target.level - 1));
+      const garBase = (Math.max(PACING.raidMinGarrison, housePopulation(target)) + houseStrengthBonus(target)) * (1 + PACING.raidLevelDefence * (target.level - 1));
       const garPow = combatPower(garBase, -dh);
       if (rng() * (attPow + garPow) < attPow) {
         // The last defender only falls (and the house is captured) to a siege of captureMinStrength people.
@@ -761,6 +806,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
           hs.pop = 1;
           hs.build = 0;
           hs.decay = 0;
+          hs.age = 0;
           emitEvent(world, {
             kind: 'houseCaptured', tick: world.tick, id: target.id,
             fromTribe, toTribe: w.tribe, x: target.x, z: target.z, level: target.level,
