@@ -51,15 +51,18 @@ describe('render geometry welding, house LODs, BatchedMesh props, and TSL NodeMa
     for (const g of [...hi, ...lo]) g.dispose();
   });
 
-  it('packs all 11 static prop kinds into 3 BatchedMesh buckets without attribute mismatches', () => {
+  it('packs all 11 static prop kinds into 3 frustum-culled InstancedMesh groups without BatchedMesh (#29)', () => {
     const scene = new THREE.Scene();
-    const batchMat = makeEntityMaterial('batched');
     const instMat = makeEntityMaterial('instanced');
-    const props = createPropsLayer(scene, batchMat, instMat);
-    const batches = scene.children.filter((o) => (o as THREE.BatchedMesh).isBatchedMesh);
-    expect(batches.map((b) => b.name).sort()).toEqual(['props-field', 'props-small', 'props-tall']);
+    const props = createPropsLayer(scene, instMat, instMat);
+    const groupNames = ['props-field', 'props-small', 'props-tall'];
+    const groups = groupNames.map((n) => scene.getObjectByName(n));
+    for (const g of groups) expect(g).toBeInstanceOf(THREE.Group);
+    const instanced: THREE.InstancedMesh[] = [];
+    for (const g of groups) g!.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) instanced.push(o as THREE.InstancedMesh); });
+    expect(instanced.length).toBe(11);
+    for (const m of instanced) expect(m.frustumCulled).toBe(true);
     props.dispose();
-    batchMat.dispose();
     instMat.dispose();
   });
 
