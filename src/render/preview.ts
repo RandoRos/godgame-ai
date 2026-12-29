@@ -6,19 +6,43 @@ import type { Terrain, TribeId, WorldState } from '../sim/types';
 const SIZE = 64;
 const N = SIZE + 1;
 
-/** One preview settlement: tile (x, z), tribe and house tier; the tile (and a ring for big tiers) is flattened. */
-export const PREVIEW_HOUSES: { x: number; z: number; tribe: TribeId; level: number }[] = [
-  { x: 12, z: 12, tribe: 0, level: 1 },
-  { x: 18, z: 10, tribe: 0, level: 2 },
-  { x: 10, z: 20, tribe: 0, level: 3 },
-  { x: 16, z: 26, tribe: 0, level: 4 },
-  { x: 12, z: 40, tribe: 0, level: 5 },
-  { x: 50, z: 30, tribe: 1, level: 1 },
-  { x: 46, z: 44, tribe: 1, level: 2 },
-  { x: 40, z: 52, tribe: 1, level: 3 },
-  { x: 50, z: 50, tribe: 1, level: 4 },
-  { x: 28, z: 52, tribe: 1, level: 5 },
+/** One preview settlement: tile (x, z), tribe and house tier. */
+export interface PreviewHouse { x: number; z: number; tribe: TribeId; level: number }
+
+/**
+ * Village template (tile offsets from the village origin): a castle on a raised terrace, two manors,
+ * cottages, huts and tents on a flat plateau, spaced like the sim spaces them (>= 2 tiles apart).
+ */
+const VILLAGE: [number, number, number][] = [
+  [3, 3, 5], [8, 3, 4], [3, 8, 4], [12, 3, 3], [8, 8, 3], [12, 7, 3], [6, 12, 3],
+  [10, 11, 2], [13, 11, 2], [15, 4, 2], [9, 14, 1], [12, 14, 1], [15, 13, 1], [2, 12, 1], [3, 15, 2],
 ];
+/** Plateau (x0, z0, x1, z1 in tiles, relative) and the raised castle terrace. */
+const PLATEAU = [0, 0, 20, 19];
+const TERRACE = [0, 0, 7, 7];
+
+/** Village origins: blue north-west, red south-east; perf mode adds two more. */
+function villageOrigins(perf: boolean): [number, number, TribeId][] {
+  const v: [number, number, TribeId][] = [[5, 6, 0], [39, 39, 1]];
+  if (perf) v.push([5, 39, 0], [39, 6, 1]);
+  return v;
+}
+
+function buildHouses(perf: boolean): PreviewHouse[] {
+  const out: PreviewHouse[] = [];
+  for (const [ox, oz, tribe] of villageOrigins(perf)) {
+    for (const [x, z, level] of VILLAGE) {
+      // Mirror the red village so its castle faces the island centre.
+      const mx = tribe === 1 ? PLATEAU[2] - 1 - x : x;
+      const mz = tribe === 1 ? PLATEAU[3] - 1 - z : z;
+      out.push({ x: ox + mx, z: oz + mz, tribe, level });
+    }
+  }
+  return out;
+}
+
+const PERF = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('perf') === '1';
+export const PREVIEW_HOUSES: PreviewHouse[] = buildHouses(PERF);
 
 /** Island with a central mountain, a bay and flattened house pads; obeys the sim's 1-level step rule. */
 class FakeTerrain implements Terrain {
@@ -40,11 +64,16 @@ class FakeTerrain implements Terrain {
       }
     }
     for (let i = 0; i < h.length; i++) this.propagate(i);
-    for (const s of PREVIEW_HOUSES) {
-      const r = s.level >= 5 ? 2 : s.level >= 3 ? 1 : 0;
-      const lvl = Math.max(1, h[(s.z) * N + s.x]);
-      for (let z = s.z - r; z <= s.z + 1 + r; z++) for (let x = s.x - r; x <= s.x + 1 + r; x++) h[z * N + x] = lvl;
-      for (let z = s.z - r; z <= s.z + 1 + r; z++) for (let x = s.x - r; x <= s.x + 1 + r; x++) this.propagate(z * N + x);
+    // Flat village plateaus (level 2) with a raised castle terrace (level 3).
+    const flatten = (x0: number, z0: number, x1: number, z1: number, lvl: number): void => {
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) h[z * N + x] = lvl;
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.propagate(z * N + x);
+    };
+    for (const [ox, oz, tribe] of villageOrigins(PERF)) {
+      flatten(ox + PLATEAU[0], oz + PLATEAU[1], ox + PLATEAU[2], oz + PLATEAU[3], 2);
+      const tx0 = tribe === 1 ? PLATEAU[2] - TERRACE[2] : TERRACE[0];
+      const tz0 = tribe === 1 ? PLATEAU[3] - TERRACE[3] : TERRACE[1];
+      flatten(ox + tx0, oz + tz0, ox + tx0 + (TERRACE[2] - TERRACE[0]), oz + tz0 + (TERRACE[3] - TERRACE[1]), 3);
     }
   }
   /** Same rule as the sim: 8-neighbours differ by at most one level. */
@@ -85,18 +114,26 @@ class FakeTerrain implements Terrain {
 /**
  * Render-only preview with a fake world.
  * Query params: angle, dist, height (camera y), x, z, lookY (camera target), sunT (freeze the sun at time t),
- * tier=1..5 (frame the blue house of that tier up close), red=1 (use the red one).
+ * tier=1..5 (frame the blue house of that tier up close), red=1 (use the red one), view=village|red (high
+ * three-quarter view of a whole village), walkers=N, perf=1 (four villages, 60 houses, 240 walkers).
  */
 export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
   const terrain = new FakeTerrain();
   const world: WorldState = { tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [] };
   PREVIEW_HOUSES.forEach((s, i) => world.houses.push({ id: i * 4, tribe: s.tribe, x: s.x + 0.5, z: s.z + 0.5, level: s.level }));
-  for (let i = 0; i < 40; i++) {
-    const home = PREVIEW_HOUSES[i % PREVIEW_HOUSES.length];
-    world.walkers.push({ id: 100 + i, tribe: home.tribe, x: home.x + 0.5, z: home.z + 0.5, strength: 10 + (i % 5) * 15 });
+  // Walkers commute between pairs of houses of their own village (?walkers=N, default 80; perf=1 gives 240).
+  const qs = new URLSearchParams(location.search);
+  const walkerN = qs.has('walkers') ? Number(qs.get('walkers')) : PERF ? 240 : 80;
+  const routes: [PreviewHouse, PreviewHouse][] = [];
+  for (let i = 0; i < walkerN; i++) {
+    const a = PREVIEW_HOUSES[i % PREVIEW_HOUSES.length];
+    const v = Math.floor((i % PREVIEW_HOUSES.length) / VILLAGE.length);
+    const b = PREVIEW_HOUSES[v * VILLAGE.length + ((i * 7 + 3) % VILLAGE.length)];
+    routes.push([a, b]);
+    world.walkers.push({ id: 100 + i, tribe: a.tribe, x: a.x + 0.5, z: a.z + 0.5, strength: 1 + (i % 5) });
   }
-  for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 34 + dx, z: 46 + dz, tribe: 1 });
+  for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 27 + dx, z: 54 + dz, tribe: 1 });
 
   let raf = 0;
   let hq = true;
@@ -115,21 +152,29 @@ export function startPreview(container: HTMLElement): () => void {
   const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d);
   const tier = num('tier', 0);
   const focus = tier ? PREVIEW_HOUSES.find((s) => s.level === tier && s.tribe === (q.get('red') === '1' ? 1 : 0)) : undefined;
-  const fy = focus ? terrain.heightAt(focus.x, focus.z) : 7;
-  const cam = {
-    angle: q.has('angle') ? Number(q.get('angle')) : focus ? 0.5 : undefined,
-    dist: num('dist', focus ? 0.75 + tier * 0.42 : 56),
-    height: num('height', focus ? fy + 0.45 + tier * 0.24 : 30),
-    x: num('x', focus ? focus.x + 0.5 : 32),
-    z: num('z', focus ? focus.z + 0.5 : 32),
-    lookY: num('lookY', focus ? fy + 0.1 + tier * 0.07 : 7),
-  };
+  const fy = focus ? groundY(terrain, focus.x + 0.5, focus.z + 0.5) : 7;
+  // view=village|red: the reference's high three-quarter view over the blue (or red) village.
+  const viewName = q.get('view');
+  const vo = viewName === 'red' ? villageOrigins(PERF)[1] : viewName === 'village' ? villageOrigins(PERF)[0] : undefined;
+  const vy = vo ? groundY(terrain, vo[0] + 10, vo[1] + 10) : 0;
+  const tierDist = [0, 2.2, 2.6, 3.4, 4.6, 6.2];
+  const cam = vo
+    ? { angle: q.has('angle') ? Number(q.get('angle')) : vo[2] ? -1.9 : 1.25, dist: num('dist', 13), height: num('height', vy + 13), x: num('x', vo[0] + 10), z: num('z', vo[1] + 9.5), lookY: num('lookY', vy) }
+    : {
+      angle: q.has('angle') ? Number(q.get('angle')) : focus ? 0.5 : undefined,
+      dist: num('dist', focus ? tierDist[tier] : 56),
+      height: num('height', focus ? fy + tierDist[tier] * 0.8 : 30),
+      x: num('x', focus ? focus.x + 0.5 : 32),
+      z: num('z', focus ? focus.z + 0.5 : 32),
+      lookY: num('lookY', focus ? fy + 0.25 + tier * 0.05 : 7),
+    };
   // Debug: hide=veg,houses,walkers hides layers by mesh name prefix.
   const hide = (q.get('hide') ?? '').split(',').filter(Boolean);
   // Debug probe for screenshot reviews: __probe(u, v) -> what is under normalised screen point (u, v).
   const rc = new THREE.Raycaster();
   Object.assign(window as object, {
     __view: view,
+    __world: world,
     __probe: (u: number, v: number) => {
       rc.setFromCamera(new THREE.Vector2(u * 2 - 1, 1 - v * 2), view.camera);
       const hit = rc.intersectObjects(view.scene.children.filter((o) => o.visible && o.name !== ''), false)[0]
@@ -168,11 +213,15 @@ export function startPreview(container: HTMLElement): () => void {
     // Walkers move in 100 ms steps like the sim tick; some stand still.
     const tick = Math.floor(t * 10);
     world.walkers.forEach((w, i) => {
-      const home = PREVIEW_HOUSES[i % PREVIEW_HOUSES.length];
-      const ang = (i % 4 === 0 ? 0 : tick * 0.03) + i;
-      const r = 0.9 + (i % 3) * 0.5;
-      w.x = home.x + 0.5 + Math.cos(ang) * r;
-      w.z = home.z + 0.5 + Math.sin(ang) * r;
+      const [a, b] = routes[i];
+      // Ping-pong along the route at ~0.6 tiles/s, offset sideways so walkers do not stack.
+      const ax = a.x + 0.5 + 0.9, az = a.z + 0.5 + 0.9, bx = b.x + 0.5 + 0.9, bz = b.z + 0.5 + 0.9;
+      const len = Math.max(0.5, Math.hypot(bx - ax, bz - az));
+      const u = ((tick * 0.06 + i * 3.7) / len) % 2;
+      const f = u < 1 ? u : 2 - u;
+      const side = ((i % 5) - 2) * 0.12;
+      w.x = ax + (bx - ax) * f - ((bz - az) / len) * side;
+      w.z = az + (bz - az) * f + ((bx - ax) / len) * side;
     });
     // orbiting camera
     const ca = cam.angle ?? t * 0.08;
