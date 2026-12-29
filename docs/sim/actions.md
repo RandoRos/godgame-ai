@@ -18,9 +18,9 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L88), which keeps 
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`queueAction`](../../src/sim/actions.ts#L12) | `(world, action) => void` | Appends to `world.actions`. |
-| [`applyQueuedActions`](../../src/sim/actions.ts#L110) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
-| [`applyAction`](../../src/sim/actions.ts#L101) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
+| [`queueAction`](../../src/sim/actions.ts#L13) | `(world, action) => void` | Appends to `world.actions`. |
+| [`applyQueuedActions`](../../src/sim/actions.ts#L114) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
+| [`applyAction`](../../src/sim/actions.ts#L105) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
 
 ## Details
 
@@ -28,8 +28,8 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L88), which keeps 
   the edited tile is cleared (`clearForestAround(..., 0)`); if that removed any forest, `ecoVersion` bumps at once
   ([`bumpEcoVersion`](../../src/sim/ecology.ts#L30), not on the 6 s [ecology](ecology.md#publishing-cadence) cadence). Hydrology is recomputed.
 - **Orders are atomic.** A `placeBanner` and a `setStance` for the same tribe that sit next to each other in the queue
-  (either order) form one order ([`orderBanner`](../../src/sim/actions.ts#L32)). `applyQueuedActions` checks the banner target first
-  ([`bannerTargetValid`](../../src/sim/actions.ts#L19): tribe 0 or 1, integer on-grid tile, not water). If it is invalid, neither
+  (either order) form one order ([`orderBanner`](../../src/sim/actions.ts#L33)). `applyQueuedActions` checks the banner target first
+  ([`bannerTargetValid`](../../src/sim/actions.ts#L20): tribe 0 or 1, integer on-grid tile, not water). If it is invalid, neither
   action applies and no event is emitted; otherwise both apply in queue order. The pairing only happens in `applyQueuedActions`;
   `applyAction` applies a single action.
 - **Hydrology batching.** Inside `applyQueuedActions`, hydrology recompute is deferred and runs once after the
@@ -43,7 +43,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L88), which keeps 
 - UI: `main.ts` wraps `queueAction` in `emit` and shifts power targets to the tile centre. The command bar's
   Settle and Cancel buttons queue `clearBanner` + `setStance: 'settle'`. Gather/Attack clicks queue `placeBanner` +
   `setStance` (from [`actionsFor`](../../src/ui/inputLogic.ts#L45)), so a click on water changes neither the banner nor the stance.
-- AI: [`stepAI`](../../src/sim/ai.ts#L32) queues edits, stance changes, banners and powers.
+- AI: [`stepAI`](../../src/sim/ai.ts#L35) queues edits, stance changes, banners and powers.
 
 ## What to change
 

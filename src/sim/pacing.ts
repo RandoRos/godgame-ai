@@ -35,6 +35,22 @@ export const PACING = {
   musterPeriodTicks: 35,
   /** Max walkers out per tribe before muster pauses (keeps villages from draining endlessly). */
   musterMaxWalkers: 24,
+  /**
+   * Per tribe (index = tribe id), share of the tribe's people (house population + walker strength) that
+   * goes to war under an Attack order. Player 1 = everyone (all walkers march, houses muster up to
+   * musterMaxWalkers). Below 1 (rival 0.25) the tribe sends partial waves: only raiders (walkers called up
+   * at the order, then mustered fighters) attack, up to this share and aiWaveMaxRaiders; the rest keep settling.
+   */
+  musterShare: [1, 0.25] as const,
+  /** A raided house fights back as if it had at least this many defenders (people), so tents aren't free. */
+  raidMinGarrison: 3,
+  /** Garrison power bonus per house level above tent (0.5 = castle defends at 3x its people). */
+  raidLevelDefence: 0.5,
+  /**
+   * A house's last defender only falls, and the house is captured, while enemy walkers with at least this
+   * total strength (people) stand orthogonally next to it. Smaller raids leave it holding with one person.
+   */
+  captureMinStrength: 6,
 
   // ----------------------------------------------------------------- houses
   /** Houses must be at least this Chebyshev distance apart (2 = no two houses on touching tiles). */
@@ -85,10 +101,10 @@ export const PACING = {
   aiPeriod: 75,
   /** Max raise/lower actions the AI queues per step. */
   aiEditsPerStep: 1,
-  /** No AI powers before this tick (8 min grace period for the player). */
-  aiPowerGraceTicks: 8 * 600,
-  /** No AI Earthquake before this tick (12 min); earlier casts are limited to Swamp harassment. */
-  aiEarthquakeGraceTicks: 12 * 600,
+  /** No AI powers before this tick (20 min, matching the attack grace period). */
+  aiPowerGraceTicks: 20 * 600,
+  /** No AI Earthquake before this tick (25 min); earlier casts are limited to Swamp harassment. */
+  aiEarthquakeGraceTicks: 25 * 600,
   /** After the grace period, the AI considers a power only once every N ticks (3 min)... */
   aiPowerPeriodTicks: 3 * 600,
   /** ...and then casts with this chance, if it has spare mana. */
@@ -97,12 +113,34 @@ export const PACING = {
   aiManaSpareFactor: 2.5,
   /** From this tick on, the AI also flattens the 5x5 yard around its cottages (enables AI manors/castles). */
   aiBigYardAfterTick: 9 * 600,
-  /** Earliest tick the rival AI will launch an attack wave. */
-  aiAttackGraceTicks: 7 * 600,
-  /** Rival AI switches to 'attack' once it has at least this many walkers out. */
+  /**
+   * Grace period in ticks (20 min at 1x): the rival launches no attack wave before this tick unless the
+   * player provoked it first (an attack order, capturing a rival house, or a power cast within
+   * aiProvokeRadius of a rival house; Flood always provokes).
+   */
+  aiAttackGraceTicks: 20 * 600,
+  /** Chebyshev radius in tiles around a rival house inside which a player power counts as provocation. */
+  aiProvokeRadius: 6,
+  /** Rival AI considers an attack only with at least this many walkers out (spare people). */
   aiAttackMinWalkers: 10,
-  /** Rival AI returns to 'settle' when its walkers fall to or below this count. */
+  /** Rival AI attacks only while its population is at least this multiple of the player's (1.2 = 20% more). */
+  aiAttackStrengthRatio: 1.2,
+  /**
+   * Cap on dominance (population ratio / aiAttackStrengthRatio). Waves last up to aiWaveMaxTicks x dominance
+   * and cooldowns shrink to aiWaveCooldownTicks / dominance, so at 3 a crushed player sees 3 min waves 1:40 apart.
+   */
+  aiMaxDominance: 3,
+  /** Rival AI ends a wave (back to 'settle') when its raiders fall to or below this count... */
   aiRetreatWalkers: 4,
+  /** ...or when the wave has lasted this many ticks x dominance (600 = 1 min at dominance 1). */
+  aiWaveMaxTicks: 600,
+  /**
+   * Max raiders (walkers) in one rival wave; with musterShare this caps the wave. Applies to every tribe whose
+   * musterShare is below 1 (only the rival by default), in place of musterMaxWalkers.
+   */
+  aiWaveMaxRaiders: 12,
+  /** Ticks after a wave ends before the rival may launch the next one (5 min of settling). */
+  aiWaveCooldownTicks: 5 * 600,
 } as const;
 
 /** Highest house level (castle). */

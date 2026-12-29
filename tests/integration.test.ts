@@ -49,15 +49,20 @@ describe('integration (real terrain + world)', () => {
   });
 
   it('is deterministic through combat (stances, banners, fights, ecology) over a 10-minute game', () => {
-    // The rival AI switches to attack after PACING.aiAttackGraceTicks (7 min), so 6000 ticks include combat.
+    // The rival AI waits PACING.aiAttackGraceTicks (20 min) unless provoked, so the player orders an attack at
+    // 2 min; that ends the grace period and the rival counter-attacks (first wave near tick 5300) within 6000 ticks.
+    const provoke = (w: WorldState, t: number) => {
+      if (t === 1200) queueAction(w, { kind: 'setStance', tribe: 0, stance: 'attack' });
+    };
     let combatHits = 0, attackTicks = 0, bannerTicks = 0;
-    const a = run(1, 1, 6000, (w) => {
+    const a = run(1, 1, 6000, (w, t) => {
+      provoke(w, t);
       for (const e of w.events) if (e.kind === 'combatHit') combatHits++;
       w.events.length = 0;
       if (w.stances[1] === 'attack') attackTicks++;
       if (w.banners[1] !== null) bannerTicks++;
     });
-    const b = run(1, 1, 6000, (w) => { w.events.length = 0; });
+    const b = run(1, 1, 6000, (w, t) => { provoke(w, t); w.events.length = 0; });
     expect(combatHits).toBeGreaterThan(0);
     expect(attackTicks).toBeGreaterThan(0);
     expect(bannerTicks).toBeGreaterThan(0);

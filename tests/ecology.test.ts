@@ -193,8 +193,8 @@ describe('ecoVersion bumps only on visible changes', () => {
     expect(bumps).toBeLessThanOrEqual(6000 / ECO_PUBLISH_PERIOD + edits);
     expect(bumps).toBeLessThan(442 / 3);
     // Hash of forest + roads after 6000 ticks: a lock on the default game's ecology. First computed with the
-    // pre-publish-cadence code (9f45868, '260ebf9d'); re-recorded when map generation gained great rivers, lakes and
-    // roomy start sites (the default island and its start positions changed).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('813a5dcb');
+    // pre-publish-cadence code (9f45868, '260ebf9d'); re-recorded when map generation gained great rivers/lakes
+    // and the rival AI gained a 20-minute grace period (both change where people walk and settle).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('af1ef7d4');
   }, 60000);
 });
