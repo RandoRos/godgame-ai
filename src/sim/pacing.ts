@@ -17,8 +17,8 @@ export const PACING = {
   mergeChance: 0.2,
   /** Higher merge chance while in 'gather' stance so rallying builds strong fighters. */
   gatherMergeChance: 0.55,
-  /** Maximum walker strength (merges and releases are capped at this). */
-  maxStrength: 5,
+  /** Maximum walker strength (merges, veteran bonuses and castle releases are capped at this). */
+  maxStrength: 8,
   /** Houses stop releasing walkers while their tribe has this many walkers out (keeps perf bounded). */
   maxWalkersPerTribe: 60,
 
@@ -42,7 +42,7 @@ export const PACING = {
    * at the order, then mustered fighters) attack. A wave drafts at most this share of the people counted at
    * its start and aiWaveMaxRaiders walkers in total; the rest keep settling.
    */
-  musterShare: [1, 0.25] as const,
+  musterShare: [1, 0.35] as const,
   /** A raided house fights back as if it had at least this many defenders (people), so tents aren't free. */
   raidMinGarrison: 3,
   /** Garrison power bonus per house level above tent (0.5 = castle defends at 3x its people). */
@@ -51,7 +51,7 @@ export const PACING = {
    * A house's last defender only falls, and the house is captured, while enemy walkers with at least this
    * total strength (people) stand orthogonally next to it. Smaller raids leave it holding with one person.
    */
-  captureMinStrength: 6,
+  captureMinStrength: 9,
 
   // ----------------------------------------------------------------- houses
   /** Houses must be at least this Chebyshev distance apart (2 = no two houses on touching tiles). */
@@ -81,10 +81,14 @@ export const PACING = {
   capacity: [0, 3, 5, 8, 12, 18] as const,
   /** Ticks to grow one person, per level (bigger houses grow faster). */
   growthTicks: [0, 600, 500, 400, 320, 250] as const,
+  /** Ticks a house must stand intact to earn +1 veteran strength bonus for its settlers & garrison (2 min at 1x). */
+  houseVeteranTicks: 1200,
+  /** Maximum veteran strength bonus by house level: tent +1, hut +2, cottage +3, manor +4, castle +5. */
+  houseMaxBonus: [0, 1, 2, 3, 4, 5] as const,
 
   // ------------------------------------------------------------------- mana
   /** Starting mana per tribe so the player can sculpt right away without breaking slow power pacing. */
-  startMana: 6,
+  startMana: 5,
   /** Mana cost per tile raise/lower edit that changes terrain height. */
   sculptCost: 1,
   /** Chebyshev radius around any enemy house that is unconditionally protected from terrain edits (its 5x5 yard). */
@@ -104,40 +108,38 @@ export const PACING = {
 
   // --------------------------------------------------------------- rival AI
   /**
-   * The rival AI acts every N ticks (75 = every 7.5 s), giving the player breathing room to sculpt
-   * and build before the rival ramps up.
+   * The rival AI acts every N ticks (50 = every 5.0 s), actively sculpting, expanding and casting skills.
    */
-  aiPeriod: 75,
+  aiPeriod: 50,
   /** Max raise/lower actions the AI queues per step. */
   aiEditsPerStep: 1,
-  /** No AI powers before this tick (20 min, matching the attack grace period). */
-  aiPowerGraceTicks: 20 * 600,
-  /** No AI Earthquake before this tick (25 min); earlier casts are limited to Swamp harassment. */
-  aiEarthquakeGraceTicks: 25 * 600,
-  /** After the grace period, the AI considers a power only once every N ticks (3 min)... */
-  aiPowerPeriodTicks: 3 * 600,
+  /** No AI powers before this tick unless provoked (6 min gives opening breathing room before Swamp harassment). */
+  aiPowerGraceTicks: 6 * 600,
+  /** No AI Earthquake before this tick unless provoked (10 min; earlier casts focus on Swamp). */
+  aiEarthquakeGraceTicks: 10 * 600,
+  /** After the grace period, the AI considers a power once every N ticks (1 min)... */
+  aiPowerPeriodTicks: 600,
   /** ...and then casts with this chance, if it has spare mana. */
-  aiPowerChance: 0.4,
+  aiPowerChance: 0.6,
   /** Spare mana means at least this multiple of the power's cost. */
-  aiManaSpareFactor: 2.5,
+  aiManaSpareFactor: 1.4,
   /** From this tick on, the AI also flattens the 5x5 yard around its cottages (enables AI manors/castles). */
-  aiBigYardAfterTick: 9 * 600,
+  aiBigYardAfterTick: 6 * 600,
   /**
-   * Grace period in ticks (20 min at 1x): the rival launches no attack wave before this tick unless the
+   * Grace period in ticks (8 min at 1x): the rival launches no attack wave before this tick unless the
    * player provoked it first (an attack order, capturing a rival house, or a power cast within
    * aiProvokeRadius of a rival house; Flood always provokes).
    */
-  aiAttackGraceTicks: 20 * 600,
+  aiAttackGraceTicks: 8 * 600,
   /** Chebyshev radius in tiles around a rival house inside which a player power counts as provocation. */
   aiProvokeRadius: 6,
   /** Rival AI considers an attack only with at least this many walkers out (spare people). */
-  aiAttackMinWalkers: 10,
-  /** Rival AI attacks only while its population is at least this multiple of the player's (1.2 = 20% more). */
-  aiAttackStrengthRatio: 1.2,
+  aiAttackMinWalkers: 6,
+  /** Rival AI attacks when its population is at least this multiple of the player's (1.05 = slight edge). */
+  aiAttackStrengthRatio: 1.05,
   /**
    * Cap on dominance (population ratio / aiAttackStrengthRatio). Waves last up to aiWaveMaxTicks x dominance
-   * (taken at launch) and cooldowns shrink to aiWaveCooldownTicks / dominance, so at 1.5 a crushed player sees
-   * waves of up to 1.5 min, 4 min apart.
+   * (taken at launch) and cooldowns shrink to aiWaveCooldownTicks / dominance.
    */
   aiMaxDominance: 1.5,
   /** Rival AI ends a wave (back to 'settle') when its raiders fall to or below this count... */
@@ -149,9 +151,9 @@ export const PACING = {
    * not replaced. Applies to every tribe whose musterShare is below 1 (only the rival by default), in place of
    * musterMaxWalkers.
    */
-  aiWaveMaxRaiders: 12,
-  /** Ticks after a wave ends before the rival may launch the next one (6 min of settling, / dominance). */
-  aiWaveCooldownTicks: 6 * 600,
+  aiWaveMaxRaiders: 16,
+  /** Ticks after a wave ends before the rival may launch the next one (3 min of settling, / dominance). */
+  aiWaveCooldownTicks: 3 * 600,
 } as const;
 
 /** Highest house level (castle). */
