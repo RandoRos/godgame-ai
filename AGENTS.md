@@ -47,6 +47,7 @@ Targets: `docs/art/reference-target.jpg` and `docs/art/reference-target-2.jpg` (
 - A tile is buildable when `isFlat(x, z)`: all four corners equal and above `WATER_LEVEL`.
 - Tribe 0 = player (blue), tribe 1 = rival (red).
 - House levels are 1..`HOUSE_LEVELS` (5): tent, hut, cottage, manor, castle.
+- Player raise/lower act on one tile (see `PlayerAction` in types.ts); the brush marker shows exactly that tile.
 - Use `terrain.size`, not `GRID_SIZE`, in code that receives a terrain.
 
 ## Workflow

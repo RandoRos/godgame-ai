@@ -40,7 +40,13 @@ export interface House {
 
 export type PowerId = 'earthquake' | 'swamp' | 'flood';
 
-/** Player or AI intent. Queued in WorldState.actions and applied only inside tickWorld. */
+/**
+ * Player or AI intent. Queued in WorldState.actions and applied only inside tickWorld.
+ * raise/lower target a TILE (x, z integer tile coords, 0..size-1), not a vertex:
+ * raise lifts the tile's lowest corners by one level (a flat tile rises as a whole block),
+ * lower drops the tile's highest corners by one level. The neighbour step rule still holds.
+ * power targets a continuous world point.
+ */
 export type PlayerAction =
   | { kind: 'raise'; tribe: TribeId; x: number; z: number }
   | { kind: 'lower'; tribe: TribeId; x: number; z: number }
