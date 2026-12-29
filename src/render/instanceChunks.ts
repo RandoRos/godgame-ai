@@ -10,6 +10,8 @@ import * as THREE from 'three';
  *
  * Usage per rebuild (or per frame for moving things): begin(), push() each instance, end().
  * Only the used prefix of each chunk's buffers is uploaded (addUpdateRange).
+ * Partial rebuild: begin([chunk indices]) resets only those chunks; push() drops instances that
+ * fall in other chunks, and end() uploads only the listed chunks.
  */
 
 export interface ChunkedInstancesOptions {
@@ -76,6 +78,8 @@ export class ChunkedInstances {
   private geoRadius: number;
   private enabled = true;
   private staticVersion = 0;
+  /** Chunks being rebuilt in a partial pass (null = all). */
+  private active: Uint8Array | null = null;
   /** Instances pushed in the current pass, all chunks. */
   total = 0;
 
@@ -131,9 +135,28 @@ export class ChunkedInstances {
     this.opts.maxDistance = maxDistance;
   }
 
-  begin(): void {
+  /** Chunks per map side (after setMapSize). */
+  get chunksPerSide(): number { return this.perSide; }
+
+  /** Chunk index containing world position (x, z); positions off the map clamp to the edge chunks. */
+  chunkIndexAt(x: number, z: number): number {
+    const s = this.opts.chunk, n = this.perSide;
+    const cx = Math.min(n - 1, Math.max(0, Math.floor(x / s)));
+    const cz = Math.min(n - 1, Math.max(0, Math.floor(z / s)));
+    return cz * n + cx;
+  }
+
+  /** Starts a pass. With `only`, just those chunks are cleared and rebuilt; the rest keep their instances. */
+  begin(only?: readonly number[]): void {
     this.total = 0;
-    for (const c of this.chunks) {
+    this.active = null;
+    if (only) {
+      this.active = new Uint8Array(this.chunks.length);
+      for (const i of only) if (i >= 0 && i < this.chunks.length) this.active[i] = 1;
+    }
+    for (let ci = 0; ci < this.chunks.length; ci++) {
+      if (this.active && !this.active[ci]) continue;
+      const c = this.chunks[ci];
       c.count = 0;
       c.maxScale = 0;
       c.min.set(Infinity, Infinity, Infinity);
@@ -167,10 +190,9 @@ export class ChunkedInstances {
   push(m: ArrayLike<number>, color?: THREE.Color, extra?: ArrayLike<number>, scale = 1): void {
     if (!this.perSide) return;
     const x = m[12], y = m[13], z = m[14];
-    const s = this.opts.chunk, n = this.perSide;
-    const cx = Math.min(n - 1, Math.max(0, Math.floor(x / s)));
-    const cz = Math.min(n - 1, Math.max(0, Math.floor(z / s)));
-    const c = this.chunks[cz * n + cx];
+    const ci = this.chunkIndexAt(x, z);
+    if (this.active && !this.active[ci]) return;
+    const c = this.chunks[ci];
     const i = c.count;
     if ((i + 1) * 16 > c.mat.length) this.grow(c, i + 1);
     for (let k = 0; k < 16; k++) c.mat[i * 16 + k] = m[k];
@@ -242,7 +264,9 @@ export class ChunkedInstances {
 
   /** Uploads the pass's instances (only the used ranges) and refits chunk bounds. */
   end(): void {
-    for (const c of this.chunks) {
+    for (let ci = 0; ci < this.chunks.length; ci++) {
+      if (this.active && !this.active[ci]) continue;
+      const c = this.chunks[ci];
       if (c.count > c.cap) {
         let cap = Math.max(16, c.cap);
         while (cap < c.count) cap *= 2;
@@ -277,6 +301,7 @@ export class ChunkedInstances {
       }
       c.state = -1;
     }
+    this.active = null;
     if (!this.opts.dynamic) this.staticVersion++;
   }
 

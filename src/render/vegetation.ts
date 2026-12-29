@@ -8,7 +8,8 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { surfaceHeight } from './terrainMesh';
-import { layoutSettlements, isClaimed } from './props';
+import { layoutSettlements, isClaimed, CLAIM_RES } from './props';
+import type { SettlementLayout } from './props';
 import { ChunkedInstances } from './instanceChunks';
 import { instanceOrigin } from './propsKit';
 
@@ -16,7 +17,8 @@ import { instanceOrigin } from './propsKit';
  * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
  * Placement is deterministic per tile (hash of tile coords), on land only, never on house tiles or
  * close to a house (clearance grows with the house tier), never on swamps or below the waterline.
- * It is rebuilt only when terrain heights, houses or swamps change. Foliage sways in the vertex
+ * When terrain, houses, swamps or ecology change, only the 16x16-tile chunks whose scatter inputs
+ * changed are re-scattered, spread over frames within a ~1 ms budget. Foliage sways in the vertex
  * shader (per-instance phase from the instance position), so no per-frame CPU work.
  */
 
@@ -387,11 +389,25 @@ export interface Placement {
 const CLEAR_BIG = [0.75, 0.8, 0.95, 1.15, 1.35];
 const CLEAR_SMALL = [0.35, 0.38, 0.5, 0.65, 0.8];
 
+/** Living-forest density (0..1) below which a tile grows no trees. */
+const FOREST_TREE_MIN = 0.15;
+
+/** Tile rectangle [x0, x1) x [z0, z1). */
+export interface TileRect { x0: number; z0: number; x1: number; z1: number }
+
+type ScatterWorld = Pick<WorldState, 'terrain' | 'houses' | 'swamps' | 'ecology'>;
+
 /**
  * Deterministic scatter for the given world. Pure function of terrain heights, houses and swamps.
- * Calls `emit` for every placed object.
+ * Calls `emit` for every placed object. `region` limits the scatter to those tiles (same
+ * placements as a full scatter there); `layout` reuses a precomputed layoutSettlements(world).
  */
-export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' | 'swamps' | 'ecology'>, emit: (p: Placement) => void): void {
+export function scatterVegetation(
+  world: ScatterWorld,
+  emit: (p: Placement) => void,
+  region?: TileRect,
+  layout?: SettlementLayout,
+): void {
   const t = world.terrain;
   const size = t.size;
   const h = t.heights;
@@ -406,9 +422,10 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
   for (const s of world.swamps) if (s.x >= 0 && s.z >= 0 && s.x < size && s.z < size) swamp[s.z * size + s.x] = 1;
 
   // Settlement props (fields, pens, wells...) and house cores claim their ground.
-  const layout = layoutSettlements(world);
+  layout ??= layoutSettlements(world);
+  const claims = layout;
   const clear = (px: number, pz: number, big: boolean): boolean => {
-    if (isClaimed(layout, px, pz, big ? 0.3 : 0.05)) return false;
+    if (isClaimed(claims, px, pz, big ? 0.3 : 0.05)) return false;
     const tx = Math.floor(px), tz = Math.floor(pz);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -435,8 +452,10 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
     emit(p);
   };
 
-  for (let tz = 0; tz < size; tz++) {
-    for (let tx = 0; tx < size; tx++) {
+  const rx0 = Math.max(0, region?.x0 ?? 0), rx1 = Math.min(size, region?.x1 ?? size);
+  const rz0 = Math.max(0, region?.z0 ?? 0), rz1 = Math.min(size, region?.z1 ?? size);
+  for (let tz = rz0; tz < rz1; tz++) {
+    for (let tx = rx0; tx < rx1; tx++) {
       const k = tz * n + tx;
       const c0 = h[k], c1 = h[k + 1], c2 = h[k + n], c3 = h[k + n + 1];
       const hmax = Math.max(c0, c1, c2, c3), hmin = Math.min(c0, c1, c2, c3);
@@ -457,7 +476,7 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
       const treeP = isRiver || roadWear >= 45
         ? 0
         : ecoForest >= 0
-          ? (ecoForest > 0.15 ? 0.22 + ecoForest * 0.65 : 0) * (havg > 10.2 ? 0 : 1)
+          ? (ecoForest > FOREST_TREE_MIN ? 0.22 + ecoForest * 0.65 : 0) * (havg > 10.2 ? 0 : 1)
           : (sstep(0.5, 0.72, forestNoise) * 0.7 + 0.03) * (flat ? 0.3 : 1) * (havg > 10.2 ? 0 : 1);
       const treeMaturity = ecoForest >= 0 ? 0.55 + ecoForest * 0.55 : 1;
       for (let c = 0; c < 2; c++) {
@@ -512,14 +531,93 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
   }
 }
 
+/**
+ * Per-tile hash of every input scatterVegetation reads for that tile: corner heights, house level,
+ * swamp, settlement claims (its CLAIM_RES^2 cells) and ecology (river, road bands, moisture
+ * quantised to 1/64, forest density band). Forest uses the sim's visible band (forest >> 5, see
+ * WorldEcology.ecoVersion) plus the tree threshold, so slow in-band growth doesn't re-scatter;
+ * a chunk picks up in-band growth the next time anything in it changes. A tile's scatter also
+ * reads its 8 neighbours' inputs (surface gradients, house clearance, claim margins), so callers
+ * dilate changes by one tile.
+ */
+export function vegetationTileSignatures(world: ScatterWorld, layout: SettlementLayout, out?: Uint32Array): Uint32Array {
+  const t = world.terrain;
+  const size = t.size, n = size + 1, h = t.heights;
+  const sig = out && out.length === size * size ? out : new Uint32Array(size * size);
+  const occ = new Uint8Array(size * size);
+  for (const hs of world.houses) {
+    const x = Math.floor(hs.x), z = Math.floor(hs.z);
+    if (x >= 0 && z >= 0 && x < size && z < size) occ[z * size + x] = Math.max(occ[z * size + x]!, Math.max(1, Math.min(5, Math.round(hs.level))));
+  }
+  for (const s of world.swamps) if (s.x >= 0 && s.z >= 0 && s.x < size && s.z < size) occ[s.z * size + s.x]! |= 8;
+  const eco = world.ecology;
+  const R = CLAIM_RES, G = layout.size === size ? size * R : 0;
+  const mix = (k: number, v: number): number => Math.imul(k ^ v, 16777619);
+  for (let tz = 0; tz < size; tz++) {
+    for (let tx = 0; tx < size; tx++) {
+      const ti = tz * size + tx;
+      const k0 = tz * n + tx;
+      let k = 2166136261;
+      k = mix(k, Math.round(h[k0]! * 256));
+      k = mix(k, Math.round(h[k0 + 1]! * 256));
+      k = mix(k, Math.round(h[k0 + n]! * 256));
+      k = mix(k, Math.round(h[k0 + n + 1]! * 256));
+      k = mix(k, occ[ti]!);
+      if (eco) {
+        const r = eco.roads[ti]!;
+        const f = eco.forest[ti]!;
+        k = mix(k, (f >> 5) | (f / 255 > FOREST_TREE_MIN ? 8 : 0));
+        k = mix(k, (eco.flow[ti]! > 0 ? 1 : 0) | (r >= 40 ? 2 : 0) | (r >= 45 ? 4 : 0));
+        k = mix(k, Math.round(eco.moisture[ti]! * 64));
+      }
+      if (G) {
+        let bits = 0;
+        for (let j = 0; j < R; j++) {
+          const row = (tz * R + j) * G + tx * R;
+          for (let i = 0; i < R; i++) if (layout.claimed[row + i]) bits |= 1 << (j * R + i);
+        }
+        k = mix(k, bits);
+      }
+      sig[ti] = k >>> 0;
+    }
+  }
+  return sig;
+}
+
+/**
+ * Chunks (row-major, `chunk` tiles per side) holding a tile whose signature changed or a
+ * neighbour of one. Returns ascending chunk indices. Size mismatch = every chunk.
+ */
+export function dirtyVegetationChunks(prev: Uint32Array | null, next: Uint32Array, size: number, chunk: number): number[] {
+  const per = Math.max(1, Math.ceil(size / chunk));
+  const mark = new Uint8Array(per * per);
+  if (!prev || prev.length !== next.length) {
+    mark.fill(1);
+  } else {
+    for (let tz = 0; tz < size; tz++) {
+      for (let tx = 0; tx < size; tx++) {
+        const ti = tz * size + tx;
+        if (prev[ti] === next[ti]) continue;
+        const cx0 = Math.floor(Math.max(0, tx - 1) / chunk), cx1 = Math.floor(Math.min(size - 1, tx + 1) / chunk);
+        const cz0 = Math.floor(Math.max(0, tz - 1) / chunk), cz1 = Math.floor(Math.min(size - 1, tz + 1) / chunk);
+        for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) mark[cz * per + cx] = 1;
+      }
+    }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < mark.length; i++) if (mark[i]) out.push(i);
+  return out;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Layer
 // ---------------------------------------------------------------------------------------------
 
 export interface VegetationLayer {
   /**
-   * Re-scatters when terrain, houses, swamps or density changed. `time` (seconds) drives wind.
-   * Pass `stateChanged` when driven by sim events to skip per-frame house/swamp hashing.
+   * Re-scatters when terrain, houses, swamps, ecology or density changed. `time` (seconds) drives
+   * wind. Pass `stateChanged` when driven by sim events to skip per-frame house/swamp hashing.
+   * Changes queue the affected chunks; queued chunks are re-scattered within ~1 ms per call.
    */
   update(world: WorldState, terrainChanged: boolean, time: number, stateChanged?: boolean): void;
   /** Per frame: chunk LOD and distance culling. Returns true if shadow casters changed. */
@@ -539,6 +637,12 @@ export interface VegetationLayer {
 /** Tree/bush LOD switch distance and grass draw radius (world units from the chunk bounds). */
 const VEG_LOD_DISTANCE = 26;
 const GRASS_RADIUS = 34;
+/** Tiles per instancing chunk; also the unit of incremental re-scatter. */
+const VEG_CHUNK = 16;
+/** Per-frame CPU budget (ms) for scans + incremental chunk re-scatter. */
+const VEG_BUDGET_MS = 1;
+/** Min interval (ms) between change scans (whole-map signature diff, ~0.3 ms at 64x64). */
+const VEG_SCAN_INTERVAL_MS = 100;
 
 export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   const time = uniform(0);
@@ -569,7 +673,7 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
       material: k === 'rock' ? rockMat : grass ? tuftMat : treeMat,
       // Grass is too small to cast useful shadows; rocks and bushes are tiny too but sit on slopes.
       castShadow: !grass,
-      chunk: 16,
+      chunk: VEG_CHUNK,
     });
   }
 
@@ -601,13 +705,18 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     layers[kind].push(m4.elements, tint, undefined, scale * 1.1);
   }
 
-  function rebuild(world: WorldState): void {
-    if (world.terrain.size !== size) {
-      size = world.terrain.size;
-      for (const k of kinds) layers[k].setMapSize(size);
-    }
-    for (const k of kinds) layers[k].begin();
+  /** Scatters `region` (or the whole map) into the layers. With `chunk`, only that chunk is replaced. */
+  function scatterInto(world: WorldState, layout: SettlementLayout, chunk?: number): void {
+    const only = chunk === undefined ? undefined : [chunk];
+    for (const k of kinds) layers[k].begin(only);
     const h = world.terrain.heights;
+    let region: TileRect | undefined;
+    if (chunk !== undefined) {
+      const per = layers.oak.chunksPerSide;
+      const cx = chunk % per, cz = Math.floor(chunk / per);
+      // One tile of border: placements near a chunk edge may land across it (density extras).
+      region = { x0: cx * VEG_CHUNK - 1, z0: cz * VEG_CHUNK - 1, x1: (cx + 1) * VEG_CHUNK + 1, z1: (cz + 1) * VEG_CHUNK + 1 };
+    }
     scatterVegetation(world, (p) => {
       // Density < 1 keeps a stable, hash-selected subset.
       if (density < 1 && hash3(p.x, p.z, 9) >= density) return;
@@ -619,9 +728,72 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
         const y = surfaceHeight(h, size, x, z) - (p.kind === 'bush' ? 0.01 : 0.005);
         if (y > WATER_LEVEL + 0.5) put(p.kind, x, y, z, p.rot + 2.1, p.scale * 0.85);
       }
-    });
+    }, region, layout);
     for (const k of kinds) layers[k].end();
     version++;
+  }
+
+  // Incremental re-scatter state: per-tile input signatures of the last scan, the layout they were
+  // computed with, and chunks still waiting to be re-scattered (nearest to the camera first).
+  let sig: Uint32Array | null = null;
+  let layout: SettlementLayout | null = null;
+  const pending = new Set<number>();
+  const camAt = new THREE.Vector3();
+  let chunkMs = 0.3;
+  let rebuiltChunks = 0;
+  let fullRebuilds = 0;
+  let scans = 0;
+  let scanWanted = false;
+  let lastScanAt = -Infinity;
+  /** Debug timing (ms): total in update(), worst single update(). */
+  let updMs = 0, updMax = 0, updOver = 0, updN = 0;
+
+  /** Synchronous full rebuild (first build, map size or density change). */
+  function rebuild(world: WorldState): void {
+    if (world.terrain.size !== size) {
+      size = world.terrain.size;
+      for (const k of kinds) layers[k].setMapSize(size);
+    }
+    layout = layoutSettlements(world);
+    sig = vegetationTileSignatures(world, layout, sig ?? undefined);
+    pending.clear();
+    scatterInto(world, layout);
+    fullRebuilds++;
+  }
+
+  /** Diffs tile inputs against the last scan and queues the chunks that changed. */
+  function scan(world: WorldState): void {
+    layout = layoutSettlements(world);
+    const next = vegetationTileSignatures(world, layout);
+    for (const c of dirtyVegetationChunks(sig, next, size, VEG_CHUNK)) pending.add(c);
+    sig = next;
+  }
+
+  /**
+   * Re-scatters queued chunks within `budgetMs`. With the full budget available, at least one
+   * chunk runs even if its estimated cost exceeds it, so the queue always drains.
+   */
+  function drain(world: WorldState, budgetMs: number): void {
+    if (!pending.size || !layout) return;
+    const per = layers.oak.chunksPerSide;
+    const t0 = performance.now();
+    let done = 0;
+    while (pending.size) {
+      const over = performance.now() - t0 + chunkMs > budgetMs;
+      if (over && (done > 0 || budgetMs < VEG_BUDGET_MS)) break;
+      let best = -1, bestD = Infinity;
+      for (const c of pending) {
+        const dx = ((c % per) + 0.5) * VEG_CHUNK - camAt.x, dz = (Math.floor(c / per) + 0.5) * VEG_CHUNK - camAt.z;
+        const d = dx * dx + dz * dz;
+        if (d < bestD) { bestD = d; best = c; }
+      }
+      pending.delete(best);
+      const c0 = performance.now();
+      scatterInto(world, layout, best);
+      chunkMs = chunkMs * 0.7 + (performance.now() - c0) * 0.3;
+      done++;
+      rebuiltChunks++;
+    }
   }
 
   function stateKey(world: WorldState): number {
@@ -636,24 +808,44 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
       time.value = t;
       const eco = world.ecology;
       const ecoChanged = eco !== undefined && (eco.ecoVersion !== lastEcoVer || eco.hydroVersion !== lastHydroVer);
+      let changed: boolean;
       if (stateChanged !== undefined) {
-        if (terrainChanged || dirty || stateChanged || ecoChanged || world.terrain.size !== size || key === -1) {
-          key = 0;
-          dirty = false;
-          if (eco) { lastEcoVer = eco.ecoVersion; lastHydroVer = eco.hydroVersion; }
-          rebuild(world);
-        }
-        return;
-      }
-      const k = stateKey(world);
-      if (terrainChanged || dirty || ecoChanged || k !== key || world.terrain.size !== size) {
+        changed = terrainChanged || stateChanged || ecoChanged;
+      } else {
+        const k = stateKey(world);
+        changed = terrainChanged || ecoChanged || k !== key;
         key = k;
+      }
+      if (eco) { lastEcoVer = eco.ecoVersion; lastHydroVer = eco.hydroVersion; }
+      const u0 = performance.now();
+      let full = false;
+      if (changed) scanWanted = true;
+      let budget = VEG_BUDGET_MS;
+      if (dirty || world.terrain.size !== size || !sig) {
         dirty = false;
-        if (eco) { lastEcoVer = eco.ecoVersion; lastHydroVer = eco.hydroVersion; }
+        full = true;
+        scanWanted = false;
         rebuild(world);
+      } else if (scanWanted && (terrainChanged || u0 - lastScanAt >= VEG_SCAN_INTERVAL_MS)) {
+        // Rate-limited (terrain edits excepted, so plants never float over a lowered tile for long):
+        // at 20x sim speed houses/ecology change nearly every frame.
+        scanWanted = false;
+        lastScanAt = u0;
+        scan(world);
+        scans++;
+        budget -= performance.now() - u0;
+      }
+      if (!full) drain(world, budget);
+      const du = performance.now() - u0;
+      if (!full) {
+        updMs += du;
+        updN++;
+        if (du > 1.2) updOver++;
+        if (du > updMax) updMax = du;
       }
     },
     updateView(cam) {
+      camAt.copy(cam);
       let changed = false;
       for (const k of kinds) if (layers[k].updateView(cam)) changed = true;
       return changed;
@@ -675,6 +867,11 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     stats() {
       const out: Record<string, [number, number, number]> = {};
       for (const k of kinds) out[k] = layers[k].stats();
+      // [full rebuilds, chunk re-scatters, chunks pending]
+      out.rescatter = [fullRebuilds, rebuiltChunks, pending.size];
+      // [scans, mean update ms, worst update ms] and [updates, updates over 1.2 ms, ms per chunk]
+      out.rescatterCpu = [scans, Math.round((updMs / Math.max(1, updN)) * 1000) / 1000, Math.round(updMax * 100) / 100];
+      out.rescatterSlow = [updN, updOver, Math.round(chunkMs * 1000) / 1000];
       return out;
     },
     dispose() {

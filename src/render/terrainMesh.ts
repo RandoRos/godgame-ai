@@ -261,6 +261,49 @@ export interface TerrainMeshUniforms {
 /**
  * @param makeMaterial builds the surface material; receives uniforms owned by the renderer.
  */
+/**
+ * Writes ecology channels of the RGBA ground splat (`data`, size*size*4): G moisture and A river
+ * wetness when `hydro`, B road wear when `roads`. Returns true if any byte changed.
+ */
+export function writeEcologySplat(
+  data: Uint8Array,
+  size: number,
+  eco: Pick<WorldEcology, 'moisture' | 'roads' | 'flow'>,
+  hydro: boolean,
+  roads: boolean,
+): boolean {
+  const { moisture, flow } = eco;
+  let changed = false;
+  for (let z = 0; z < size; z++) {
+    const row = z * size;
+    for (let x = 0; x < size; x++) {
+      const i = row + x;
+      const o = i * 4;
+      if (roads) {
+        const r = eco.roads[i]!;
+        if (data[o + 2] !== r) { data[o + 2] = r; changed = true; }
+      }
+      if (!hydro) continue;
+      const m = Math.round(Math.max(0, Math.min(1, moisture[i]!)) * 255);
+      if (data[o + 1] !== m) { data[o + 1] = m; changed = true; }
+      const fl = flow[i]!;
+      let wet = fl > 0 ? 0.72 + Math.min(1, fl * 0.25) * 0.28 : 0;
+      if (wet === 0) {
+        // Soft wet-bank & estuary halo along tiles directly bordering a river.
+        const adj =
+          (x > 0 && flow[i - 1]! > 0) ||
+          (x + 1 < size && flow[i + 1]! > 0) ||
+          (z > 0 && flow[i - size]! > 0) ||
+          (z + 1 < size && flow[i + size]! > 0);
+        if (adj) wet = 0.36;
+      }
+      const w = Math.round(wet * 255);
+      if (data[o + 3] !== w) { data[o + 3] = w; changed = true; }
+    }
+  }
+  return changed;
+}
+
 export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => THREE.Material): TerrainRenderer {
   let settleData = new Uint8Array([0, 90, 0, 0]);
   let settleTex = new THREE.DataTexture(settleData, 1, 1, THREE.RGBAFormat);
@@ -650,33 +693,20 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
 
   let ecoHydroVer = -1;
   let ecoVer = -1;
+  /**
+   * Ground splat from ecology: G = moisture, A = river wetness (hydrology), B = road wear (ecology).
+   * Only the channels whose source version changed are rewritten, and the texture is re-uploaded
+   * only if a byte actually changed. (three r188's WebGPU backend ignores Texture.updateRanges, so
+   * a changed texture is uploaded whole; at 64x64 RGBA that is 16 KB.)
+   */
   function setEcology(eco: WorldEcology | undefined): void {
     if (!eco || eco.size !== size) return;
-    if (eco.hydroVersion === ecoHydroVer && eco.ecoVersion === ecoVer) return;
+    const hydro = eco.hydroVersion !== ecoHydroVer;
+    const roadsChanged = eco.ecoVersion !== ecoVer;
+    if (!hydro && !roadsChanged) return;
     ecoHydroVer = eco.hydroVersion;
     ecoVer = eco.ecoVersion;
-    const { moisture, roads, flow } = eco;
-    for (let z = 0; z < size; z++) {
-      const row = z * size;
-      for (let x = 0; x < size; x++) {
-        const i = row + x;
-        settleData[i * 4 + 1] = Math.round(Math.max(0, Math.min(1, moisture[i]!)) * 255);
-        settleData[i * 4 + 2] = roads[i]!;
-        const fl = flow[i]!;
-        let wet = fl > 0 ? 0.72 + Math.min(1, fl * 0.25) * 0.28 : 0;
-        if (wet === 0) {
-          // Soft wet-bank & estuary halo along tiles directly bordering a river.
-          const adj =
-            (x > 0 && flow[i - 1]! > 0) ||
-            (x + 1 < size && flow[i + 1]! > 0) ||
-            (z > 0 && flow[i - size]! > 0) ||
-            (z + 1 < size && flow[i + size]! > 0);
-          if (adj) wet = 0.36;
-        }
-        settleData[i * 4 + 3] = Math.round(wet * 255);
-      }
-    }
-    settleTex.needsUpdate = true;
+    if (writeEcologySplat(settleData, size, eco, hydro, roadsChanged)) settleTex.needsUpdate = true;
   }
 
   function update(terrain: Terrain): boolean {
