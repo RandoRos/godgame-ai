@@ -5,6 +5,7 @@ import {
   Fn, uniform, attribute, vec2, vec3, vec4, float, sin, cos, positionLocal, modelWorldMatrix,
 } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { FOREST_TREE_THRESHOLD, ROAD_CLEAR_THRESHOLD, ROAD_THRESHOLD } from '../sim/ecology';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { surfaceHeight } from './terrainMesh';
@@ -389,8 +390,8 @@ export interface Placement {
 const CLEAR_BIG = [0.75, 0.8, 0.95, 1.15, 1.35];
 const CLEAR_SMALL = [0.35, 0.38, 0.5, 0.65, 0.8];
 
-/** Living-forest density (0..1) below which a tile grows no trees. */
-const FOREST_TREE_MIN = 0.15;
+/** Minimum raw forest byte aligned with the sim's 32-wide density bands (`forest >> 5 >= 1`). */
+const FOREST_TREE_MIN_RAW = FOREST_TREE_THRESHOLD;
 
 /** Tile rectangle [x0, x1) x [z0, z1). */
 export interface TileRect { x0: number; z0: number; x1: number; z1: number }
@@ -469,14 +470,15 @@ export function scatterVegetation(
       const steep = hmax - hmin;
       const flat = steep === 0;
       const forestNoise = vnoise(tx * 0.09, tz * 0.09, 1) * 0.7 + vnoise(tx * 0.23, tz * 0.23, 2) * 0.3;
-      const ecoForest = eco ? eco.forest[ti]! / 255 : -1;
+      const ecoForestRaw = eco ? eco.forest[ti]! : -1;
+      const ecoForest = ecoForestRaw >= 0 ? ecoForestRaw / 255 : -1;
       const kindNoise = vnoise(tx * 0.15, tz * 0.15, 3);
 
-      // Trees: driven by living `world.ecology.forest` when present, else static noise fallback.
-      const treeP = isRiver || roadWear >= 45
+      // Trees: driven by living `world.ecology.forest` (aligned with sim's 32-wide bands & ROAD_THRESHOLD).
+      const treeP = isRiver || roadWear >= ROAD_THRESHOLD
         ? 0
-        : ecoForest >= 0
-          ? (ecoForest > FOREST_TREE_MIN ? 0.22 + ecoForest * 0.65 : 0) * (havg > 10.2 ? 0 : 1)
+        : ecoForestRaw >= 0
+          ? (ecoForestRaw >= FOREST_TREE_MIN_RAW ? 0.22 + ecoForest * 0.65 : 0) * (havg > 10.2 ? 0 : 1)
           : (sstep(0.5, 0.72, forestNoise) * 0.7 + 0.03) * (flat ? 0.3 : 1) * (havg > 10.2 ? 0 : 1);
       const treeMaturity = ecoForest >= 0 ? 0.55 + ecoForest * 0.55 : 1;
       for (let c = 0; c < 2; c++) {
@@ -489,8 +491,8 @@ export function scatterVegetation(
         const kind: Kind = r < conif ? 'conifer' : hashTile(tx, tz, 40 + c) < 0.35 + (kindNoise - 0.5) ? 'birch' : 'oak';
         put(kind, x, z, (0.78 + 0.5 * hashTile(tx, tz, 50 + c)) * treeMaturity, hashTile(tx, tz, 60 + c) * Math.PI * 2, 0.02);
       }
-      // Bushes, mostly at forest edges & moist banks (cleared on roads and rivers).
-      const bushP = isRiver || roadWear >= 40
+      // Bushes, mostly at forest edges & moist banks (cleared on footpath band ROAD_CLEAR_THRESHOLD and rivers).
+      const bushP = isRiver || roadWear >= ROAD_CLEAR_THRESHOLD
         ? 0
         : (0.1 + 0.35 * sstep(0.35, 0.55, ecoForest >= 0 ? ecoForest : forestNoise) * (1 - sstep(0.62, 0.75, forestNoise)))
           * (0.8 + moist * 0.45);
@@ -508,7 +510,7 @@ export function scatterVegetation(
         if (y > W + 0.05 && clear(x, z, false)) put('rock', x, z, 0.5 + 1.1 * hashTile(tx, tz, 86 + c) ** 2, hashTile(tx, tz, 88 + c) * 6.28, 0.025);
       }
       // Grass tufts & wildflowers: suppressed on worn dirt roads/rivers, lusher along moist riverbanks.
-      if (havg < 8.5 && !isRiver && roadWear < 45) {
+      if (havg < 8.5 && !isRiver && roadWear < ROAD_CLEAR_THRESHOLD) {
         let drop = false;
         for (let dz = -1; dz <= 2 && !drop; dz++) {
           for (let dx = -1; dx <= 2; dx++) {
@@ -566,8 +568,8 @@ export function vegetationTileSignatures(world: ScatterWorld, layout: Settlement
       if (eco) {
         const r = eco.roads[ti]!;
         const f = eco.forest[ti]!;
-        k = mix(k, (f >> 5) | (f / 255 > FOREST_TREE_MIN ? 8 : 0));
-        k = mix(k, (eco.flow[ti]! > 0 ? 1 : 0) | (r >= 40 ? 2 : 0) | (r >= 45 ? 4 : 0));
+        k = mix(k, f >> 5);
+        k = mix(k, (eco.flow[ti]! > 0 ? 1 : 0) | (r >= ROAD_CLEAR_THRESHOLD ? 2 : 0) | (r >= ROAD_THRESHOLD ? 4 : 0));
         k = mix(k, Math.round(eco.moisture[ti]! * 64));
       }
       if (G) {

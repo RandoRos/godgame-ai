@@ -7,8 +7,12 @@ import type { WorldEcology, WorldState } from './types';
 
 /** Ecology simulation step cadence (ticks). 20 ticks = 2.0 s at 1x speed. */
 export const ECO_PERIOD = 20;
-/** Road wear threshold above which a tile counts as an established dirt road (speed & path bonus). */
+/** First visible footpath road-wear band (`roads >> 5 >= 1`): clears bushes and grass tufts. */
+export const ROAD_CLEAR_THRESHOLD = 32;
+/** Road wear threshold above which a tile counts as an established dirt road (speed, path bonus, clears trees). */
 export const ROAD_THRESHOLD = 55;
+/** First visible woodland density band (`forest >> 5 >= 1`): minimum density to grow trees. */
+export const FOREST_TREE_THRESHOLD = 32;
 /** Forest density threshold above which a tile supplies woodland/timber. */
 export const FOREST_THRESHOLD = 95;
 /**

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { flat } from './helpers/fakeTerrain';
 import {
-  ECO_PERIOD, ECO_PUBLISH_PERIOD, ROAD_THRESHOLD, bumpEcoVersion, createEmptyEcology, forestBandChanged, roadBandChanged,
+  ECO_PERIOD, ECO_PUBLISH_PERIOD, FOREST_TREE_THRESHOLD, ROAD_CLEAR_THRESHOLD, ROAD_THRESHOLD, bumpEcoVersion, createEmptyEcology, forestBandChanged, roadBandChanged,
   applyAction, createTerrain, createWorld, fertilityMultiplier, isRiverTile, isRoadTile,
   mulberry32, recomputeHydrology, recordRoadStep, stepEcology, tickWorld, timberMultiplier,
   housePopulation,
 } from '../src/sim';
+import { scatterVegetation, vegetationTileSignatures } from '../src/render/vegetation';
+import { layoutSettlements } from '../src/render/props';
 
 describe('hydrology & ecology simulation', () => {
   it('seeds highland springs, flows rivers downhill, and diffuses valley moisture', () => {
@@ -193,8 +195,52 @@ describe('ecoVersion bumps only on visible changes', () => {
     expect(bumps).toBeLessThanOrEqual(6000 / ECO_PUBLISH_PERIOD + edits);
     expect(bumps).toBeLessThan(442 / 3);
     // Hash of forest + roads after 6000 ticks: a lock on the default game's ecology. First computed with the
-    // pre-publish-cadence code (9f45868, '260ebf9d'); re-recorded when map generation gained great rivers/lakes
-    // and the rival AI gained a 20-minute grace period (both change where people walk and settle).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('af1ef7d4');
+    // pre-publish-cadence code (9f45868, '260ebf9d'); re-recorded when map generation gained great rivers/lakes,
+    // rival AI grace period, and organic shallow lake carving (#3).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('8961cf4c');
   }, 60000);
+
+  it('vegetation forest and road thresholds align with sim ecoVersion bands (#13)', () => {
+    // Crossing FOREST_TREE_THRESHOLD (32) triggers forestBandChanged.
+    expect(forestBandChanged(FOREST_TREE_THRESHOLD - 1, FOREST_TREE_THRESHOLD)).toBe(true);
+    // Crossing ROAD_CLEAR_THRESHOLD (32) and ROAD_THRESHOLD (55) trigger roadBandChanged.
+    expect(roadBandChanged(ROAD_CLEAR_THRESHOLD - 1, ROAD_CLEAR_THRESHOLD)).toBe(true);
+    expect(roadBandChanged(ROAD_THRESHOLD - 1, ROAD_THRESHOLD)).toBe(true);
+
+    // Transitions inside a band between 32..54 leave vegetation signatures unchanged.
+    const w = createWorld(createTerrain(32, 7), 1);
+    const eco = w.ecology!;
+    const layout = layoutSettlements(w);
+    const ti = 16 * 32 + 16;
+    eco.flow[ti] = 0;
+    eco.forest[ti] = 35;
+    eco.roads[ti] = 35;
+    const s0 = vegetationTileSignatures(w, layout);
+    eco.forest[ti] = 50; // same forest >> 5 band (1)
+    eco.roads[ti] = 50;  // between ROAD_CLEAR_THRESHOLD (32) and ROAD_THRESHOLD (55)
+    const s1 = vegetationTileSignatures(w, layout);
+    expect(s1[ti]).toBe(s0[ti]);
+
+    // Crossing ROAD_THRESHOLD (55) or dropping below FOREST_TREE_THRESHOLD (32) flips the signature.
+    eco.roads[ti] = ROAD_THRESHOLD;
+    const s2 = vegetationTileSignatures(w, layout);
+    expect(s2[ti]).not.toBe(s1[ti]);
+
+    eco.forest[ti] = FOREST_TREE_THRESHOLD - 1;
+    const s3 = vegetationTileSignatures(w, layout);
+    expect(s3[ti]).not.toBe(s2[ti]);
+
+    // Scatter produces zero trees below FOREST_TREE_THRESHOLD or at ROAD_THRESHOLD.
+    const treesAt = (forest: number, road: number): number => {
+      eco.forest[ti] = forest;
+      eco.roads[ti] = road;
+      let n = 0;
+      scatterVegetation(w, (p) => {
+        if ((p.kind === 'oak' || p.kind === 'birch' || p.kind === 'conifer') && Math.floor(p.x) === 16 && Math.floor(p.z) === 16) n++;
+      }, { x0: 15, z0: 15, x1: 18, z1: 18 }, layout);
+      return n;
+    };
+    expect(treesAt(FOREST_TREE_THRESHOLD - 1, 0)).toBe(0);
+    expect(treesAt(255, ROAD_THRESHOLD)).toBe(0);
+  });
 });

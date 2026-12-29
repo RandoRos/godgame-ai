@@ -9,6 +9,7 @@ import { createRiverFixture, FIXTURE_SIZE } from '../src/render/freshwaterFixtur
 import { createRiverLayer } from '../src/render/rivers';
 import { groundY } from '../src/render/terrainMesh';
 import { countVertexBuffers, WEBGPU_MAX_VERTEX_BUFFERS } from '../src/render/propsKit';
+import { createTerrain, createWorld } from '../src/sim';
 import type { WorldState } from '../src/sim/types';
 
 function fixtureGrid() {
@@ -206,6 +207,52 @@ describe('river layer on the fixture', () => {
       const p = m.geometry.getAttribute('position');
       if (!p) continue;
       for (let i = 0; i < p.array.length; i++) expect(Number.isFinite(p.array[i]!), m.name).toBe(true);
+    }
+    rivers.dispose();
+  });
+
+  it('never places springhead shrines submerged inside lakes or pools (#4) and dresses lake shores with sandbars (#3)', () => {
+    const world = createWorld(createTerrain(64, 1), 1);
+    const eco = world.ecology!;
+    const field = buildFreshField(world.terrain, eco);
+    const bars = computeSandbars(world.terrain, field, eco.flowDir, eco.flow);
+
+    // At least some dry/shallow shore tiles adjacent to pool tiles get sandbar dressing (#3).
+    let poolShoreBars = 0;
+    const size = field.size;
+    for (let z = 0; z < size; z++) {
+      for (let x = 0; x < size; x++) {
+        const i = z * size + x;
+        if (field.pool[i] || !(bars[i]! > 0.2)) continue;
+        let nearPool = false;
+        for (let dz = -1; dz <= 1 && !nearPool; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx, nz = z + dz;
+            if (nx >= 0 && nz >= 0 && nx < size && nz < size && field.pool[nz * size + nx]) nearPool = true;
+          }
+        }
+        if (nearPool) poolShoreBars++;
+      }
+    }
+    expect(poolShoreBars).toBeGreaterThan(0);
+
+    // Every placed shrine must sit on dry ground above any local water surface (#4).
+    const scene = new THREE.Scene();
+    const rivers = createRiverLayer(scene);
+    rivers.update(world, 0.5);
+    const shrineMesh = scene.getObjectByName('river-shrine') as THREE.InstancedMesh;
+    expect(shrineMesh).toBeTruthy();
+    const m = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    for (let i = 0; i < shrineMesh.count; i++) {
+      shrineMesh.getMatrixAt(i, m);
+      pos.setFromMatrixPosition(m);
+      const tx = Math.floor(pos.x), tz = Math.floor(pos.z);
+      const ti = tz * size + tx;
+      expect(field.pool[ti], `shrine ${i} at (${pos.x.toFixed(1)}, ${pos.z.toFixed(1)})`).toBe(0);
+      if (Number.isFinite(field.surf[ti]!)) {
+        expect(pos.y + 0.04).toBeGreaterThanOrEqual(field.surf[ti]! + 0.05);
+      }
     }
     rivers.dispose();
   });
