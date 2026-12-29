@@ -498,9 +498,19 @@ export interface PropsLayer {
   dispose(): void;
 }
 
-const CAP_FIELDS = 1536;
-const CAP_SMALL = 2048;
-const CAP_TALL = 512;
+const CAP_KIND: Record<StaticKind, number> = {
+  fieldGreen: 768,
+  fieldGold: 768,
+  haystack: 384,
+  woodpile: 384,
+  barrels: 384,
+  well: 192,
+  cart: 384,
+  pen: 256,
+  bannerPole: 256,
+  watchtower: 256,
+  windmill: 256,
+};
 const CAP_ANIMALS = 768;
 const CAP_SAILS = 128;
 
@@ -508,44 +518,46 @@ const FIELD_KINDS: readonly StaticKind[] = ['fieldGreen', 'fieldGold'];
 const SMALL_KINDS: readonly StaticKind[] = ['haystack', 'woodpile', 'barrels', 'well', 'cart', 'pen', 'bannerPole'];
 const TALL_KINDS: readonly StaticKind[] = ['watchtower', 'windmill'];
 
-interface PropBatch {
-  mesh: THREE.BatchedMesh;
-  geoIds: Partial<Record<StaticKind, number>>;
-  active: number[];
+interface PropBucket {
+  kind: StaticKind;
+  mesh: THREE.InstancedMesh;
+  geo: THREE.BufferGeometry;
   cap: number;
+  count: number;
 }
 
-function makePropBatch(
+interface PropGroup {
+  group: THREE.Group;
+  buckets: PropBucket[];
+}
+
+function makePropGroup(
   scene: THREE.Scene,
   name: string,
   kinds: readonly StaticKind[],
   builders: Record<StaticKind, () => THREE.BufferGeometry>,
   material: THREE.Material,
-  cap: number,
   castShadow: boolean,
-): PropBatch {
-  const built = kinds.map((k) => [k, builders[k]()] as const);
-  let maxVerts = 0;
-  let maxIdx = 0;
-  for (const [, g] of built) {
-    maxVerts += g.getAttribute('position').count;
-    maxIdx += g.index ? g.index.count : g.getAttribute('position').count;
+): PropGroup {
+  const group = new THREE.Group();
+  group.name = name;
+  scene.add(group);
+  const buckets: PropBucket[] = [];
+  for (const kind of kinds) {
+    const geo = builders[kind]();
+    const cap = CAP_KIND[kind];
+    const mesh = new THREE.InstancedMesh(geo, material, cap);
+    mesh.name = `props-${kind}`;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = true;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.setColorAt(0, TRIBE_COLORS[0]);
+    group.add(mesh);
+    buckets.push({ kind, mesh, geo, cap, count: 0 });
   }
-  const mesh = new THREE.BatchedMesh(cap, Math.max(1, maxVerts), Math.max(1, maxIdx), material);
-  mesh.name = name;
-  mesh.castShadow = castShadow;
-  mesh.receiveShadow = true;
-  mesh.perObjectFrustumCulled = true;
-  mesh.sortObjects = true;
-  const geoIds: Partial<Record<StaticKind, number>> = {};
-  for (const [k, g] of built) {
-    geoIds[k] = mesh.addGeometry(g);
-    g.dispose();
-  }
-  // Pre-enable batching color texture so shader compilation stays stable even when count is 0.
-  mesh.visible = false;
-  scene.add(mesh);
-  return { mesh, geoIds, active: [], cap };
+  return { group, buckets };
 }
 
 export function createPropsLayer(
@@ -562,15 +574,14 @@ export function createPropsLayer(
     geos.push(geo);
     return new ChunkedInstances(scene, { name, geometry: geo, material: instancedMaterial, chunk: 32, castShadow, dynamic, maxDistance: dynamic ? 120 : Infinity });
   };
-  // Static props packed into 3 BatchedMesh buckets (WEBGL_multi_draw): collapses 44+ chunk draws into 3.
-  const fieldBatch = makePropBatch(scene, 'props-field', FIELD_KINDS, builders, batchMaterial, CAP_FIELDS, false);
-  const smallBatch = makePropBatch(scene, 'props-small', SMALL_KINDS, builders, batchMaterial, CAP_SMALL, true);
-  const tallBatch = makePropBatch(scene, 'props-tall', TALL_KINDS, builders, batchMaterial, CAP_TALL, true);
-  const batches = [fieldBatch, smallBatch, tallBatch];
-  const batchOf = {} as Record<StaticKind, PropBatch>;
-  for (const k of FIELD_KINDS) batchOf[k] = fieldBatch;
-  for (const k of SMALL_KINDS) batchOf[k] = smallBatch;
-  for (const k of TALL_KINDS) batchOf[k] = tallBatch;
+  // Per-kind frustum-culled InstancedMeshes grouped under props-field / props-small / props-tall
+  // (avoids BatchedMesh draw-call expansion on WebGPU and keeps reflection-cull group names intact).
+  const fieldGroup = makePropGroup(scene, 'props-field', FIELD_KINDS, builders, instancedMaterial, false);
+  const smallGroup = makePropGroup(scene, 'props-small', SMALL_KINDS, builders, instancedMaterial, true);
+  const tallGroup = makePropGroup(scene, 'props-tall', TALL_KINDS, builders, instancedMaterial, true);
+  const groups = [fieldGroup, smallGroup, tallGroup];
+  const bucketOf = {} as Record<StaticKind, PropBucket>;
+  for (const g of groups) for (const b of g.buckets) bucketOf[b.kind] = b;
 
   // Animals move every frame; casting would force a shadow-map update per frame.
   const sheepLayer = chunked('props-sheep', sheep(), false, true);
@@ -618,31 +629,29 @@ export function createPropsLayer(
       size = world.terrain.size;
       for (const l of allLayers) l.setMapSize(size);
     }
-    for (const b of batches) {
-      for (let i = 0; i < b.active.length; i++) b.mesh.deleteInstance(b.active[i]!);
-      b.active.length = 0;
-    }
+    for (const g of groups) for (const b of g.buckets) b.count = 0;
     mills.length = 0;
     for (const pr of layout.props) {
-      const b = batchOf[pr.kind];
-      if (b.active.length >= b.cap) continue;
-      const geoId = b.geoIds[pr.kind];
-      if (geoId === undefined) continue;
+      const b = bucketOf[pr.kind];
+      if (!b || b.count >= b.cap) continue;
       const y = ground(pr.x, pr.z);
       p.set(pr.x, y, pr.z);
       q.setFromAxisAngle(up, pr.rot);
       m4.compose(p, q, one);
-      const id = b.mesh.addInstance(geoId);
-      b.mesh.setMatrixAt(id, m4);
-      b.mesh.setColorAt(id, TRIBE_COLORS[pr.tribe]);
-      b.active.push(id);
+      b.mesh.setMatrixAt(b.count, m4);
+      b.mesh.setColorAt(b.count, TRIBE_COLORS[pr.tribe]);
+      b.count++;
       if (pr.kind === 'windmill' && mills.length < CAP_SAILS) mills.push({ x: pr.x, z: pr.z, rot: pr.rot, y });
     }
-    for (const b of batches) {
-      b.mesh.visible = enabled && b.active.length > 0;
-      if (b.active.length > 0) {
-        b.mesh.computeBoundingBox();
-        b.mesh.computeBoundingSphere();
+    for (const g of groups) {
+      for (const b of g.buckets) {
+        b.mesh.count = b.count;
+        b.mesh.visible = enabled && b.count > 0;
+        if (b.count > 0) {
+          b.mesh.instanceMatrix.needsUpdate = true;
+          if (b.mesh.instanceColor) b.mesh.instanceColor.needsUpdate = true;
+          b.mesh.computeBoundingSphere();
+        }
       }
     }
     villagers.length = 0;
@@ -732,15 +741,18 @@ export function createPropsLayer(
       if (on === enabled) return;
       enabled = on;
       for (const l of allLayers) l.setEnabled(on);
-      for (const b of batches) b.mesh.visible = on && b.active.length > 0;
+      for (const g of groups) for (const b of g.buckets) b.mesh.visible = on && b.count > 0;
       sailMesh.visible = on;
       key = -1; // shadow casters changed; also re-sync after being off
     },
     dispose() {
       for (const l of allLayers) l.dispose();
-      for (const b of batches) {
-        scene.remove(b.mesh);
-        b.mesh.dispose();
+      for (const g of groups) {
+        scene.remove(g.group);
+        for (const b of g.buckets) {
+          b.mesh.dispose();
+          b.geo.dispose();
+        }
       }
       for (const g of geos) g.dispose();
       scene.remove(sailMesh);

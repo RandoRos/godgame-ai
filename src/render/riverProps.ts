@@ -265,18 +265,37 @@ export interface RiverPropsLayer {
   dispose(): void;
 }
 
-const MAX_RIVER_PROPS = 512;
+const PROP_CAPS: Record<RiverPropKind, number> = {
+  shrine: 16,
+  bridge: 64,
+  watermill: 32,
+  boulder: 192,
+  reeds: 256,
+  lilies: 192,
+};
 const MAX_WHEELS = 32;
 export const MAX_BANK_ROCKS = 768;
 
+/** Deterministic subtle natural tint for river bank rocks so clusters don't read as uniform flat grey. */
+function bankRockTint(r: BankRock, out: THREE.Color): THREE.Color {
+  const h = Math.sin(r.x * 12.9898 + r.z * 78.233 + r.rotY * 37.719) * 43758.5453;
+  const f = h - Math.floor(h);
+  const h2 = Math.sin(r.x * 39.346 + r.z * 11.135 + r.scale * 53.1) * 24634.6345;
+  const f2 = h2 - Math.floor(h2);
+  const lum = 0.78 + f * 0.3;
+  // Blend between cool wet slate, warm river stone, and mossy olive-grey.
+  if (f2 < 0.35) out.setRGB(lum * 0.94, lum * 0.97, lum * 1.03);
+  else if (f2 < 0.7) out.setRGB(lum * 1.04, lum * 0.99, lum * 0.91);
+  else out.setRGB(lum * 0.93, lum * 1.02, lum * 0.9);
+  return out;
+}
+
 /**
- * Renders all riverside architecture & flora in 2 draw calls:
- * 1 `BatchedMesh` for shrines, bridges, watermills, mossy boulders, reeds & lily pads, plus
- * 1 `InstancedMesh` for continuously spinning wooden watermill wheels, plus
- * 1 `InstancedMesh` for bank rocks along steep reaches and plunge pools (static, rebuilt with hydrology).
+ * Renders riverside architecture & flora as per-kind frustum-culled `InstancedMesh`es (<= 6 draws
+ * under `'river-props'`, avoiding `BatchedMesh` draw-call expansion on WebGPU), plus
+ * 1 `InstancedMesh` for spinning wooden watermill wheels and 1 for bank rocks.
  */
 export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
-  const batchMat = makeEntityMaterial('batched');
   const instMat = makeEntityMaterial('instanced');
 
   const built: [RiverPropKind, THREE.BufferGeometry][] = [
@@ -288,33 +307,37 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
     ['lilies', makeLilyPadClusterGeo()],
   ];
 
-  let maxVerts = 0;
-  let maxIdx = 0;
-  for (const [, g] of built) {
-    maxVerts += g.getAttribute('position').count;
-    maxIdx += g.index ? g.index.count : g.getAttribute('position').count;
-  }
+  const propsGroup = new THREE.Group();
+  propsGroup.name = 'river-props';
+  scene.add(propsGroup);
 
-  const batchMesh = new THREE.BatchedMesh(MAX_RIVER_PROPS, maxVerts, maxIdx, batchMat);
-  batchMesh.name = 'river-props';
-  batchMesh.castShadow = true;
-  batchMesh.receiveShadow = true;
-  batchMesh.frustumCulled = false;
-  batchMesh.visible = false;
-
-  const geoIds = {} as Record<RiverPropKind, number>;
+  const propGeos: THREE.BufferGeometry[] = [];
+  const propMeshes = {} as Record<RiverPropKind, THREE.InstancedMesh>;
+  const propCaps = {} as Record<RiverPropKind, number>;
+  const propCounts = {} as Record<RiverPropKind, number>;
   for (const [kind, g] of built) {
-    geoIds[kind] = batchMesh.addGeometry(g);
-    g.dispose();
+    propGeos.push(g);
+    const cap = PROP_CAPS[kind];
+    const m = new THREE.InstancedMesh(g, instMat, cap);
+    m.name = `river-${kind}`;
+    m.castShadow = kind !== 'lilies';
+    m.receiveShadow = true;
+    m.frustumCulled = true;
+    m.count = 0;
+    m.visible = false;
+    m.setColorAt(0, WHITE);
+    propsGroup.add(m);
+    propMeshes[kind] = m;
+    propCaps[kind] = cap;
+    propCounts[kind] = 0;
   }
-  scene.add(batchMesh);
 
   const wheelGeo = makeWatermillWheelGeo();
   const wheelMesh = new THREE.InstancedMesh(wheelGeo, instMat, MAX_WHEELS);
   wheelMesh.name = 'river-wheels';
   wheelMesh.castShadow = true;
   wheelMesh.receiveShadow = true;
-  wheelMesh.frustumCulled = false;
+  wheelMesh.frustumCulled = true;
   wheelMesh.count = 0;
   wheelMesh.visible = false;
   wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -326,13 +349,12 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
   rockMesh.name = 'river-rocks';
   rockMesh.castShadow = true;
   rockMesh.receiveShadow = true;
-  rockMesh.frustumCulled = false;
+  rockMesh.frustumCulled = true;
   rockMesh.count = 0;
   rockMesh.visible = false;
   rockMesh.setColorAt(0, WHITE);
   scene.add(rockMesh);
 
-  const activeIds: number[] = [];
   let wheelSlots: WaterwheelSlot[] = [];
 
   const m4 = new THREE.Matrix4();
@@ -343,28 +365,36 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
   const scl = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const xAxis = new THREE.Vector3(1, 0, 0);
+  const rockCol = new THREE.Color();
 
   return {
     setPlacements(props, wheels, rocks = []) {
-      for (let i = 0; i < activeIds.length; i++) batchMesh.deleteInstance(activeIds[i]!);
-      activeIds.length = 0;
+      const kinds = Object.keys(propMeshes) as RiverPropKind[];
+      for (const k of kinds) propCounts[k] = 0;
 
-      const count = Math.min(props.length, MAX_RIVER_PROPS);
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < props.length; i++) {
         const p = props[i]!;
-        const id = batchMesh.addInstance(geoIds[p.kind]);
+        const idx = propCounts[p.kind];
+        if (idx >= propCaps[p.kind]) continue;
+        const m = propMeshes[p.kind];
         pos.set(p.x, p.y, p.z);
         qY.setFromAxisAngle(up, p.rotY);
         scl.setScalar(p.scale);
         m4.compose(pos, qY, scl);
-        batchMesh.setMatrixAt(id, m4);
-        batchMesh.setColorAt(id, p.tribe !== undefined ? TRIBE_COLORS[p.tribe] : WHITE);
-        activeIds.push(id);
+        m.setMatrixAt(idx, m4);
+        m.setColorAt(idx, p.tribe !== undefined ? TRIBE_COLORS[p.tribe] : WHITE);
+        propCounts[p.kind] = idx + 1;
       }
-      batchMesh.visible = activeIds.length > 0;
-      if (activeIds.length > 0) {
-        batchMesh.computeBoundingBox();
-        batchMesh.computeBoundingSphere();
+      for (const k of kinds) {
+        const m = propMeshes[k];
+        const n = propCounts[k];
+        m.count = n;
+        m.visible = n > 0;
+        if (n > 0) {
+          m.instanceMatrix.needsUpdate = true;
+          if (m.instanceColor) m.instanceColor.needsUpdate = true;
+          m.computeBoundingSphere();
+        }
       }
 
       const nr = Math.min(rocks.length, MAX_BANK_ROCKS);
@@ -375,7 +405,7 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
         scl.set(r.scale, r.scale * r.squash, r.scale);
         m4.compose(pos, qY, scl);
         rockMesh.setMatrixAt(i, m4);
-        rockMesh.setColorAt(i, WHITE);
+        rockMesh.setColorAt(i, bankRockTint(r, rockCol));
       }
       rockMesh.count = nr;
       rockMesh.visible = nr > 0;
@@ -386,8 +416,20 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
       wheelSlots = wheels.slice(0, MAX_WHEELS);
       wheelMesh.count = wheelSlots.length;
       wheelMesh.visible = wheelSlots.length > 0;
-      for (let i = 0; i < wheelSlots.length; i++) wheelMesh.setColorAt(i, WHITE);
-      if (wheelMesh.instanceColor) wheelMesh.instanceColor.needsUpdate = true;
+      for (let i = 0; i < wheelSlots.length; i++) {
+        const w = wheelSlots[i]!;
+        pos.set(w.x, w.y, w.z);
+        qY.setFromAxisAngle(up, w.rotY);
+        scl.setScalar(w.scale);
+        m4.compose(pos, qY, scl);
+        wheelMesh.setMatrixAt(i, m4);
+        wheelMesh.setColorAt(i, WHITE);
+      }
+      if (wheelSlots.length > 0) {
+        wheelMesh.instanceMatrix.needsUpdate = true;
+        if (wheelMesh.instanceColor) wheelMesh.instanceColor.needsUpdate = true;
+        wheelMesh.computeBoundingSphere();
+      }
     },
     animate(timeSec) {
       if (wheelSlots.length === 0) return;
@@ -404,14 +446,15 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
       wheelMesh.instanceMatrix.needsUpdate = true;
     },
     dispose() {
-      scene.remove(batchMesh);
-      batchMesh.dispose();
+      scene.remove(propsGroup);
+      for (const m of Object.values(propMeshes)) m.dispose();
+      for (const g of propGeos) g.dispose();
       scene.remove(wheelMesh);
+      wheelMesh.dispose();
       wheelGeo.dispose();
       scene.remove(rockMesh);
       rockMesh.dispose();
       rockGeo.dispose();
-      batchMat.dispose();
       instMat.dispose();
     },
   };

@@ -615,7 +615,6 @@ const HOUSE_LOD_DISTANCE = 40;
 
 export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalkers: number): EntityLayer {
   const houseMat = makeEntityMaterial('instanced');
-  const propBatchMat = makeEntityMaterial('batched');
   const walkerMat = makeEntityMaterial('walker');
   // houseLayers[tribe][level - 1]; static (re-filled only when houses or terrain change).
   // 32-tile chunks: ten house meshes would otherwise cost many small draws.
@@ -640,7 +639,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     // aWalk = [phase, amount, tribe, 0]; no instanceColor so walkers stay within WebGPU's vertex-buffer limit.
     material: walkerMat, chunk: 16, castShadow: false, dynamic: true, color: false, extras: { aWalk: 4 },
   }));
-  const props = createPropsLayer(scene, propBatchMat, houseMat);
+  const props = createPropsLayer(scene, houseMat, houseMat);
   const allHouseLayers = [...houseLayers[0], ...houseLayers[1]];
   const allLayers = [...allHouseLayers, ...walkerLayers];
 
@@ -824,7 +823,6 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     for (const l of allLayers) l.dispose();
     for (const g of [...houseGeos[0], ...houseGeos[1], ...houseLodGeos[0], ...houseLodGeos[1], ...walkerGeos.flat()]) g.dispose();
     houseMat.dispose();
-    propBatchMat.dispose();
     walkerMat.dispose();
   }
 
