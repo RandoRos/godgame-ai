@@ -218,8 +218,28 @@ export function groundY(t: Terrain, x: number, z: number): number {
   return surfaceHeight(t.heights, t.size, x, z);
 }
 
+/** Tiles per side of a terrain render chunk (frustum culling and LOD unit). */
+export const TERRAIN_CHUNK = 8;
+/** LOD vertex strides into the full-resolution grid; each divides TERRAIN_SUB. */
+const LOD_STEPS = [1, 2, 5, 10] as const;
+
+/** perLod: chunks at each LOD; medianErr: median geometric error per LOD (world units). */
+export interface TerrainLodStats { chunks: number; perLod: number[]; medianErr: number[]; triangles: number }
+
 export interface TerrainRenderer {
+  /**
+   * Picking/bounds proxy and parent of the chunk meshes. It draws nothing itself (placeholder
+   * material); its children are per-chunk meshes that share its vertex attributes.
+   */
   readonly mesh: THREE.Mesh;
+  /** Surface material shared by all chunks. */
+  readonly material: THREE.Material;
+  /**
+   * Picks a level of detail per chunk so the geometric error stays under `maxPixelError` pixels for
+   * this camera. `viewHeightPx` is the drawing-buffer height. Returns true if any chunk changed LOD.
+   */
+  updateLod(camera: THREE.PerspectiveCamera, viewHeightPx: number, maxPixelError?: number): boolean;
+  lodStats(): TerrainLodStats;
   /** Rebuilds the parts of the mesh whose heights changed since the last call. Returns true if anything changed. */
   update(terrain: Terrain): boolean;
   /** Feeds house positions to the terrain shader (trampled dirt around settlements). Cheap when unchanged. */
@@ -242,9 +262,24 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
   let settleTex = new THREE.DataTexture(settleData, 1, 1, THREE.RedFormat);
   const uniforms: TerrainMeshUniforms = { uSettle: { value: settleTex }, uSize: { value: 1 } };
   const geo0 = new THREE.BufferGeometry();
-  const mesh = new THREE.Mesh(geo0, makeMaterial(uniforms));
-  mesh.receiveShadow = true;
-  mesh.castShadow = true;
+  const surfaceMat = makeMaterial(uniforms);
+  // The proxy keeps the old single-mesh API (picking, bounds); chunks below do the drawing.
+  const mesh = new THREE.Mesh(geo0, new THREE.MeshBasicMaterial({ visible: false }));
+  mesh.name = '';
+
+  // Chunks: one mesh per TERRAIN_CHUNK^2 tiles. Each has its own index buffer holding every LOD
+  // back to back (drawRange picks one) and shares position/normal/aAo with the proxy geometry.
+  interface Chunk {
+    mesh: THREE.Mesh;
+    geo: THREE.BufferGeometry;
+    tx0: number; tz0: number; tx1: number; tz1: number; // tile range, exclusive end
+    ranges: [number, number][]; // [start, count] per LOD
+    err: Float32Array; // max vertical error per LOD (world units)
+    lod: number;
+    box: THREE.Box3;
+  }
+  let chunks: Chunk[] = [];
+  const nChunkPerSide = (s: number): number => Math.ceil(s / TERRAIN_CHUNK);
 
   let size = -1;
   let W = 0; // render vertices per side
@@ -264,23 +299,12 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     pos = new THREE.BufferAttribute(new Float32Array(W * W * 3), 3);
     nrm = new THREE.BufferAttribute(new Float32Array(W * W * 3), 3);
     aoA = new THREE.BufferAttribute(new Float32Array(W * W), 1);
-    const q = W - 1;
-    const idx = new Uint32Array(q * q * 6);
-    let k = 0;
-    for (let j = 0; j < q; j++) {
-      for (let i = 0; i < q; i++) {
-        const a = j * W + i, b = a + 1, c = a + W, d = c + 1;
-        // Diagonal a-d (local (0,0)-(1,1)); surfaceHeight mirrors this split.
-        idx[k++] = a; idx[k++] = c; idx[k++] = d;
-        idx[k++] = a; idx[k++] = d; idx[k++] = b;
-      }
-    }
     geo.setAttribute('position', pos);
     geo.setAttribute('normal', nrm);
     geo.setAttribute('aAo', aoA);
-    geo.setIndex(new THREE.BufferAttribute(idx, 1));
     mesh.geometry.dispose();
     mesh.geometry = geo;
+    buildChunks();
     prev = new Float32Array((s + 1) * (s + 1));
     vertAo = new Float32Array((s + 1) * (s + 1));
     uniforms.uSize.value = s;
@@ -292,6 +316,207 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     settleTex.needsUpdate = true;
     uniforms.uSettle.value = settleTex;
     houseKey = -1;
+  }
+
+  function disposeChunks(): void {
+    for (const c of chunks) {
+      mesh.remove(c.mesh);
+      c.geo.dispose();
+    }
+    chunks = [];
+  }
+
+  /**
+   * Indices for chunk tiles [tx0, tx1) x [tz0, tz1) at vertex stride `st`, appended to `out` from `o`.
+   * Flat tiles (four equal corners) are exactly planar, so they always get a single quad; their
+   * edges are straight at the tile height in every neighbour too, so this adds no cracks.
+   * Coarse levels add vertical "curtain" fans along the chunk border of non-flat tiles that run
+   * through every full-resolution edge vertex, so there are no cracks whatever LOD the neighbour
+   * chunk uses. Returns the new end offset.
+   */
+  function chunkIndices(h: Float32Array, tx0: number, tz0: number, tx1: number, tz1: number, st: number, out: Uint32Array, o: number): number {
+    const S = TERRAIN_SUB;
+    const quad = (gx: number, gz: number, w: number): void => {
+      const a = gz * W + gx, b = a + w, c = a + w * W, d = c + w;
+      // Diagonal a-d (local (0,0)-(1,1)); surfaceHeight mirrors this split.
+      out[o++] = a; out[o++] = c; out[o++] = d;
+      out[o++] = a; out[o++] = d; out[o++] = b;
+    };
+    for (let tz = tz0; tz < tz1; tz++) {
+      for (let tx = tx0; tx < tx1; tx++) {
+        if (tileEqual(h, size, tx, tz)) {
+          quad(tx * S, tz * S, S);
+          continue;
+        }
+        for (let j = 0; j < S; j += st) for (let i = 0; i < S; i += st) quad(tx * S + i, tz * S + j, st);
+      }
+    }
+    if (st === 1) return o;
+    // Curtains: for each coarse edge segment A..B, fan (A, v_k, v_k+1) over the fine edge vertices.
+    // These triangles lie in the vertical plane of the edge and only cover the chord-vs-curve gap.
+    // Both windings, so the curtain fills the gap from either side of the edge.
+    const edge = (fixed: number, from: number, to: number, alongX: boolean, tileOf: (k: number) => [number, number]): void => {
+      const at = (k: number): number => (alongX ? fixed * W + k : k * W + fixed);
+      for (let s0 = from; s0 < to; s0 += st) {
+        const [ttx, ttz] = tileOf(s0);
+        if (tileEqual(h, size, ttx, ttz)) continue;
+        const A = at(s0);
+        for (let k = s0 + 1; k < s0 + st; k++) {
+          out[o++] = A; out[o++] = at(k); out[o++] = at(k + 1);
+          out[o++] = A; out[o++] = at(k + 1); out[o++] = at(k);
+        }
+      }
+    };
+    const gx0 = tx0 * S, gz0 = tz0 * S, gx1 = tx1 * S, gz1 = tz1 * S;
+    const tile = (g: number): number => Math.floor(g / S);
+    edge(gz0, gx0, gx1, true, (k) => [tile(k), tz0]);
+    edge(gz1, gx0, gx1, true, (k) => [tile(k), tz1 - 1]);
+    edge(gx0, gz0, gz1, false, (k) => [tx0, tile(k)]);
+    edge(gx1, gz0, gz1, false, (k) => [tx1 - 1, tile(k)]);
+    return o;
+  }
+
+  /** Worst-case index count of one chunk, all LODs. */
+  function chunkCapacity(tilesX: number, tilesZ: number): number {
+    const S = TERRAIN_SUB;
+    let n = 0;
+    for (const st of LOD_STEPS) {
+      const q = (S / st) * (S / st) * tilesX * tilesZ;
+      n += q * 6 + (st > 1 ? 2 * (tilesX + tilesZ) * S * 6 : 0);
+    }
+    return n;
+  }
+
+  /** Rebuilds the index buffer (all LODs) of one chunk in place; uploads only the used range. */
+  function writeChunkIndex(c: Chunk, h: Float32Array): void {
+    const idx = c.geo.index!;
+    const arr = idx.array as Uint32Array;
+    let o = 0;
+    for (let l = 0; l < LOD_STEPS.length; l++) {
+      const start = o;
+      o = chunkIndices(h, c.tx0, c.tz0, c.tx1, c.tz1, LOD_STEPS[l], arr, o);
+      c.ranges[l] = [start, o - start];
+    }
+    idx.clearUpdateRanges();
+    idx.addUpdateRange(0, o);
+    idx.needsUpdate = true;
+    c.geo.setDrawRange(c.ranges[c.lod][0], c.ranges[c.lod][1]);
+  }
+
+  function buildChunks(): void {
+    disposeChunks();
+    const nc = nChunkPerSide(size);
+    for (let cz = 0; cz < nc; cz++) {
+      for (let cx = 0; cx < nc; cx++) {
+        const tx0 = cx * TERRAIN_CHUNK, tz0 = cz * TERRAIN_CHUNK;
+        const tx1 = Math.min(size, tx0 + TERRAIN_CHUNK), tz1 = Math.min(size, tz0 + TERRAIN_CHUNK);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', pos!);
+        geo.setAttribute('normal', nrm!);
+        geo.setAttribute('aAo', aoA!);
+        geo.setIndex(new THREE.BufferAttribute(new Uint32Array(chunkCapacity(tx1 - tx0, tz1 - tz0)), 1));
+        geo.setDrawRange(0, 0);
+        const box = new THREE.Box3(new THREE.Vector3(tx0, 0, tz0), new THREE.Vector3(tx1, 0, tz1));
+        geo.boundingBox = box.clone();
+        geo.boundingSphere = new THREE.Sphere();
+        const m = new THREE.Mesh(geo, surfaceMat);
+        m.receiveShadow = true;
+        m.castShadow = true;
+        m.name = '';
+        m.raycast = () => {};
+        mesh.add(m);
+        const ranges: [number, number][] = LOD_STEPS.map(() => [0, 0]);
+        chunks.push({ mesh: m, geo, tx0, tz0, tx1, tz1, ranges, err: new Float32Array(LOD_STEPS.length), lod: 0, box });
+      }
+    }
+  }
+
+  /** Recomputes bounds and per-LOD geometric error of chunks overlapping tiles tx0..tx1, tz0..tz1. */
+  function refreshChunks(h: Float32Array, tx0: number, tz0: number, tx1: number, tz1: number): void {
+    const S = TERRAIN_SUB;
+    const P = pos!.array as Float32Array;
+    const y = (gx: number, gz: number): number => P[(gz * W + gx) * 3 + 1];
+    for (const c of chunks) {
+      if (c.tx1 <= tx0 || c.tx0 > tx1 || c.tz1 <= tz0 || c.tz0 > tz1) continue;
+      writeChunkIndex(c, h);
+      const gx0 = c.tx0 * S, gz0 = c.tz0 * S, gx1 = c.tx1 * S, gz1 = c.tz1 * S;
+      let lo = Infinity, hi = -Infinity;
+      for (let gz = gz0; gz <= gz1; gz++) {
+        for (let gx = gx0; gx <= gx1; gx++) {
+          const v = y(gx, gz);
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+      c.box.min.y = lo - 0.01;
+      c.box.max.y = hi + 0.01;
+      c.geo.boundingBox!.copy(c.box);
+      c.box.getBoundingSphere(c.geo.boundingSphere!);
+      c.err[0] = 0;
+      for (let l = 1; l < LOD_STEPS.length; l++) {
+        const st = LOD_STEPS[l];
+        let e = 0;
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const cz = Math.min(gz1 - st, gz0 + Math.floor((gz - gz0) / st) * st);
+          const v = (gz - cz) / st;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const cx = Math.min(gx1 - st, gx0 + Math.floor((gx - gx0) / st) * st);
+            const u = (gx - cx) / st;
+            const h00 = y(cx, cz), h11 = y(cx + st, cz + st);
+            // Slopes of the coarse triangle (per grid step), same split as the index buffer.
+            const sx = u >= v ? y(cx + st, cz) - h00 : h11 - y(cx, cz + st);
+            const sz = u >= v ? h11 - y(cx + st, cz) : y(cx, cz + st) - h00;
+            const interp = h00 + sx * u + sz * v;
+            // Distance to the coarse surface along its normal (|dy| * n.y): a cliff that moves
+            // sideways by a sub-step reads as a small offset, not as its full height.
+            const k = (S / st);
+            const ny = 1 / Math.sqrt(1 + (sx * k) ** 2 + (sz * k) ** 2);
+            const d = Math.abs(interp - y(gx, gz)) * ny;
+            if (d > e) e = d;
+          }
+        }
+        c.err[l] = Math.max(e, c.err[l - 1]);
+      }
+    }
+  }
+
+  const camPos = new THREE.Vector3();
+  const closest = new THREE.Vector3();
+  function updateLod(camera: THREE.PerspectiveCamera, viewHeightPx: number, maxPixelError = 1): boolean {
+    camPos.setFromMatrixPosition(camera.matrixWorld);
+    // Pixels per world unit at distance 1.
+    const k = viewHeightPx / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    let changed = false;
+    for (const c of chunks) {
+      const d = Math.max(0.5, c.box.clampPoint(camPos, closest).distanceTo(camPos));
+      const px = k / d;
+      let want = 0;
+      for (let l = LOD_STEPS.length - 1; l > 0; l--) {
+        // Hysteresis: only coarsen past the current level with 20% headroom.
+        const limit = l > c.lod ? maxPixelError * 0.8 : maxPixelError;
+        if (c.err[l] * px <= limit) { want = l; break; }
+      }
+      if (want !== c.lod) {
+        c.lod = want;
+        c.geo.setDrawRange(c.ranges[want][0], c.ranges[want][1]);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function lodStats(): TerrainLodStats {
+    const perLod = LOD_STEPS.map(() => 0);
+    let triangles = 0;
+    for (const c of chunks) {
+      perLod[c.lod]++;
+      triangles += c.ranges[c.lod][1] / 3;
+    }
+    const medianErr = LOD_STEPS.map((_, l) => {
+      const e = chunks.map((c) => c.err[l]).sort((a, b) => a - b);
+      return e.length ? Math.round(e[e.length >> 1] * 1000) / 1000 : 0;
+    });
+    return { chunks: chunks.length, perLod, medianErr, triangles };
   }
 
   /** Concavity-based ambient occlusion per sim vertex (valleys darker, ridges slightly brighter). */
@@ -368,6 +593,8 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     aoA!.clearUpdateRanges();
     aoA!.addUpdateRange(r0 * W, (r1 - r0 + 1) * W);
     aoA!.needsUpdate = true;
+    // Normals reach one render vertex past the block, which can touch the next chunk's border.
+    refreshChunks(h, Math.max(0, tx0 - 1), Math.max(0, tz0 - 1), Math.min(size - 1, tx1 + 1), Math.min(size - 1, tz1 + 1));
   }
 
   function updateBounds(): void {
@@ -488,10 +715,12 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
   };
 
   function dispose(): void {
+    disposeChunks();
     mesh.geometry.dispose();
     (mesh.material as THREE.Material).dispose();
+    surfaceMat.dispose();
     settleTex.dispose();
   }
 
-  return { mesh, update, setHouses, dispose };
+  return { mesh, material: surfaceMat, update, updateLod, lodStats, setHouses, dispose };
 }
