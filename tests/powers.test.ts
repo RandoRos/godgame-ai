@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 import {
-  EARTHQUAKE_RADIUS, MAX_HEIGHT, MIN_HEIGHT, POWER_COST, SWAMP_RADIUS, SWAMP_TILES, WATER_LEVEL,
-  addWalker, castPower, createTerrain, isWaterTile, mulberry32, queueAction, tickWorld,
+  EARTHQUAKE_RADIUS, MAX_HEIGHT, MIN_HEIGHT, POWER_COST, SCULPT_COST, SWAMP_RADIUS, SWAMP_TILES, WATER_LEVEL,
+  addWalker, applyAction, canEditTile, castPower, createTerrain, isEnemyTerritory, isWaterTile, mulberry32, queueAction, tickWorld,
 } from '../src/sim';
 import type { Terrain, WorldState } from '../src/sim';
 
@@ -24,12 +24,41 @@ function stepRuleHolds(t: Terrain): boolean {
 describe('action queue', () => {
   it('applies queued actions only inside tickWorld and drains the queue', () => {
     const w = mkWorld(flat(8));
+    w.mana[0] = 10;
     queueAction(w, { kind: 'raise', tribe: 0, x: 3, z: 3 });
     expect(w.terrain.heights[3 * 9 + 3]).toBe(1);
     expect(w.actions.length).toBe(1);
     tickWorld(w, mulberry32(1));
     expect(w.terrain.heights[3 * 9 + 3]).toBe(2);
+    expect(w.mana[0]).toBeCloseTo(10 - SCULPT_COST, 6);
     expect(w.actions.length).toBe(0);
+  });
+
+  it('rejects raise/lower when out of mana or inside enemy territory (#33, #34)', () => {
+    const w = mkWorld(flat(16));
+    const rng = mulberry32(1);
+    // Out of mana: blocked.
+    expect(canEditTile(w, 0, 3, 3)).toEqual({ ok: false, reason: 'mana' });
+    expect(applyAction(w, { kind: 'raise', tribe: 0, x: 3, z: 3 }, rng)).toBe(false);
+    expect(w.terrain.heights[3 * 17 + 3]).toBe(1);
+
+    // Give mana and place an enemy house at (10, 10).
+    w.mana[0] = 10;
+    w.houses.push({ id: 1, tribe: 1, x: 10.5, z: 10.5, level: 2 });
+    expect(isEnemyTerritory(w, 0, 10, 10)).toBe(true);
+    expect(isEnemyTerritory(w, 0, 12, 12)).toBe(true); // within 5x5 yard
+    expect(isEnemyTerritory(w, 0, 14, 10)).toBe(true); // within territory radius 4
+    expect(isEnemyTerritory(w, 0, 4, 4)).toBe(false);  // far from enemy
+    expect(canEditTile(w, 0, 11, 10)).toEqual({ ok: false, reason: 'territory' });
+    expect(applyAction(w, { kind: 'lower', tribe: 0, x: 11, z: 10 }, rng)).toBe(false);
+    expect(w.mana[0]).toBe(10); // rejected edit spends no mana
+
+    // Friendly house closer than enemy allows sculpting at radius 3..4, but NEVER inside enemy's 5x5 yard (<=2).
+    w.houses.push({ id: 2, tribe: 0, x: 15.5, z: 10.5, level: 1 });
+    expect(isEnemyTerritory(w, 0, 14, 10)).toBe(false); // distance 4 to enemy, 1 to own
+    expect(isEnemyTerritory(w, 0, 12, 10)).toBe(true);  // distance 2 to enemy -> hard-protected
+    expect(applyAction(w, { kind: 'raise', tribe: 0, x: 14, z: 10 }, rng)).toBe(true);
+    expect(w.mana[0]).toBe(10 - SCULPT_COST);
   });
 
   it('drains FIFO: the first power spends the mana, the second is rejected', () => {
@@ -218,8 +247,10 @@ describe('flood', () => {
 describe('house destruction and water rule', () => {
   it('a tilted house is removed and its occupant released as a walker on land', () => {
     const w = mkWorld(flat(10));
+    w.mana[1] = 10;
     w.houses.push({ id: 1, tribe: 1, x: 4.5, z: 4.5, level: 2 });
-    queueAction(w, { kind: 'lower', tribe: 0, x: 5, z: 5 });
+    // Tribe 1 tilts its own neighbouring tile (enemy sculpting near tribe 1's house is blocked by territory rules).
+    queueAction(w, { kind: 'lower', tribe: 1, x: 5, z: 5 });
     tickWorld(w, mulberry32(1));
     expect(w.houses).toEqual([]);
     expect(w.walkers.length).toBe(1);

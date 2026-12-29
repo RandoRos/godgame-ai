@@ -12,8 +12,9 @@ import type { PowerSource } from './brush';
 
 /** What the cursor feedback shows. */
 export type BrushMode =
-  | { kind: 'raise' }
-  | { kind: 'lower' }
+  | { kind: 'none' }
+  | { kind: 'raise'; blocked?: boolean }
+  | { kind: 'lower'; blocked?: boolean }
   | { kind: 'power'; power: PowerId; affordable?: boolean };
 
 export interface BrushFeedbackOptions {
@@ -39,10 +40,12 @@ export interface BrushFeedback {
 }
 
 /** Brush mode for the current power-bar state. */
-export function brushModeOf(src: PowerSource | null): BrushMode {
+export function brushModeOf(src: PowerSource | null, blocked = false): BrushMode {
   const p = src?.selected() ?? null;
   if (p) return { kind: 'power', power: p, affordable: src?.affordable?.(p) ?? true };
-  return { kind: src?.terrainMode?.() ?? 'raise' };
+  const t = src?.terrainMode?.() ?? null;
+  if (!t) return { kind: 'none' };
+  return { kind: t, blocked };
 }
 
 // Saturated on purpose: the post pipeline's AgX tone mapping pulls bright additive light toward white.
@@ -357,16 +360,16 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   }
 
   function effective(): BrushMode {
-    if (mode.kind === 'power' || !shift) return mode;
-    return { kind: mode.kind === 'raise' ? 'lower' : 'raise' };
+    if (mode.kind === 'power' || mode.kind === 'none' || !shift) return mode;
+    return { kind: mode.kind === 'raise' ? 'lower' : 'raise', blocked: mode.blocked };
   }
 
   function rebuild(): void {
     rb.reset(); cb.reset(); gb.reset();
     const m = effective();
-    const visible = pick !== null;
+    const visible = pick !== null && m.kind !== 'none';
     group.visible = visible;
-    if (!pick) return;
+    if (!visible || !pick) return;
     const pulse = 1 + flash * 1.2;
 
     if (m.kind === 'power') {
@@ -432,21 +435,23 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       // Tile top fill plus a soft halo that spills a little onto the neighbours.
       addGlow(x0, z0, x1, z1, 1, LIFT * 0.8);
       addGlow(x0 - 0.6, z0 - 0.6, x1 + 0.6, z1 + 0.6, 0, LIFT * 0.4);
-      const col = lower ? LOWER : COLUMN;
+      const blocked = m.blocked === true;
+      const col = blocked ? POOR : lower ? LOWER : COLUMN;
       ribbonB.uniforms.uColor.value.copy(col);
-      curtainB.uniforms.uColor.value.copy(col).multiplyScalar(0.7);
-      glowB.uniforms.uColor.value.copy(col).multiplyScalar(0.85);
+      curtainB.uniforms.uColor.value.copy(col).multiplyScalar(blocked ? 0.45 : 0.7);
+      glowB.uniforms.uColor.value.copy(col).multiplyScalar(blocked ? 0.6 : 0.85);
       glowB.uniforms.uSquare!.value = 1;
       curtainB.uniforms.uDir!.value = lower ? -1 : 1;
       // Below 1 so the beam cores stay gold instead of clipping to white under AgX.
-      ribbonB.uniforms.uGain.value = 0.8 * pulse;
-      glowB.uniforms.uGain.value = 1.3 * pulse;
-      curtainB.uniforms.uGain.value = pulse;
+      ribbonB.uniforms.uGain.value = (blocked ? 0.65 : 0.8) * pulse;
+      glowB.uniforms.uGain.value = (blocked ? 0.8 : 1.3) * pulse;
+      curtainB.uniforms.uGain.value = (blocked ? 0.55 : 1) * pulse;
       curtain.visible = true;
-      // Arrows rise through the column (raise) or sink into the tile (lower).
+      // Arrows rise through the column (raise) or sink into the tile (lower); hidden when blocked.
       const cx = x0 + 0.5;
       const cz = z0 + 0.5;
       arrows.forEach((s, i) => {
+        if (blocked) { s.visible = false; return; }
         const [ox, oz, ph] = ARROW_SLOTS[i]!;
         const ax = cx + ox;
         const az = cz + oz;
@@ -469,7 +474,7 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   }
 
   const onKey = (e: KeyboardEvent): void => {
-    shift = e.shiftKey;
+    shift = e.shiftKey || e.ctrlKey;
   };
   const onBlur = (): void => { shift = false; };
   if (opts.trackShift ?? true) {

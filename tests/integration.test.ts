@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GRID_SIZE, MIN_HOUSE_SPACING, POWER_COST, createTerrain, createWorld, isWaterTile, mulberry32, queueAction, tickWorld,
+  GRID_SIZE, MIN_HOUSE_SPACING, POWER_COST, SCULPT_COST, createTerrain, createWorld, isWaterTile, mulberry32, queueAction, tickWorld,
 } from '../src/sim';
 import type { Terrain, WorldState } from '../src/sim';
 
@@ -109,7 +109,10 @@ describe('integration (real terrain + world)', () => {
         }
         prevMana = [w.mana[0], w.mana[1]];
         pendingSpend = [0, 0];
-        for (const a of w.actions) if (a.kind === 'power') pendingSpend[a.tribe] += POWER_COST[a.power];
+        for (const a of w.actions) {
+          if (a.kind === 'power') pendingSpend[a.tribe] += POWER_COST[a.power];
+          else if (a.kind === 'raise' || a.kind === 'lower') pendingSpend[a.tribe] += SCULPT_COST;
+        }
       });
       expect(bad).toEqual([]);
       expect(final.tick).toBe(3000);

@@ -1,0 +1,94 @@
+// Pure hover-inspection logic for buildings and walkers. No DOM or three.js, runs in Vitest.
+import { houseUpgradeInfo, isRaider, type HouseUpgradeInfo } from '../sim/people';
+import type { House, TribeId, Walker, WorldState } from '../sim/types';
+
+export const HOUSE_NAMES = ['', 'Tent', 'Hut', 'Cottage', 'Manor', 'Castle'] as const;
+
+export interface HouseInspect {
+  kind: 'house';
+  house: House;
+  tribe: TribeId;
+  name: string;
+  nextName: string | null;
+  info: HouseUpgradeInfo;
+  /** Short primary upgrade line (e.g. "Upgrading to Hut · 0:32 left" or "Max level"). */
+  upgradeLabel: string;
+  /** Secondary hint (e.g. "5 / 7 flat tiles in 3×3" when blocked by terrain). */
+  requirementLabel: string | null;
+  /** Optional ecology summary (fertility / timber bonuses when notable). */
+  bonusLabel: string | null;
+}
+
+export interface WalkerInspect {
+  kind: 'walker';
+  walker: Walker;
+  tribe: TribeId;
+  strength: number;
+  raider: boolean;
+}
+
+export type TileInspect = HouseInspect | WalkerInspect | null;
+
+/** Format sim ticks (10 ticks = 1 s at 1x speed) as m:ss. */
+export function formatSimCountdown(ticks: number): string {
+  const secs = Math.max(0, Math.ceil(ticks / 10));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * Inspect whatever occupies tile (tx, tz): houses take priority over walkers.
+ * Returns null on empty ground.
+ */
+export function inspectTile(world: WorldState, tx: number, tz: number): TileInspect {
+  for (const h of world.houses) {
+    if (Math.floor(h.x) === tx && Math.floor(h.z) === tz) {
+      const info = houseUpgradeInfo(world, h);
+      const name = HOUSE_NAMES[info.level] ?? `Level ${info.level}`;
+      const nextName = info.level < info.maxLevel ? (HOUSE_NAMES[info.level + 1] ?? `Level ${info.level + 1}`) : null;
+      let upgradeLabel: string;
+      let requirementLabel: string | null = null;
+      if (info.downgrading) {
+        upgradeLabel = 'Unstable land — downgrading';
+        requirementLabel = 'Flatten surrounding tiles to keep this tier';
+      } else if (info.level >= info.maxLevel) {
+        upgradeLabel = 'Max level reached';
+      } else if (info.remainingTicks !== null && nextName) {
+        upgradeLabel = `Upgrading to ${nextName} · ${formatSimCountdown(info.remainingTicks)}`;
+      } else if (nextName && info.nextNeedGrid) {
+        const have = info.nextNeedGrid === 3 ? info.free3x3 : info.free5x5;
+        upgradeLabel = `Needs flat land for ${nextName}`;
+        requirementLabel = `${have} / ${info.nextNeedTiles} free flat tiles in ${info.nextNeedGrid}×${info.nextNeedGrid}`;
+      } else {
+        upgradeLabel = 'Stable';
+      }
+      const bonuses: string[] = [];
+      if (info.fertilityBonus >= 1.05) bonuses.push(`Fertility ×${info.fertilityBonus.toFixed(2)}`);
+      else if (info.fertilityBonus <= 0.92) bonuses.push(`Dry soil ×${info.fertilityBonus.toFixed(2)}`);
+      if (info.timberBonus >= 1.05) bonuses.push(`Timber ×${info.timberBonus.toFixed(2)}`);
+      return {
+        kind: 'house',
+        house: h,
+        tribe: h.tribe,
+        name,
+        nextName,
+        info,
+        upgradeLabel,
+        requirementLabel,
+        bonusLabel: bonuses.length > 0 ? bonuses.join(' · ') : null,
+      };
+    }
+  }
+  // No house on tile: check for the strongest walker standing on it.
+  let best: Walker | null = null;
+  for (const w of world.walkers) {
+    if (Math.floor(w.x) === tx && Math.floor(w.z) === tz) {
+      if (!best || w.strength > best.strength) best = w;
+    }
+  }
+  if (best) {
+    return { kind: 'walker', walker: best, tribe: best.tribe, strength: best.strength, raider: isRaider(best) };
+  }
+  return null;
+}

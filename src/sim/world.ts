@@ -9,6 +9,8 @@ import { mulberry32 } from './terrain';
 import type { Terrain, TribeId, WorldState } from './types';
 
 export const START_WALKERS = PACING.startWalkers;
+/** Starting mana per tribe when a world is created. */
+export const START_MANA = PACING.startMana;
 /** Mana per tick per person living in a house. */
 export const MANA_PER_POP = PACING.manaPerPop;
 /** Mana per tick per point of walker strength. */
@@ -27,7 +29,7 @@ export const START_MIN_FLAT = 35;
 /** Create a world and spawn a few walkers per tribe on roomy flat land outside rivers (tribes far apart). */
 export function createWorld(terrain: Terrain, seed = 1): WorldState {
   const world: WorldState = {
-    tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
+    tick: 0, terrain, walkers: [], houses: [], mana: [START_MANA, START_MANA], actions: [], swamps: [], events: [],
     stances: ['settle', 'settle'], banners: [null, null], winner: null, bothTribesActive: false,
   };
   const rng = mulberry32(seed);

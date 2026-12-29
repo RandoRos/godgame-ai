@@ -251,11 +251,30 @@ export function houseLevelFor(world: WorldState, tx: number, tz: number): number
   return levelFor(world, ix, tx, tz);
 }
 
-/** houseLevelFor against an index the caller has already synced. */
-function levelFor(world: WorldState, ix: SimIndex, tx: number, tz: number): number {
+/** Read-only building inspection snapshot for UI tooltips (derived directly from sim state). */
+export interface HouseUpgradeInfo {
+  level: number;
+  maxLevel: number;
+  supportedLevel: number;
+  population: number;
+  capacity: number;
+  /** Build progress in [0, 1] toward the next level. */
+  progress: number;
+  /** Estimated ticks remaining until the next upgrade at the current timber rate, or null if not upgrading. */
+  remainingTicks: number | null;
+  free3x3: number;
+  free5x5: number;
+  nextNeedGrid: 3 | 5 | null;
+  nextNeedTiles: number;
+  timberBonus: number;
+  fertilityBonus: number;
+  downgrading: boolean;
+}
+
+/** Count free flat tiles around (tx, tz) at the same height and compute the supported level. */
+function landSupport(world: WorldState, ix: SimIndex, tx: number, tz: number): { level: number; free3x3: number; free5x5: number } {
   const h = flatHeight(world, ix, tx, tz);
-  if (Number.isNaN(h)) return 0;
-  // Tight loop over the 5x5 clipped to the grid (off-grid tiles are never flat, so clipping changes nothing).
+  if (Number.isNaN(h)) return { level: 0, free3x3: 0, free5x5: 0 };
   const s = ix.size, gen = ix.flatGeneration;
   const { flatGen, flatH, houseCount, swampCount } = ix;
   const self = tz * s + tx;
@@ -265,17 +284,65 @@ function levelFor(world: WorldState, ix: SimIndex, tx: number, tz: number): numb
     for (let x = Math.max(0, tx - 2), x1 = Math.min(s - 1, tx + 2); x <= x1; x++) {
       const t = z * s + x;
       const fh = flatGen[t] === gen ? flatH[t]! : flatHeight(world, ix, x, z);
-      if (fh !== h) continue; // NaN (not flat) never equals h
+      if (fh !== h) continue;
       if (t !== self && (houseCount[t]! > 0 || swampCount[t]! > 0)) continue;
       in5++;
       if (near3z && x >= tx - 1 && x <= tx + 1) in3++;
     }
   }
-  if (in5 >= PACING.castleFree5x5) return Math.min(5, MAX_HOUSE_LEVEL);
-  if (in3 >= PACING.cottageFree3x3 && in5 >= PACING.manorFree5x5) return Math.min(4, MAX_HOUSE_LEVEL);
-  if (in3 >= PACING.cottageFree3x3) return 3;
-  if (in3 >= PACING.hutFree3x3) return 2;
-  return 1;
+  let level = 1;
+  if (in5 >= PACING.castleFree5x5) level = Math.min(5, MAX_HOUSE_LEVEL);
+  else if (in3 >= PACING.cottageFree3x3 && in5 >= PACING.manorFree5x5) level = Math.min(4, MAX_HOUSE_LEVEL);
+  else if (in3 >= PACING.cottageFree3x3) level = 3;
+  else if (in3 >= PACING.hutFree3x3) level = 2;
+  return { level, free3x3: in3, free5x5: in5 };
+}
+
+/**
+ * Inspect a house's level, occupants, upgrade countdown, and flat-land requirements without mutating state.
+ */
+export function houseUpgradeInfo(world: WorldState, house: House): HouseUpgradeInfo {
+  const s = state(house);
+  const lv = clampLevel(house.level);
+  const tx = Math.floor(house.x), tz = Math.floor(house.z);
+  const ix = syncIndex(world);
+  beginFlatPass(ix);
+  const sup = landSupport(world, ix, tx, tz);
+  const timberBonus = timberMultiplier(world, tx, tz);
+  const fertilityBonus = fertilityMultiplier(world, tx, tz);
+  const upgrading = lv < MAX_HOUSE_LEVEL && sup.level > lv;
+  const needTicks = lv < MAX_HOUSE_LEVEL ? PACING.upgradeTicks[lv + 1]! : 0;
+  const progress = lv < MAX_HOUSE_LEVEL && needTicks > 0 ? Math.min(1, s.build / needTicks) : 0;
+  const remainingTicks = upgrading
+    ? Math.max(0, Math.ceil((needTicks - s.build) / Math.max(0.01, timberBonus)))
+    : null;
+  let nextNeedGrid: 3 | 5 | null = null;
+  let nextNeedTiles = 0;
+  if (lv === 1) { nextNeedGrid = 3; nextNeedTiles = PACING.hutFree3x3; }
+  else if (lv === 2) { nextNeedGrid = 3; nextNeedTiles = PACING.cottageFree3x3; }
+  else if (lv === 3) { nextNeedGrid = 5; nextNeedTiles = PACING.manorFree5x5; }
+  else if (lv === 4) { nextNeedGrid = 5; nextNeedTiles = PACING.castleFree5x5; }
+  return {
+    level: lv,
+    maxLevel: MAX_HOUSE_LEVEL,
+    supportedLevel: sup.level,
+    population: Math.floor(s.pop),
+    capacity: houseCapacity(lv),
+    progress,
+    remainingTicks,
+    free3x3: sup.free3x3,
+    free5x5: sup.free5x5,
+    nextNeedGrid,
+    nextNeedTiles,
+    timberBonus,
+    fertilityBonus,
+    downgrading: sup.level < lv,
+  };
+}
+
+/** houseLevelFor against an index the caller has already synced. */
+function levelFor(world: WorldState, ix: SimIndex, tx: number, tz: number): number {
+  return landSupport(world, ix, tx, tz).level;
 }
 
 const yardScratch: number[] = [];

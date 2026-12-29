@@ -15,20 +15,21 @@ export type InputMode =
 
 export interface ButtonState { button: number; shiftKey: boolean; ctrlKey: boolean }
 
-/** Left-click terrain tool chosen in the power bar. */
-export type TerrainMode = 'raise' | 'lower';
+/** Left-click terrain tool chosen in the power bar, or null for the neutral inspect cursor. */
+export type TerrainMode = 'raise' | 'lower' | null;
 
 /**
  * What a pointerdown does. Left button only (middle/right belong to the camera).
- * An armed RTS order wins first, then a selected power, otherwise plain left applies `terrain`
- * (default 'raise') and Shift/Ctrl+left applies the opposite.
+ * An armed RTS order wins first, then a selected power, then an armed terrain tool
+ * (Shift/Ctrl+left inverts raise/lower). When no tool is selected (null), left-click does nothing.
  */
 export function decideInputMode(
-  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = 'raise', orderTarget: OrderTargetMode | null = null,
+  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = null, orderTarget: OrderTargetMode | null = null,
 ): InputMode | null {
   if (e.button !== 0) return null;
   if (orderTarget) return { kind: 'order', stance: orderTarget };
   if (selected) return { kind: 'power', power: selected };
+  if (!terrain) return null;
   const invert = e.shiftKey || e.ctrlKey;
   return { kind: (terrain === 'lower') !== invert ? 'lower' : 'raise' };
 }
@@ -60,6 +61,11 @@ export function canAfford(mana: number, cost: number): boolean {
 /** Clicking the selected power again deselects it. */
 export function toggleSelection(current: PowerId | null, id: PowerId): PowerId | null {
   return current === id ? null : id;
+}
+
+/** Clicking the active Raise/Lower tool again deselects it back to the neutral inspect cursor. */
+export function toggleTerrainMode(current: TerrainMode, target: 'raise' | 'lower'): TerrainMode {
+  return current === target ? null : target;
 }
 
 export interface KeyState { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }

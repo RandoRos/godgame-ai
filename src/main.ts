@@ -1,4 +1,4 @@
-import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST } from './sim';
+import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile } from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import { groundY } from './render/worldView';
@@ -8,8 +8,8 @@ import {
   createPowerBar, createDebugPanel, advanceClock,
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
   createCommandBar, createGameOverOverlay, createAlertFeed,
-  createLoadingScreen, nextPaint,
-  type PowerSource,
+  createLoadingScreen, nextPaint, createInspectTooltip,
+  type PowerSource, type PickResult,
 } from './ui';
 
 const TICK_MS = 100; // fixed simulation step, independent of frame rate
@@ -63,7 +63,7 @@ async function boot(): Promise<void> {
       { id: 'earthquake', label: 'Earthquake', cost: POWER_COST.earthquake, key: '4' },
       { id: 'flood', label: 'Flood', cost: POWER_COST.flood, key: '5' },
     ],
-    terrain: { raiseKey: '1', lowerKey: '2', onMode: () => disarmOrder() },
+    terrain: { raiseKey: '1', lowerKey: '2', cost: SCULPT_COST, onMode: (m) => { if (m !== null) disarmOrder(); } },
     locked: [
       { id: 'volcano', label: 'Volcano' },
       { id: 'knight', label: 'Knight' },
@@ -77,16 +77,16 @@ async function boot(): Promise<void> {
       queueAction(world, { kind: 'clearBanner', tribe: 0 });
       queueAction(world, { kind: 'setStance', tribe: 0, stance: 'settle' });
     },
-    onOrderArm: (mode) => { if (mode !== null) powerBar.select(null); },
+    onOrderArm: (mode) => { if (mode !== null) powerBar.clearAll(); },
     onCancel: () => {
-      if (powerBar.selected() !== null) {
-        powerBar.select(null);
+      if (powerBar.hasActiveTool()) {
+        powerBar.clearAll();
         return;
       }
       queueAction(world, { kind: 'clearBanner', tribe: 0 });
       queueAction(world, { kind: 'setStance', tribe: 0, stance: 'settle' });
     },
-    hasArmedPower: () => powerBar.selected() !== null,
+    hasArmedPower: () => powerBar.hasActiveTool(),
   });
   disposers.push(() => commandBar.dispose());
   disarmOrder = () => commandBar.setOrderTarget(null);
@@ -96,8 +96,11 @@ async function boot(): Promise<void> {
   disposers.push(() => gameOver.dispose());
   const brush = createBrushFeedback(view.scene, { groundY: gy, size: terrain.size });
   disposers.push(() => brush.dispose());
+  const inspectTip = createInspectTooltip(container);
+  disposers.push(() => inspectTip.dispose());
   const cursor = applyGodCursor(container);
   disposers.push(() => cursor.dispose());
+  let lastPick: PickResult | null = null;
   // UI emits power targets as integer tile coords; the sim expects a continuous point, so aim at the tile centre.
   const emit = (a: PlayerAction) => {
     brush.pulse();
@@ -107,10 +110,21 @@ async function boot(): Promise<void> {
     selected: () => powerBar.selected(),
     affordable: (id) => powerBar.affordable(id),
     terrainMode: () => powerBar.terrainMode(),
+    canEdit: (x, z) => canEditTile(world, 0, x, z).ok,
     orderTarget: () => commandBar.orderTarget(),
     onOrderIssued: () => commandBar.setOrderTarget(null),
+    onRightCancel: () => {
+      if (commandBar.orderTarget() !== null) commandBar.setOrderTarget(null);
+      else if (powerBar.hasActiveTool()) powerBar.clearAll();
+    },
   };
-  const input = attachInput(dom, picker, powerSource, emit, { onHover: (p) => brush.setPick(p) });
+  const input = attachInput(dom, picker, powerSource, emit, {
+    onHover: (p, screen) => {
+      lastPick = p;
+      brush.setPick(p);
+      inspectTip.setHover(p?.tile ?? null, screen ?? null);
+    },
+  });
   disposers.push(() => input.dispose());
   const minimap = createMinimap(container, { onNavigate: (x, z) => camCtl.focus(x, z) });
   disposers.push(() => minimap.dispose());
@@ -189,10 +203,15 @@ async function boot(): Promise<void> {
     });
     camCtl.update(dt / 1000);
     view.update(world, events);
-    const mode = brushModeOf(powerBar);
+    const order = commandBar.orderTarget();
+    const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
+    const editCheck = tMode !== null && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z) : null;
+    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false);
     brush.setMode(mode);
-    cursor.set(commandBar.orderTarget() !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
+    cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
     brush.update(dt / 1000);
+    inspectTip.setBlockReason(editCheck && !editCheck.ok ? editCheck.reason : null);
+    inspectTip.update(world, order === null && mode.kind === 'none');
     minimap.update(world, camCtl, now);
     powerBar.update(world);
     commandBar.update(world);

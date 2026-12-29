@@ -9,7 +9,7 @@ type PowerAction = Extract<PlayerAction, { kind: 'power' }>;
 const isPower = (a: PlayerAction): a is PowerAction => a.kind === 'power';
 
 const mkWorld = (terrain: Terrain): WorldState =>
-  ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
+  ({ tick: 0, terrain, walkers: [], houses: [], mana: [50, 50], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
 
 /** Height-2 plain with bumps next to the house at tile (8,8). */
 function bumpy(): WorldState {
