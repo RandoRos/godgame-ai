@@ -1,7 +1,8 @@
-// Deterministic hydrology simulation: highland springs, steepest-descent flowing rivers,
-// highland basins/pools, and diffused soil moisture/fertility. Pure TypeScript, no three.js.
+// Deterministic hydrology simulation: springs (great rivers, lake springs, mountain streams), priority-flood routed
+// rivers, lakes filled to their spill level, wide channels, delta splits, water surface heights, and diffused soil
+// moisture/fertility. Pure TypeScript, no three.js.
 import { emitEvent } from './events';
-import { isWaterTile } from './terrain';
+import { isWaterTile, terrainFeatures } from './terrain';
 import type { Spring, Terrain, WorldEcology, WorldState } from './types';
 
 /** 8-neighbour directions matching `flowDir` indices 0..7 (clockwise from +X). */
@@ -48,11 +49,79 @@ export function createEmptyEcology(size: number): WorldEcology {
     forest: new Uint8Array(tiles),
     hydroVersion: 0,
     ecoVersion: 0,
+    waterSurface: new Float32Array(tiles).fill(Number.NaN),
   };
 }
 
+/** Discharge (`Spring.discharge`) of a great river spring at a carved valley head. `riverWidth(6)` is 3.1 tiles. */
+export const GREAT_RIVER_DISCHARGE = 6;
+/** Discharge of the small spring that feeds each off-river lake (its outflow is a stream). */
+export const LAKE_SPRING_DISCHARGE = 1.5;
+/** A wide river also covers neighbouring sloped bank tiles at most this much higher (in levels) than its water surface. */
+export const RIVER_BANK_TOLERANCE = 0.5;
+/** Flow on a covered bank tile, as a fraction of the flow of the channel tile it belongs to. */
+export const RIVER_BANK_FLOW_SHARE = 0.5;
+/** Widest channel `riverWidth` returns, in tiles. */
+export const RIVER_MAX_WIDTH = 4;
+
 /**
- * Pick 2..4 deterministic natural highland springs on elevated peaks spaced apart across the island.
+ * Visual channel width in tiles for a tile's `flow` (the flow -> width mapping renderers should use):
+ * 0 when dry, `0.6 + 0.5 * (flow - 1)` clamped to 0.6..RIVER_MAX_WIDTH. A stream (flow 1) is 0.6 tiles,
+ * a great river (flow 6) 3.1 tiles, 8+ (after tributaries join) 4 tiles.
+ * The sim's wet footprint matches it: a channel tile also wets the neighbours whose centres lie closer than
+ * `riverWidth / 2` (so flow >= 4 covers the orthogonal banks, flow >= ~5 the diagonal ones too).
+ */
+export function riverWidth(flow: number): number {
+  if (!(flow > 0)) return 0;
+  return Math.min(RIVER_MAX_WIDTH, 0.6 + 0.5 * Math.max(0, flow - 1));
+}
+
+/** `riverWidth` of tile (tx, tz); 0 off the map or without ecology. Bank tiles carry RIVER_BANK_FLOW_SHARE of their channel's flow. */
+export function riverWidthAt(eco: WorldEcology | undefined, tx: number, tz: number): number {
+  if (!eco || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return 0;
+  return riverWidth(eco.flow[tz * eco.size + tx]!);
+}
+
+/**
+ * Springs that map generation implies (no rng): one great spring (GREAT_RIVER_DISCHARGE) per carved river source and one
+ * LAKE_SPRING_DISCHARGE spring per off-river lake, from `terrainFeatures`. Empty for terrains without features.
+ */
+export function featureSprings(terrain: Terrain): Spring[] {
+  const springs: Spring[] = [];
+  const feat = terrainFeatures(terrain);
+  if (!feat) return springs;
+  for (const r of feat.rivers) {
+    if (!isWaterTile(terrain, r.source.x, r.source.z)) springs.push({ x: r.source.x, z: r.source.z, discharge: GREAT_RIVER_DISCHARGE });
+  }
+  for (const l of feat.lakes) {
+    if (!l.onRiver && !isWaterTile(terrain, l.x, l.z)) springs.push({ x: l.x, z: l.z, discharge: LAKE_SPRING_DISCHARGE });
+  }
+  return springs;
+}
+
+/**
+ * Tiles covered by the great rivers and lakes of `featureSprings` (1 = freshwater), or null when the terrain has none.
+ * Used by `createWorld` to keep start sites out of river beds before the full ecology (with rng-placed streams) exists.
+ */
+export function featureWaterMask(terrain: Terrain): Uint8Array | null {
+  const springs = featureSprings(terrain);
+  if (springs.length === 0) return null;
+  const eco = createEmptyEcology(terrain.size);
+  eco.springs = springs;
+  const probe: WorldState = {
+    tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
+    stances: ['settle', 'settle'], banners: [null, null], winner: null, ecology: eco,
+  };
+  recomputeHydrology(probe, false);
+  const mask = new Uint8Array(eco.flow.length);
+  for (let i = 0; i < mask.length; i++) mask[i] = eco.flow[i]! > 0 ? 1 : 0;
+  return mask;
+}
+
+/**
+ * Springs for a terrain: the great springs at carved valley heads (discharge GREAT_RIVER_DISCHARGE) and one spring per
+ * off-river lake (LAKE_SPRING_DISCHARGE) from `terrainFeatures`, then 2..4 mountain streams (discharge 1, one fewer
+ * per great river, at least 1) on the highest tiles, spaced apart from each other and from the great springs.
  * Returns fewer springs if the terrain has no elevated land (e.g. flat test maps).
  */
 export function seedSprings(terrain: Terrain, rng: () => number): Spring[] {
@@ -64,85 +133,319 @@ export function seedSprings(terrain: Terrain, rng: () => number): Spring[] {
       if (isWaterTile(terrain, x, z)) continue;
       const h = tileAvgHeight(terrain, x, z);
       if (h < 3.0) continue;
-      // Prefer local peaks or upper ridges (not strictly surrounded by much higher tiles).
       candidates.push({ x, z, h, tie: rng() });
     }
   }
-  if (candidates.length === 0) return [];
+  const springs = featureSprings(terrain);
+  if (candidates.length === 0) return springs;
   candidates.sort((a, b) => (b.h - a.h) || (a.tie - b.tie));
 
-  const target = Math.max(2, Math.min(4, Math.round(size / 20)));
+  const base = Math.max(2, Math.min(4, Math.round(size / 20)));
+  const great = terrainFeatures(terrain)?.rivers.length ?? 0;
+  const target = great > 0 ? Math.max(1, base - great) : base;
   const minDist = Math.max(8, Math.floor(size / 5));
   const minDistSq = minDist * minDist;
-  const springs: Spring[] = [];
+  let streams = 0;
   for (const c of candidates) {
-    if (springs.length >= target) break;
+    if (streams >= target) break;
     let farEnough = true;
     for (const s of springs) {
       const dx = c.x - s.x, dz = c.z - s.z;
       if (dx * dx + dz * dz < minDistSq) { farEnough = false; break; }
     }
-    if (farEnough) springs.push({ x: c.x, z: c.z });
+    if (farEnough) { springs.push({ x: c.x, z: c.z }); streams++; }
   }
   return springs;
 }
 
-/**
- * Find a spill direction out of a flat plateau or shallow basin (bounded BFS up to `maxRadius` tiles).
- * Returns the first direction index (0..7) toward the nearest strictly lower tile, existing river, or sea,
- * or -1 if trapped in a closed crater.
- */
-function findSpillDir(
-  terrain: Terrain,
-  flow: Float32Array,
-  startX: number,
-  startZ: number,
-  startH: number,
-  visited: Uint32Array,
-  stamp: number,
-  maxRadius = 6,
-): number {
-  const size = terrain.size;
-  const qx: number[] = [startX];
-  const qz: number[] = [startZ];
-  const qFirstDir: number[] = [-1];
-  const seen = new Set<number>([startZ * size + startX]);
-  let head = 0;
+/** flowDir index for a step (dx, dz) in -1..1, indexed by (dz + 1) * 3 + (dx + 1); -1 for (0, 0). */
+const DIR_OF = [5, 6, 7, 4, -1, 0, 3, 2, 1];
 
-  while (head < qx.length) {
-    const cx = qx[head]!;
-    const cz = qz[head]!;
-    const fdir = qFirstDir[head]!;
-    head++;
-
-    for (let d = 0; d < FLOW_DIRS.length; d++) {
-      const nx = cx + FLOW_DIRS[d]![0];
-      const nz = cz + FLOW_DIRS[d]![1];
-      if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
-      if (Math.abs(nx - startX) > maxRadius || Math.abs(nz - startZ) > maxRadius) continue;
-      const nIdx = nz * size + nx;
-      if (seen.has(nIdx)) continue;
-      if (visited[nIdx] === stamp) continue;
-
-      const dir0 = fdir === -1 ? d : fdir;
-      if (isWaterTile(terrain, nx, nz)) return dir0;
-      const nh = tileAvgHeight(terrain, nx, nz);
-      if (nh < startH - 1e-4) return dir0;
-      if (nh <= startH + 1e-4 && flow[nIdx]! > 0 && fdir !== -1) return dir0;
-      if (nh <= startH + 1e-4) {
-        seen.add(nIdx);
-        qx.push(nx);
-        qz.push(nz);
-        qFirstDir.push(dir0);
-      }
+/** Min-heap of tile indices keyed by height; ties pop in push order (deterministic). */
+class TileHeap {
+  private readonly idx: Int32Array;
+  private readonly key: Float64Array;
+  private readonly seq: Float64Array;
+  private n = 0;
+  private pushes = 0;
+  constructor(cap: number) {
+    this.idx = new Int32Array(cap);
+    this.key = new Float64Array(cap);
+    this.seq = new Float64Array(cap);
+  }
+  get size(): number { return this.n; }
+  private less(a: number, b: number): boolean {
+    return this.key[a]! < this.key[b]! || (this.key[a] === this.key[b] && this.seq[a]! < this.seq[b]!);
+  }
+  private swap(a: number, b: number): void {
+    const i = this.idx[a]!, k = this.key[a]!, s = this.seq[a]!;
+    this.idx[a] = this.idx[b]!; this.key[a] = this.key[b]!; this.seq[a] = this.seq[b]!;
+    this.idx[b] = i; this.key[b] = k; this.seq[b] = s;
+  }
+  push(i: number, k: number): void {
+    let c = this.n++;
+    this.idx[c] = i; this.key[c] = k; this.seq[c] = this.pushes++;
+    while (c > 0) {
+      const p = (c - 1) >> 1;
+      if (!this.less(c, p)) break;
+      this.swap(c, p);
+      c = p;
     }
   }
-  return -1;
+  pop(): number {
+    const top = this.idx[0]!;
+    this.n--;
+    if (this.n > 0) {
+      this.swap(0, this.n);
+      let c = 0;
+      for (;;) {
+        const l = c * 2 + 1, r = l + 1;
+        let m = c;
+        if (l < this.n && this.less(l, m)) m = l;
+        if (r < this.n && this.less(r, m)) m = r;
+        if (m === c) break;
+        this.swap(c, m);
+        c = m;
+      }
+    }
+    return top;
+  }
+}
+
+const EPS = 1e-4;
+
+interface Lake {
+  level: number;
+  tiles: number[];
+  inflow: number;
 }
 
 /**
- * Recompute flowing rivers from `world.ecology.springs` and diffuse soil moisture/fertility across the map.
- * Pure & deterministic — called on world creation and whenever terrain heights change.
+ * Route spring water over the terrain. Fills `flow`, `flowDir` and `surface` (all reset by the caller).
+ *
+ * 1. Priority-flood fill (Barnes et al. 2014) from the sea and the map border over tile average heights gives every
+ *    tile a filled height (the level water would pool to before spilling) and a receiver: the neighbour it drains to,
+ *    always with filled height <= its own. Depressions get the spill height of their basin.
+ * 2. Each spring walks its receiver chain adding its discharge to `flow`. Tiles whose filled height is above the ground
+ *    belong to a lake: the 8-connected pooled basin at one spill level, `flowDir` -1. The walk continues at the lake's
+ *    spill tile. It stops at the sea or the map border.
+ * 3. At a great river's delta apex (from `terrainFeatures`) the flow splits evenly into the carved mouths that still
+ *    run downhill to the sea (raised mouths are skipped; with none left the river keeps its receiver chain).
+ * 4. Wide channels (riverWidth > 2) also wet the neighbouring bank tiles at most RIVER_BANK_TOLERANCE above the water.
+ *
+ * Surfaces: channel tiles = their filled height (= ground), lakes = spill level, banks = their channel's surface.
+ * Following flowDir, the surface never rises.
+ */
+function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array): void {
+  const terrain = world.terrain;
+  const size = terrain.size;
+  const tiles = size * size;
+  const { flow, flowDir } = eco;
+
+  const elev = new Float32Array(tiles);
+  const outlet = new Uint8Array(tiles);
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const i = z * size + x;
+      elev[i] = tileAvgHeight(terrain, x, z);
+      outlet[i] = isWaterTile(terrain, x, z) ? 1 : 0;
+    }
+  }
+
+  // 1. Priority flood.
+  const filled = new Float32Array(tiles);
+  const recv = new Int32Array(tiles).fill(-1);
+  const closed = new Uint8Array(tiles);
+  const heap = new TileHeap(tiles);
+  const pit = new Int32Array(tiles);
+  let pitHead = 0, pitTail = 0;
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const i = z * size + x;
+      if (outlet[i] || x === 0 || z === 0 || x === size - 1 || z === size - 1) {
+        closed[i] = 1;
+        filled[i] = elev[i]!;
+        heap.push(i, elev[i]!);
+      }
+    }
+  }
+  while (pitHead < pitTail || heap.size > 0) {
+    const c = pitHead < pitTail ? pit[pitHead++]! : heap.pop();
+    const cx = c % size, cz = (c - cx) / size;
+    const fc = filled[c]!;
+    for (let d = 0; d < 8; d++) {
+      const nx = cx + FLOW_DIRS[d]![0], nz = cz + FLOW_DIRS[d]![1];
+      if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+      const nIdx = nz * size + nx;
+      if (closed[nIdx]) continue;
+      closed[nIdx] = 1;
+      recv[nIdx] = c;
+      if (elev[nIdx]! <= fc) {
+        filled[nIdx] = fc;
+        pit[pitTail++] = nIdx;
+      } else {
+        filled[nIdx] = elev[nIdx]!;
+        heap.push(nIdx, elev[nIdx]!);
+      }
+    }
+  }
+  const isPit = (i: number) => outlet[i] === 0 && filled[i]! > elev[i]! + EPS;
+  const dirTo = (a: number, b: number) => {
+    const ax = a % size, bx = b % size;
+    return DIR_OF[((b - bx) / size - (a - ax) / size + 1) * 3 + (bx - ax + 1)]!;
+  };
+
+  // Lakes: 8-connected pooled tiles at one fill level, built when a river first enters them.
+  const lakeOf = new Int32Array(tiles).fill(-1);
+  const lakes: Lake[] = [];
+  const lakeAt = (entry: number): Lake => {
+    if (lakeOf[entry]! >= 0) return lakes[lakeOf[entry]!]!;
+    const id = lakes.length;
+    const level = filled[entry]!;
+    const lake: Lake = { level, tiles: [entry], inflow: 0 };
+    lakes.push(lake);
+    lakeOf[entry] = id;
+    for (let h = 0; h < lake.tiles.length; h++) {
+      const c = lake.tiles[h]!;
+      const cx = c % size, cz = (c - cx) / size;
+      for (let d = 0; d < 8; d++) {
+        const nx = cx + FLOW_DIRS[d]![0], nz = cz + FLOW_DIRS[d]![1];
+        if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+        const nIdx = nz * size + nx;
+        if (lakeOf[nIdx]! >= 0 || !isPit(nIdx) || Math.abs(filled[nIdx]! - level) > EPS) continue;
+        lakeOf[nIdx] = id;
+        lake.tiles.push(nIdx);
+      }
+    }
+    return lake;
+  };
+
+  // Delta apexes from map generation: apex tile (and its neighbours, where a river may pass it) -> mouth tile lists.
+  const feat = terrainFeatures(terrain);
+  const apexNear = new Map<number, number>();
+  const mouthsOf = new Map<number, number[][]>();
+  if (feat && feat.rivers.length > 0) {
+    for (const r of feat.rivers) {
+      if (!r.apex || r.mouths.length === 0) continue;
+      const a = r.apex.z * size + r.apex.x;
+      mouthsOf.set(a, r.mouths.map((m) => m.map(([x, z]) => z * size + x)));
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const x = r.apex.x + dx, z = r.apex.z + dz;
+        if (x >= 0 && z >= 0 && x < size && z < size && !apexNear.has(z * size + x)) apexNear.set(z * size + x, a);
+      }
+    }
+  }
+  const validMouths = new Map<number, number[][]>();
+  const mouthsFor = (apex: number): number[][] => {
+    let v = validMouths.get(apex);
+    if (v) return v;
+    v = [];
+    for (const m of mouthsOf.get(apex)!) {
+      let prev = filled[apex]!;
+      for (let j = 1; j < m.length; j++) {
+        const t = m[j]!;
+        if (outlet[t]) { if (j > 1) v.push(m.slice(0, j + 1)); break; }
+        if (filled[t]! > prev + EPS) break;
+        prev = filled[t]!;
+      }
+    }
+    validMouths.set(apex, v);
+    return v;
+  };
+
+  const channel = new Uint8Array(tiles);
+  const wet = (i: number, q: number) => {
+    flow[i] = flow[i]! + q;
+    channel[i] = 1;
+    surface[i] = filled[i]!;
+  };
+  /** Split `q` arriving at tile c (the apex or next to it) into the delta mouths. False when no mouth is open. */
+  const split = (c: number, apex: number, q: number): boolean => {
+    if (outlet[apex] || isPit(apex)) return false;
+    const mouths = mouthsFor(apex);
+    if (mouths.length === 0) return false;
+    if (c !== apex) {
+      if (filled[apex]! > filled[c]! + EPS) return false;
+      flowDir[c] = dirTo(c, apex);
+      wet(apex, q);
+    }
+    const share = q / mouths.length;
+    for (const m of mouths) {
+      for (let j = 1; j < m.length; j++) {
+        flowDir[m[j - 1]!] = dirTo(m[j - 1]!, m[j]!);
+        if (outlet[m[j]!]) break;
+        wet(m[j]!, share);
+      }
+    }
+    return true;
+  };
+
+  // 2. Trace springs.
+  for (const sp of eco.springs) {
+    if (!Number.isInteger(sp.x) || !Number.isInteger(sp.z) || sp.x < 0 || sp.z < 0 || sp.x >= size || sp.z >= size) continue;
+    const q = sp.discharge !== undefined && Number.isFinite(sp.discharge) && sp.discharge > 0 ? sp.discharge : 1;
+    let c = sp.z * size + sp.x;
+    const fed: number[] = []; // lakes this spring already fed (a river can leave and re-enter a lake over flat tiles)
+    for (let step = 0; step < tiles; step++) {
+      if (outlet[c]) break;
+      if (isPit(c)) {
+        const lake = lakeAt(c);
+        if (!fed.includes(lakeOf[c]!)) { fed.push(lakeOf[c]!); lake.inflow += q; }
+        while (c >= 0 && isPit(c)) c = recv[c]!; // receivers lead out of the basin to its spill tile
+        if (c < 0) break;
+        continue;
+      }
+      wet(c, q);
+      const apex = apexNear.get(c);
+      if (apex !== undefined && split(c, apex, q)) break;
+      const r = recv[c]!;
+      if (r < 0) break; // map border: drains off the edge
+      flowDir[c] = dirTo(c, r);
+      c = r;
+    }
+  }
+
+  for (const lake of lakes) {
+    for (const t of lake.tiles) {
+      flow[t] = Math.max(flow[t]!, lake.inflow);
+      flowDir[t] = -1;
+      surface[t] = lake.level;
+      channel[t] = 1;
+    }
+  }
+
+  // 4. Wide channels wet their low banks. Each bank tile joins the highest-flow channel tile next to it.
+  const bankOf = new Int32Array(tiles).fill(-1);
+  for (let c = 0; c < tiles; c++) {
+    if (!channel[c] || lakeOf[c]! >= 0) continue;
+    const r = riverWidth(flow[c]!) / 2;
+    if (r <= 1) continue;
+    const cx = c % size, cz = (c - cx) / size;
+    for (let d = 0; d < 8; d++) {
+      if (FLOW_DIRS[d]![2] >= r) continue;
+      const nx = cx + FLOW_DIRS[d]![0], nz = cz + FLOW_DIRS[d]![1];
+      if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+      const nIdx = nz * size + nx;
+      // Only sloped banks partly under the channel's water; flat tiles stay dry as buildable floodplain.
+      if (outlet[nIdx] || channel[nIdx] || elev[nIdx]! > surface[c]! + RIVER_BANK_TOLERANCE || terrain.isFlat(nx, nz)) continue;
+      const k = nz * (size + 1) + nx, h = terrain.heights;
+      if (Math.min(h[k]!, h[k + 1]!, h[k + size + 1]!, h[k + size + 2]!) > surface[c]!) continue;
+      const b = bankOf[nIdx]!;
+      if (b < 0 || flow[c]! > flow[b]!) bankOf[nIdx] = c;
+    }
+  }
+  for (let i = 0; i < tiles; i++) {
+    const c = bankOf[i]!;
+    if (c < 0) continue;
+    flow[i] = flow[c]! * RIVER_BANK_FLOW_SHARE;
+    flowDir[i] = dirTo(i, c);
+    surface[i] = surface[c]!;
+  }
+}
+
+/**
+ * Recompute rivers, lakes, `waterSurface` and soil moisture/fertility from `world.ecology.springs` (see `routeWater`).
+ * Pure & deterministic. Called on world creation and once per tick at most after terrain-changing actions.
  */
 export function recomputeHydrology(world: WorldState, emit = false): void {
   const eco = world.ecology;
@@ -151,67 +454,13 @@ export function recomputeHydrology(world: WorldState, emit = false): void {
   const size = terrain.size;
   const tiles = size * size;
   const { flow, flowDir, moisture } = eco;
+  let surface = eco.waterSurface;
+  if (!surface || surface.length !== tiles) surface = eco.waterSurface = new Float32Array(tiles);
 
   flow.fill(0);
   flowDir.fill(-1);
-
-  const visited = new Uint32Array(tiles);
-  let stamp = 0;
-  const maxSteps = size * 3;
-
-  for (const sp of eco.springs) {
-    if (sp.x < 0 || sp.z < 0 || sp.x >= size || sp.z >= size) continue;
-    if (isWaterTile(terrain, sp.x, sp.z)) continue;
-    stamp++;
-    let cx = sp.x;
-    let cz = sp.z;
-
-    for (let step = 0; step < maxSteps; step++) {
-      const idx = cz * size + cx;
-      visited[idx] = stamp;
-      flow[idx] = flow[idx]! + 1.0;
-
-      const ch = tileAvgHeight(terrain, cx, cz);
-      let bestDir = -1;
-      let bestScore = 0;
-
-      for (let d = 0; d < FLOW_DIRS.length; d++) {
-        const [dx, dz, dist] = FLOW_DIRS[d]!;
-        const nx = cx + dx;
-        const nz = cz + dz;
-        if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
-        const nIdx = nz * size + nx;
-        if (visited[nIdx] === stamp) continue;
-
-        const nh = tileAvgHeight(terrain, nx, nz);
-        const dh = ch - nh;
-        if (dh <= 1e-4) continue;
-        // Prefer steepest descent; slight pull toward existing river channels so streams merge naturally.
-        const mergeBonus = flow[nIdx]! > 0 ? 0.35 : 0;
-        const score = dh / dist + mergeBonus;
-        if (score > bestScore) {
-          bestScore = score;
-          bestDir = d;
-        }
-      }
-
-      if (bestDir < 0) {
-        bestDir = findSpillDir(terrain, flow, cx, cz, ch, visited, stamp, 6);
-      }
-      if (bestDir < 0) {
-        // Closed basin: water pools into a small highland pond.
-        flow[idx] = flow[idx]! + 1.2;
-        break;
-      }
-
-      flowDir[idx] = bestDir;
-      const nx = cx + FLOW_DIRS[bestDir]![0];
-      const nz = cz + FLOW_DIRS[bestDir]![1];
-      if (isWaterTile(terrain, nx, nz)) break;
-      cx = nx;
-      cz = nz;
-    }
-  }
+  surface.fill(Number.NaN);
+  if (eco.springs.length > 0) routeWater(world, eco, surface);
 
   // Base soil moisture from rivers, swamps, coast proximity, and elevation.
   const scratch = new Float32Array(tiles);

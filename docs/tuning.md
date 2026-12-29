@@ -58,7 +58,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 |---|---|---|---|
 | Default map size | [`GRID_SIZE`](../src/sim/types.ts#L2) | 64 tiles | Contract constant. Prefer passing `size` to `createTerrain` in `main.ts`. Render chunking, springs, camera bounds and minimap all read `terrain.size`. The render preview's `FakeTerrain` is fixed at 64. |
 | Terrain seed | `createTerrain(size, seed)` in [`main.ts`](../src/main.ts) | default 1 | Different island. |
-| Spawn/ecology seed | `createWorld(terrain, seed)` in `main.ts` | default 1 | Start positions, springs, forest. |
+| Spawn/ecology seed | `createWorld(terrain, seed)` in `main.ts` | default 1 | Start positions, stream springs, forest. Great rivers and lakes come from the terrain seed. |
 | Tick rng seed | `mulberry32(12345)` in `main.ts` | 12345 | All per-tick randomness. |
 | Height limits | [`MIN_HEIGHT`](../src/sim/terrain.ts#L3), [`MAX_HEIGHT`](../src/sim/terrain.ts#L4) | −4, 12 | Render colour bands and vegetation thresholds assume about this range. |
 
@@ -71,10 +71,22 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L13) | 95 / 255 | Density for the timber bonus. |
 | Ecology publish cadence | [`ECO_PUBLISH_PERIOD`](../src/sim/ecology.ts#L22) | 60 ticks (6 s) | How often visible forest/road changes bump `ecoVersion` (at most 100 bumps per 10-minute game). Lower = forest and roads show up sooner in the renderer, more vegetation re-scatters. Keep it a multiple of `ECO_PERIOD`; the check runs inside `stepEcology`. Terrain-edit forest clearing ignores it. Render only: sim results don't depend on it. See [ecology](sim/ecology.md#publishing-cadence). |
 | Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L178) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
-| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L277) | 0.85×..1.35× | Growth speed from soil moisture. |
-| Springs | [`seedSprings`](../src/sim/hydrology.ts#L58) | 2..4 (3 on 64), avg height ≥ 3 | Number and spacing of rivers. |
+| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L526) | 0.85×..1.35× | Growth speed from soil moisture. |
+| Springs | [`seedSprings`](../src/sim/hydrology.ts#L127) | great springs + lake springs + 1..4 streams (1 on 64 with 2 great rivers), avg height ≥ 3 | Number and spacing of streams. |
+| Great river size | [`GREAT_RIVER_DISCHARGE`](../src/sim/hydrology.ts#L57) | 6 | Flow of each great river; `riverWidth(6)` = 3.1 tiles, and the wet footprint covers sloped banks from flow 4. |
+| Flow → width | [`riverWidth`](../src/sim/hydrology.ts#L74) | `0.6 + 0.5 × (flow − 1)`, 0.6..4 tiles | Channel width renderers draw; also sets the wet footprint. |
+| Lake springs | [`LAKE_SPRING_DISCHARGE`](../src/sim/hydrology.ts#L59) | 1.5 | Outflow stream of each off-river lake. |
+| Wetted banks | [`RIVER_BANK_TOLERANCE`](../src/sim/hydrology.ts#L61) | 0.5 levels | How far up sloped banks a wide river reaches. Higher = wider wet strips, less land. |
+| Great rivers per island | [`GREAT_RIVER_COUNT`](../src/sim/terrain.ts#L227) | 2 | 0 disables valleys. Maps under [`GREAT_RIVER_MIN_SIZE`](../src/sim/terrain.ts#L225) (48) get none. |
+| Valley depth | [`RIVER_VALLEY_DEPTH`](../src/sim/terrain.ts#L246) | 1 level | Deeper = more dramatic valleys and fewer flat tiles (2 cost about another 10% of flat land and stalled villages in tests). |
+| Valley floor width | [`RIVER_FLOOR_HALF_WIDTH`](../src/sim/terrain.ts#L242) | 2.2 tiles | Flat, buildable floodplain each side of the channel. |
+| Bank steepness | [`RIVER_BANK_RUN`](../src/sim/terrain.ts#L244) | 1.2 tiles per level | Higher = gentler, wider banks. |
+| Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L248), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L250) | 2.6, 13 tiles | Sideways swing and bend spacing. |
+| Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L252), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L254) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
+| Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L256), [`RIVER_LAKE`](../src/sim/terrain.ts#L258), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L260)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L261) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
+| Start sites | [`START_MIN_FLAT`](../src/sim/world.ts#L25), [`START_SITE_RADIUS`](../src/sim/world.ts#L20) | 35 flat tiles within 4 | Higher = roomier starts but fewer candidates. The fixed-seed pacing tests are sensitive to it (30, 38, 40, 42 and 45 each failed one of them). |
 
-Tests: `tests/ecology.test.ts`.
+Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 
 ## Graphics presets and settings
 

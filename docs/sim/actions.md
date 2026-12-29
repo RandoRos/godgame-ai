@@ -1,7 +1,7 @@
 # Actions (`src/sim/actions.ts`)
 
 **Purpose.** The player/AI intent queue. UI and AI push [`PlayerAction`](../../src/sim/types.ts#L59)s; they apply only
-at the start of the next [`tickWorld`](../../src/sim/world.ts#L62), which keeps the sim replayable.
+at the start of the next [`tickWorld`](../../src/sim/world.ts#L88), which keeps the sim replayable.
 
 ## Action kinds (from `types.ts`)
 
