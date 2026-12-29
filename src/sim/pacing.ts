@@ -57,8 +57,11 @@ export const PACING = {
   manaPerWalker: 0.0005,
 
   // --------------------------------------------------------------- rival AI
-  /** The rival AI acts every N ticks (50 = every 5 s). */
-  aiPeriod: 50,
+  /**
+   * The rival AI acts every N ticks (60 = every 6 s). Was 50 while AI edits moved one vertex; a tile edit moves
+   * up to four corners, so the period was stretched to keep the 10-minute pacing targets.
+   */
+  aiPeriod: 60,
   /** Max raise/lower actions the AI queues per step. */
   aiEditsPerStep: 1,
   /** No AI powers before this tick (5 min grace period for the player). */

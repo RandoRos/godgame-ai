@@ -72,6 +72,37 @@ export function isWaterTile(t: Terrain, x: number, z: number): boolean {
     t.heightAt(x, z + 1) <= WATER_LEVEL && t.heightAt(x + 1, z + 1) <= WATER_LEVEL;
 }
 
+/**
+ * Raise tile (tx, tz) by one step: every corner at the tile's lowest corner height goes up one level through
+ * `t.raise`, so a flat tile rises as a block and a sloped tile levels upward. The step rule is kept by
+ * terrain.raise's propagation. Returns false (and changes nothing) for non-integer or off-grid tiles;
+ * returns true otherwise, even if MAX_HEIGHT stopped the edit.
+ */
+export function raiseTile(t: Terrain, tx: number, tz: number): boolean {
+  return editTile(t, tx, tz, 1);
+}
+
+/** Mirror of `raiseTile`: every corner at the tile's highest corner height goes down one level via `t.lower`. */
+export function lowerTile(t: Terrain, tx: number, tz: number): boolean {
+  return editTile(t, tx, tz, -1);
+}
+
+function editTile(t: Terrain, tx: number, tz: number, dir: 1 | -1): boolean {
+  if (!Number.isInteger(tx) || !Number.isInteger(tz) || tx < 0 || tz < 0 || tx >= t.size || tz >= t.size) return false;
+  const n = t.size + 1;
+  const i = tz * n + tx;
+  // Corner order: (x,z), (x+1,z), (x,z+1), (x+1,z+1). Pick the corners first, then edit, so an edit
+  // that propagates into another corner cannot change which corners are moved.
+  const c0 = t.heights[i]!, c1 = t.heights[i + 1]!, c2 = t.heights[i + n]!, c3 = t.heights[i + n + 1]!;
+  const pick = dir > 0 ? Math.min(c0, c1, c2, c3) : Math.max(c0, c1, c2, c3);
+  const edit = dir > 0 ? t.raise.bind(t) : t.lower.bind(t);
+  if (c0 === pick) edit(tx, tz);
+  if (c1 === pick && t.heights[i + 1] === c1) edit(tx + 1, tz);
+  if (c2 === pick && t.heights[i + n] === c2) edit(tx, tz + 1);
+  if (c3 === pick && t.heights[i + n + 1] === c3) edit(tx + 1, tz + 1);
+  return true;
+}
+
 export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
   const n = size + 1;
   const heights = new Float32Array(n * n);

@@ -2,7 +2,8 @@
 import { queueAction } from './actions';
 import { PACING } from './pacing';
 import { POWER_COST } from './powers';
-import { WATER_LEVEL, type PowerId, type TribeId, type WorldState } from './types';
+import { hasHouse, syncIndex } from './spatial';
+import { WATER_LEVEL, type House, type PowerId, type TribeId, type WorldState } from './types';
 
 /** tickWorld runs the AI for AI_TRIBE every AI_PERIOD ticks. */
 export const AI_PERIOD = PACING.aiPeriod;
@@ -21,11 +22,12 @@ const AI_POWERS: readonly PowerId[] = ['earthquake', 'swamp'];
 
 /**
  * One AI decision step for `tribe`:
- * 1. Flatten: pick one of its houses/walkers (rng). Around that tile (3x3 tiles = 4x4 vertices; from
- *    PACING.aiBigYardAfterTick on, 5x5 tiles = 6x6 vertices around houses of level 3+) queue up to
- *    AI_EDITS_PER_STEP raise/lower actions on the vertices farthest from the target height: the house's
- *    height for a house site, otherwise the rounded local mean (kept above water). Corners of any house
- *    tile are never edited directly.
+ * 1. Flatten: pick one of its houses/walkers (rng). Over the 3x3 tiles around that tile (from
+ *    PACING.aiBigYardAfterTick on, 5x5 tiles around houses of level 3+) queue up to AI_EDITS_PER_STEP tile
+ *    raise/lower actions toward the target height: the house's height for a house site, otherwise the rounded
+ *    mean of the area's vertices (kept above water). A tile is lowered when its highest corners are above the
+ *    target, else raised when its lowest corners are below; tiles whose moved corners include a house corner
+ *    are skipped. The tiles whose moved corners are farthest from the target go first (row-major on ties).
  * 2. Power (only when `allowPower`): with AI_POWER_CHANCE, if mana >= AI_MANA_SPARE_FACTOR * cost, queue the
  *    first affordable power in AI_POWERS at the opponent's densest spot. tickWorld allows powers only via
  *    `aiMayCastPower` (after a grace period, once per PACING.aiPowerPeriodTicks).
@@ -46,41 +48,57 @@ export function aiMayCastPower(tick: number): boolean {
 
 function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void {
   const t = world.terrain;
-  const houses = world.houses.filter((h) => h.tribe === tribe);
-  const walkers = world.walkers.filter((w) => w.tribe === tribe);
-  const total = houses.length + walkers.length;
+  const n = t.size + 1;
+  let houseCount = 0, walkerCount = 0;
+  for (const h of world.houses) if (h.tribe === tribe) houseCount++;
+  for (const w of world.walkers) if (w.tribe === tribe) walkerCount++;
+  const total = houseCount + walkerCount;
   if (total === 0) return;
   const i = Math.floor(rng() * total);
-  const isHouse = i < houses.length;
-  const site = isHouse ? houses[i]! : walkers[i - houses.length]!;
+  const isHouse = i < houseCount;
+  const site = isHouse ? nthOfTribe(world.houses, tribe, i)! : nthOfTribe(world.walkers, tribe, i - houseCount)!;
   const tx = Math.floor(site.x), tz = Math.floor(site.z);
+  const ix = syncIndex(world);
+  /** A vertex is a house corner when any of the four tiles sharing it holds a house. */
+  const houseCorner = (vx: number, vz: number) =>
+    hasHouse(ix, vx - 1, vz - 1) || hasHouse(ix, vx, vz - 1) || hasHouse(ix, vx - 1, vz) || hasHouse(ix, vx, vz);
 
-  const houseCorner = new Set<number>();
-  for (const h of world.houses) {
-    const hx = Math.floor(h.x), hz = Math.floor(h.z);
-    for (let dz = 0; dz <= 1; dz++) for (let dx = 0; dx <= 1; dx++) houseCorner.add((hz + dz) * (t.size + 1) + hx + dx);
-  }
-
-  const r = isHouse && houses[i]!.level >= 3 && world.tick >= PACING.aiBigYardAfterTick ? 2 : 1;
-  const verts: Array<[number, number, number]> = [];
-  let sum = 0;
-  for (let vz = tz - r; vz <= tz + r + 1; vz++)
-    for (let vx = tx - r; vx <= tx + r + 1; vx++) {
-      if (vx < 0 || vz < 0 || vx > t.size || vz > t.size) continue;
-      const h = t.heights[vz * (t.size + 1) + vx]!;
-      sum += h;
-      verts.push([vx, vz, h]);
-    }
-  if (verts.length === 0) return;
+  const r = isHouse && (site as House).level >= 3 && world.tick >= PACING.aiBigYardAfterTick ? 2 : 1;
+  let sum = 0, count = 0;
+  for (let vz = Math.max(0, tz - r); vz <= Math.min(t.size, tz + r + 1); vz++)
+    for (let vx = Math.max(0, tx - r); vx <= Math.min(t.size, tx + r + 1); vx++) { sum += t.heights[vz * n + vx]!; count++; }
+  if (count === 0) return;
   const target = isHouse
-    ? t.heights[tz * (t.size + 1) + tx]!
-    : Math.max(WATER_LEVEL + 1, Math.round(sum / verts.length));
+    ? t.heights[tz * n + tx]!
+    : Math.max(WATER_LEVEL + 1, Math.round(sum / count));
 
-  const edits = verts
-    .filter(([vx, vz, h]) => h !== target && !houseCorner.has(vz * (t.size + 1) + vx))
-    .sort((a, b) => Math.abs(b[2] - target) - Math.abs(a[2] - target)) // stable: row-major on ties
-    .slice(0, AI_EDITS_PER_STEP);
-  for (const [vx, vz, h] of edits) queueAction(world, { kind: h < target ? 'raise' : 'lower', tribe, x: vx, z: vz });
+  // Candidate tile edits: lower a tile whose highest corners are above target, else raise one whose lowest
+  // corners are below. Ranked by how far the moved corners are from target; ties keep row-major order.
+  const edits: Array<{ kind: 'raise' | 'lower'; x: number; z: number; dev: number }> = [];
+  for (let z = Math.max(0, tz - r); z <= Math.min(t.size - 1, tz + r); z++)
+    for (let x = Math.max(0, tx - r); x <= Math.min(t.size - 1, tx + r); x++) {
+      const c = [t.heights[z * n + x]!, t.heights[z * n + x + 1]!, t.heights[(z + 1) * n + x]!, t.heights[(z + 1) * n + x + 1]!];
+      const hi = Math.max(...c), lo = Math.min(...c);
+      const kind = hi > target && hi - target >= target - lo ? 'lower' : lo < target ? 'raise' : null;
+      if (!kind) continue;
+      const moved = kind === 'lower' ? hi : lo;
+      let touchesHouse = false;
+      for (let k = 0; k < 4 && !touchesHouse; k++)
+        if (c[k] === moved && houseCorner(x + (k & 1), z + (k >> 1))) touchesHouse = true;
+      if (touchesHouse) continue;
+      edits.push({ kind, x, z, dev: Math.abs(moved - target) });
+    }
+  edits.sort((a, b) => b.dev - a.dev); // stable
+  for (let k = 0; k < Math.min(AI_EDITS_PER_STEP, edits.length); k++) {
+    const e = edits[k]!;
+    queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
+  }
+}
+
+/** The k-th (0-based) element of `items` belonging to `tribe`, without building a filtered array. */
+function nthOfTribe<T extends { tribe: TribeId }>(items: readonly T[], tribe: TribeId, k: number): T | undefined {
+  for (const it of items) if (it.tribe === tribe && k-- === 0) return it;
+  return undefined;
 }
 
 /** Position of the opponent entity with the most opponent weight (house 2+level, walker strength) nearby. */

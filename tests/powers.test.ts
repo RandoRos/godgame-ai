@@ -43,11 +43,14 @@ describe('action queue', () => {
     }
   });
 
-  it('ignores off-grid raise/lower', () => {
+  it('ignores off-grid and non-integer raise/lower tiles', () => {
     const w = mkWorld(createTerrain(16, 1));
     const before = Array.from(w.terrain.heights);
     queueAction(w, { kind: 'raise', tribe: 0, x: -3, z: 2 });
     queueAction(w, { kind: 'lower', tribe: 0, x: 2, z: NaN });
+    queueAction(w, { kind: 'raise', tribe: 0, x: 16, z: 3 }); // vertex row 16 exists, tile 16 does not
+    queueAction(w, { kind: 'lower', tribe: 0, x: 3, z: 16 });
+    queueAction(w, { kind: 'raise', tribe: 0, x: 4.5, z: 4 });
     tickWorld(w, mulberry32(1));
     expect(Array.from(w.terrain.heights)).toEqual(before);
   });

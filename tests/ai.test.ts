@@ -35,6 +35,24 @@ describe('rival AI', () => {
     expect(w.terrain.isFlat(8, 8)).toBe(true);
   });
 
+  it('emits tile actions (integer tiles on the grid) that never move a house corner', () => {
+    const w = bumpy();
+    w.houses.push({ id: 2, tribe: 0, x: 10.5, z: 6.5, level: 1 }); // enemy house next to the yard
+    const rng = mulberry32(4);
+    for (let i = 0; i < 30; i++) {
+      stepAI(w, 1, rng);
+      for (const a of w.actions) {
+        if (a.kind === 'power') continue;
+        expect(Number.isInteger(a.x) && Number.isInteger(a.z)).toBe(true);
+        expect(a.x >= 0 && a.z >= 0 && a.x < w.terrain.size && a.z < w.terrain.size).toBe(true);
+      }
+      const corners = () => w.houses.flatMap((h) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dz]) => v(w, Math.floor(h.x) + dx!, Math.floor(h.z) + dz!)));
+      const before = corners();
+      applyQueuedActions(w, rng);
+      expect(corners()).toEqual(before);
+    }
+  });
+
   it('flattens toward the local mean (kept above water) around a walker', () => {
     const w = mkWorld(fakeTerrain(16, (x, z) => ((x + z) % 2 === 0 ? 2 : 1)));
     addWalker(w, 1, 8, 8);

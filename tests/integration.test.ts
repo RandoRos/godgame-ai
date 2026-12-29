@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GRID_SIZE, MIN_HOUSE_SPACING, POWER_COST, createTerrain, createWorld, isWaterTile, mulberry32, tickWorld,
+  GRID_SIZE, MIN_HOUSE_SPACING, POWER_COST, createTerrain, createWorld, isWaterTile, mulberry32, queueAction, tickWorld,
 } from '../src/sim';
 import type { Terrain, WorldState } from '../src/sim';
 
@@ -92,12 +92,12 @@ describe('integration (real terrain + world)', () => {
     }
   });
 
-  it('keeps neighbor-step rule and stays NaN-free while the player raises/lowers terrain mid-run', () => {
+  it('keeps neighbor-step rule and stays NaN-free while the player raises/lowers tiles mid-run', () => {
     const rngEdit = mulberry32(99);
     const w = run(1, 1, 2000, (world, i) => {
       if (i % 5 === 0) {
-        const x = Math.floor(rngEdit() * (GRID_SIZE + 1)), z = Math.floor(rngEdit() * (GRID_SIZE + 1));
-        if (rngEdit() < 0.5) world.terrain.raise(x, z); else world.terrain.lower(x, z);
+        const x = Math.floor(rngEdit() * GRID_SIZE), z = Math.floor(rngEdit() * GRID_SIZE);
+        queueAction(world, { kind: rngEdit() < 0.5 ? 'raise' : 'lower', tribe: 0, x, z });
         if (i % 100 === 0) expect(stepRuleHolds(world.terrain)).toBe(true);
       }
     });
