@@ -64,6 +64,19 @@ Targets: `docs/art/reference-target.jpg` and `docs/art/reference-target-2.jpg` (
 3. Committed on your branch.
 4. Report back: files changed, public API, test results, open concerns. Say plainly what you did not verify (e.g. "not checked in a browser").
 
+## Verification scope
+Verify what the change touches, and nothing more. Long game runs are slow and expensive; they belong to sim work.
+
+| Change | Verify with | Don't |
+|---|---|---|
+| Graphics: `src/render/**`, models, materials, shaders, water, lighting, post | `preview.html` scenes (`view=village`, `red`, `river`; `shot=`, `tier=`, `sunT=`, `q=`) or a new fixture in `src/render/preview.ts`. Screenshots on WebGPU and WebGL2 (force WebGL2 with a browser init script that hides `navigator.gpu`), console errors, and `preview.html?perf=1` for draws, triangles and frame time. Render unit tests. | Play the game, run debug speed, or wait for game time to pass. |
+| UI widgets and HUD look | `ui-preview.html`, plus one load of `/` for layout in context. | Long sessions. |
+| Simulation and mechanics: `src/sim/**`, AI, pacing, combat, ecology, hydrology | Headless Vitest runs over several seeds and long game spans (10–60 game minutes), determinism tests. Then one short browser smoke (at most 60 s at 20×) to confirm the change shows up on screen. | Rely on a browser session to judge balance. |
+| Boot and wiring: `src/main.ts`, `worldView.ts` wiring, settings plumbing | One full load of `/` on both backends, console errors, a short look around. | Long sessions. |
+
+- Measure `renderer.info` once per frame, after the outermost `render()` returns. Its counters accumulate across nested render passes.
+- A full playtest happens once per round, by the tester, after merging. Builders don't repeat it.
+
 ## Roles and models
 | Role | Agent | Model |
 |---|---|---|
