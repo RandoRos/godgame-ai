@@ -103,7 +103,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L76) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L78) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L641), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L643), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L645) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
-| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L43) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
+| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L44) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
 | Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L614), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L610), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L612), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L638), [`GRASS_RADIUS`](../src/render/vegetation.ts#L639) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
@@ -112,10 +112,15 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 |---|---|---|
 | Runtime knobs | settings `waveHeight`, `waveChoppiness`, `waterClarity`, `foam`, `reflections`, `reflectionScale` | 1, 1, 0.7, 1, on, 0.5 |
 | Wave spectrum | [`makeSpectrum`](../src/render/oceanWaves.ts#L24), [`WAVE_COUNT`](../src/render/oceanWaves.ts#L4) | 12 waves, wavelengths 15..0.7 |
-| Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L109)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
-| What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L59) | small props, grass, walkers, VFX excluded |
+| Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L114)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
+| What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L64) | small props, grass, walkers, VFX excluded |
 | Water height | [`WATER_Y`](../src/render/worldView.ts#L73) | `WATER_LEVEL + 0.2` |
-| River colours | `riverShade` in [`createRiverLayer`](../src/render/rivers.ts#L261) | |
+| Freshwater colours | `shallowC` / `midC` / `deepC` in [`createFreshwater`](../src/render/freshwater.ts#L49) | `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
+| Freshwater clarity | `uAbsorb` in `createFreshwater`, scaled by `lerp(1.8, 0.6, waterClarity)` | `(2.6, 0.85, 0.7)` per unit of depth |
+| Freshwater foam | `uFoamAmt` (the `foam` setting, 0..2); fall-face share of lip/plunge churn `face × 0.75` in the `cov` term | 1; churn kept at 25% on fall faces |
+| Channel depth look | [`riverLift`](../src/render/freshwaterField.ts#L51) | `min(0.28, 0.1 + 0.03 × (flow − 1))` above the sim surface |
+| Estuary blend | [`ESTUARY_TILES`](../src/render/freshwaterField.ts#L248) | 2.5 tiles from fresh to sea |
+| Bank rocks | [`MAX_BANK_ROCKS`](../src/render/riverProps.ts#L270); density in the bank-rock block of `rebuild` in rivers.ts | 768; hash < 0.6 per side, one per 0.3-tile cell |
 
 ## Lighting and time of day
 

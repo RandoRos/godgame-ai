@@ -3,11 +3,11 @@
 **Purpose.** A sea to the horizon with Gerstner waves, turquoise shallows, deep teal water, surf foam, and planar
 reflections. `water.ts` only re-exports `createOcean`, `applyOceanSettings` and `makeWaterNormalTexture`.
 
-## `createOcean(hf, waterY)` → [`Ocean`](../../src/render/ocean.ts#L36)
+## `createOcean(hf, waterY)` → [`Ocean`](../../src/render/ocean.ts#L41)
 
-[`createOcean`](../../src/render/ocean.ts#L109) builds a TSL `MeshBasicNodeMaterial` (lighting is done in the shader) on a camera-following
-radial grid. Grid spacing starts at [`GRID_S0`](../../src/render/ocean.ts#L63) = 0.22 units and grows by `GRID_A` and `GRID_B` per unit out to
-[`GRID_R`](../../src/render/ocean.ts#L66) = 3200.
+[`createOcean`](../../src/render/ocean.ts#L114) builds a TSL `MeshBasicNodeMaterial` (lighting is done in the shader) on a camera-following
+radial grid. Grid spacing starts at [`GRID_S0`](../../src/render/ocean.ts#L68) = 0.22 units and grows by `GRID_A` and `GRID_B` per unit out to
+[`GRID_R`](../../src/render/ocean.ts#L71) = 3200.
 
 Shader features (from the file header and code): 12 Gerstner components with per-vertex and per-pixel LOD, analytic normals,
 Jacobian whitecaps, shore-parallel breakers from a signed distance-to-shore field, three scrolling detail normal layers,
@@ -15,6 +15,19 @@ Schlick Fresnel, GGX sun specular, planar reflection with an oblique clip plane,
 
 `Ocean` methods: `setMapSize`, `updateCamera(camera)`, `renderReflection(renderer, scene, camera)`, `setReflections(on)`,
 `setSize(w, h)`, `applySettings(OceanSettings)`, `reflectionCull` (name prefixes skipped in the reflection pass), `dispose`.
+
+## Shared water lighting
+
+The freshwater material ([rivers](rivers.md#material-createfreshwater)) reads the ocean's sun direction, sun colour, horizon and
+zenith uniforms (`waterUniforms` in [world view](world-view.md)) and the same smoothed height texture, and uses the same water
+normal and foam textures. Both waters therefore shift together with time of day and the sky.
+
+## Estuary blend
+
+`uniforms.uFreshMask` holds the estuary mask written by `rivers.ts` (freshwaterField `estuaryMask`, RG half-float, one texel per
+tile). The ocean multiplies its alpha by `1 − R` (fresh share), so it steps aside over inland channels and fades across a river
+mouth over `ESTUARY_TILES` = 2.5 tiles. The freshwater surface fades out by G (sea share) with break noise, and a churn foam band
+sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with no rivers the mask is empty and the ocean is unchanged.
 
 ## Settings → shader
 
@@ -35,7 +48,7 @@ Schlick Fresnel, GGX sun specular, planar reflection with an oblique clip plane,
 | [`makeSpectrum`](../../src/render/oceanWaves.ts#L24) | `maxLen = 15`, `minLen = 0.7` | Wavelengths spaced geometrically; steepness 0.034 per component; total horizontal steepness kept below 1. |
 | `G` (oceanWaves.ts) | `9.8 × 0.32` | Game-scale gravity (one unit is a tile). |
 | `windAngle` (ocean.ts) | 0.62 rad | Wind direction for the spectrum. |
-| [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L59) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX and river mist are not reflected. |
+| [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L64) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX and river mist are not reflected. |
 | Water colours | `deepAlb` in the shader | Shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB values converted to linear) by depth 0.45..3.2. |
 
 ## Textures (`oceanTextures.ts`)
