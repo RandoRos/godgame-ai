@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
-  Fn, attribute, reference, texture, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep,
-  max, abs, pow, sin, step, length, normalize, select, If, positionWorld, normalWorld,
+  Fn, struct, attribute, reference, texture, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep,
+  max, abs, pow, sin, step, length, normalize, select, positionWorld, normalWorld,
   transformNormalToView,
 } from 'three/tsl';
 import type { TerrainMeshUniforms } from './terrainMesh';
@@ -40,10 +40,16 @@ const tHb = Fn(([w, ha, hb]: [Node<'float'>, Node<'float'>, Node<'float'>]) =>
   select(w.lessThanEqual(0.001), float(0.0), smoothstep(-0.3, 0.3, w.sub(0.5).mul(4.0).add(hb.sub(ha).mul(1.2)))),
 );
 
+const TerrainSurf = struct(
+  { color: 'vec3', normal: 'vec3', roughness: 'float', ao: 'float' },
+  'TerrainSurf',
+);
+
 /**
  * TSL `MeshStandardNodeMaterial` with height-blended grass, wildflowers, settlement dirt, golden wet sand,
  * layered sedimentary cliff strata, overhanging grass lips, rocky peaks, and underwater seabed.
- * Compiles natively to both WGSL (WebGPU) and GLSL (WebGL2 fallback).
+ * Compiles natively to both WGSL (WebGPU) and GLSL (WebGL2 fallback); all `textureSample` calls stay
+ * in uniform control flow for strict WGSL compliance.
  */
 export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: TerrainTextures): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0 });
@@ -85,7 +91,7 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     };
   };
 
-  // Compute all surface channels in one shared evaluation function (color, world normal, roughness, AO).
+  // Single-pass struct evaluation so all channels (color, normal, roughness, ao) share one shader computation.
   const surfaceEval = Fn(() => {
     const P = positionWorld;
     const Ng = normalize(normalWorld);
@@ -118,9 +124,13 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const fcol = select(fh.greaterThan(0.985), vec3(0.9, 0.45, 0.6), select(fh.greaterThan(0.965), vec3(0.98, 0.85, 0.25), vec3(0.95, 0.95, 0.88)));
     Lc.assign(mix(Lc, fcol, fl.mul(0.85)));
 
-    // Sand sample.
+    // Uniform-control-flow texture fetches (required by WGSL `textureSample` rules).
+    const D = sample2(P.xz, 0.4, 1, 0.35);
     const S = sampleLayer(P.xz.mul(0.45), 2);
     const Sc = S.c.mul(vec3(1.04, 1.0, 0.92)).mul(vec3(1.0, 0.92, 0.76));
+    const rx = sampleLayer(P.zy.mul(0.3), 3);
+    const ry = sampleLayer(P.xz.mul(0.3), 3);
+    const rz = sampleLayer(P.xy.mul(0.3), 3);
 
     // Weights.
     const hc = select(abs(Ng.x.add(Ng.z)).greaterThan(abs(Ng.x.sub(Ng.z))), P.x.sub(P.z), P.x.add(P.z));
@@ -138,16 +148,13 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const foot = float(1.0).sub(smoothstep(0.0, 0.16, lvl));
     const wRock = cliff.mul(float(1.0).sub(lip.mul(step(W.add(0.3), P.y))));
 
-    // Dirt blend (conditional).
-    If(wDirt.greaterThan(0.001), () => {
-      const D = sample2(P.xz, 0.4, 1, 0.35);
-      const td = tHb(wDirt, Lh, D.h);
-      Lc.assign(mix(Lc, D.c.mul(vec3(1.08, 0.98, 0.86)), td));
-      Lh.assign(mix(Lh, D.h, td));
-      Ln.assign(mix(Ln, D.n, td));
-      Lr.assign(mix(Lr, D.r, td));
-      Lao.assign(mix(Lao, D.ao, td));
-    });
+    // Dirt blend.
+    const td = tHb(wDirt, Lh, D.h);
+    Lc.assign(mix(Lc, D.c.mul(vec3(1.08, 0.98, 0.86)), td));
+    Lh.assign(mix(Lh, D.h, td));
+    Ln.assign(mix(Ln, D.n, td));
+    Lr.assign(mix(Lr, D.r, td));
+    Lao.assign(mix(Lao, D.ao, td));
 
     // Sand & wet shore blend.
     const ts = tHb(wSand, Lh, S.h);
@@ -163,56 +170,49 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const lipN = normalize(Ng.add(vec3(0.0, 1.6, 0.0)));
     topN.assign(normalize(mix(topN, lipN, cliff.mul(lip))));
 
-    const Nw = topN.toVar();
+    // Rock & layered sedimentary cliff strata (triplanar).
+    const bwRaw = pow(abs(Ng), vec3(4.0));
+    const bw = bwRaw.div(dot(bwRaw, vec3(1.0)));
+    const rxh = mix(mix(rx.h, rz.h, bw.z.div(max(bw.x.add(bw.z), 1e-4))), ry.h, bw.y);
+    const rao = mix(mix(rx.ao, rz.ao, bw.z.div(max(bw.x.add(bw.z), 1e-4))), ry.ao, bw.y);
+    const tX = vec3(rx.n.x.mul(0.5).add(Ng.z), rx.n.y.mul(0.5).add(Ng.y), Ng.x);
+    const tY = vec3(ry.n.x.mul(0.5).add(Ng.x), ry.n.y.mul(0.5).add(Ng.z), Ng.y);
+    const tZ = vec3(rz.n.x.mul(0.5).add(Ng.x), rz.n.y.mul(0.5).add(Ng.y), Ng.z);
+    const triN = normalize(tX.zyx.mul(bw.x).add(tY.xzy.mul(bw.y)).add(tZ.mul(bw.z)));
+    const rockN = normalize(mix(Ng, triN, 0.15)).toVar();
 
-    // Rock & layered sedimentary cliff strata (conditional).
-    If(wRock.greaterThan(0.001).or(wPeak.mul(float(1.0).sub(wSand)).mul(float(1.0).sub(cliff)).greaterThan(0.001)), () => {
-      const bwRaw = pow(abs(Ng), vec3(4.0));
-      const bw = bwRaw.div(dot(bwRaw, vec3(1.0)));
-      const rx = sampleLayer(P.zy.mul(0.3), 3);
-      const ry = sampleLayer(P.xz.mul(0.3), 3);
-      const rz = sampleLayer(P.xy.mul(0.3), 3);
-      const rxh = mix(mix(rx.h, rz.h, bw.z.div(max(bw.x.add(bw.z), 1e-4))), ry.h, bw.y);
-      const rao = mix(mix(rx.ao, rz.ao, bw.z.div(max(bw.x.add(bw.z), 1e-4))), ry.ao, bw.y);
-      const tX = vec3(rx.n.x.mul(0.5).add(Ng.z), rx.n.y.mul(0.5).add(Ng.y), Ng.x);
-      const tY = vec3(ry.n.x.mul(0.5).add(Ng.x), ry.n.y.mul(0.5).add(Ng.z), Ng.y);
-      const tZ = vec3(rz.n.x.mul(0.5).add(Ng.x), rz.n.y.mul(0.5).add(Ng.y), Ng.z);
-      const triN = normalize(tX.zyx.mul(bw.x).add(tY.xzy.mul(bw.y)).add(tZ.mul(bw.z)));
-      const rockN = normalize(mix(Ng, triN, 0.15)).toVar();
+    const yy = P.y.add(tNoise(vec2(hc.mul(0.6), 3.0)).sub(0.5).mul(0.14)).add(tNoise(vec2(hc.mul(2.3), 9.0)).sub(0.5).mul(0.05));
+    const fb = yy.mul(4.5).add(tNoise(vec2(yy.mul(1.7), hc.mul(0.05).add(2.0))).mul(1.2));
+    const bid = floor(fb);
+    const bf = fract(fb);
+    const bh = tHash(vec2(bid, 7.31));
+    const strata = select(
+      bh.lessThan(0.35), vec3(0.36, 0.22, 0.12),
+      select(bh.lessThan(0.68), vec3(0.56, 0.38, 0.19), select(bh.lessThan(0.82), vec3(0.6, 0.49, 0.34), vec3(0.25, 0.16, 0.1))),
+    ).toVar();
+    const streak = tNoise(vec2(hc.mul(1.5), yy.mul(22.0))).mul(0.5)
+      .add(tNoise(vec2(hc.mul(4.0), yy.mul(45.0))).mul(0.3))
+      .add(tNoise(vec2(hc.mul(9.0), yy.mul(9.0))).mul(0.2));
+    strata.mulAssign(float(0.72).add(streak.mul(0.5)));
+    strata.mulAssign(float(0.85).add(smoothstep(0.2, 0.8, tNoise(vec2(hc.mul(0.7), yy.mul(3.0)))).mul(0.3)));
+    const groove = smoothstep(0.0, 0.1, bf).mul(smoothstep(1.0, 0.88, bf));
+    const crack = smoothstep(0.8, 0.92, tNoise(vec2(hc.mul(4.0), yy.mul(0.9).add(4.0))));
+    strata.mulAssign(mix(0.45, 1.0, groove).mul(float(1.0).sub(crack.mul(0.6))));
+    strata.mulAssign(float(0.88).add(sin(yy.mul(95.0).add(streak.mul(4.0))).mul(0.12)));
+    const rh = float(0.4).add(groove.mul(0.4)).add(rxh.mul(0.2));
+    rockN.assign(normalize(rockN.mul(vec3(0.6, 1.0, 0.6)).add(Ng.mul(0.4)).add(vec3(0.0, groove.sub(0.6).mul(0.8).sub(crack.mul(0.2)), 0.0))));
 
-      const yy = P.y.add(tNoise(vec2(hc.mul(0.6), 3.0)).sub(0.5).mul(0.14)).add(tNoise(vec2(hc.mul(2.3), 9.0)).sub(0.5).mul(0.05));
-      const fb = yy.mul(4.5).add(tNoise(vec2(yy.mul(1.7), hc.mul(0.05).add(2.0))).mul(1.2));
-      const bid = floor(fb);
-      const bf = fract(fb);
-      const bh = tHash(vec2(bid, 7.31));
-      const strata = select(
-        bh.lessThan(0.35), vec3(0.36, 0.22, 0.12),
-        select(bh.lessThan(0.68), vec3(0.56, 0.38, 0.19), select(bh.lessThan(0.82), vec3(0.6, 0.49, 0.34), vec3(0.25, 0.16, 0.1))),
-      ).toVar();
-      const streak = tNoise(vec2(hc.mul(1.5), yy.mul(22.0))).mul(0.5)
-        .add(tNoise(vec2(hc.mul(4.0), yy.mul(45.0))).mul(0.3))
-        .add(tNoise(vec2(hc.mul(9.0), yy.mul(9.0))).mul(0.2));
-      strata.mulAssign(float(0.72).add(streak.mul(0.5)));
-      strata.mulAssign(float(0.85).add(smoothstep(0.2, 0.8, tNoise(vec2(hc.mul(0.7), yy.mul(3.0)))).mul(0.3)));
-      const groove = smoothstep(0.0, 0.1, bf).mul(smoothstep(1.0, 0.88, bf));
-      const crack = smoothstep(0.8, 0.92, tNoise(vec2(hc.mul(4.0), yy.mul(0.9).add(4.0))));
-      strata.mulAssign(mix(0.45, 1.0, groove).mul(float(1.0).sub(crack.mul(0.6))));
-      strata.mulAssign(float(0.88).add(sin(yy.mul(95.0).add(streak.mul(4.0))).mul(0.12)));
-      const rh = float(0.4).add(groove.mul(0.4)).add(rxh.mul(0.2));
-      rockN.assign(normalize(rockN.mul(vec3(0.6, 1.0, 0.6)).add(Ng.mul(0.4)).add(vec3(0.0, groove.sub(0.6).mul(0.8).sub(crack.mul(0.2)), 0.0))));
+    const tr = tHb(wRock, Lh, rh);
+    Lc.assign(mix(Lc, strata, tr));
+    Lh.assign(mix(Lh, rh, tr));
+    Lr.assign(mix(Lr, 0.9, tr));
+    Lao.assign(mix(Lao, rao, tr));
+    const Nw = normalize(mix(topN, rockN, tr));
 
-      const tr = tHb(wRock, Lh, rh);
-      Lc.assign(mix(Lc, strata, tr));
-      Lh.assign(mix(Lh, rh, tr));
-      Lr.assign(mix(Lr, 0.9, tr));
-      Lao.assign(mix(Lao, rao, tr));
-      Nw.assign(normalize(mix(topN, rockN, tr)));
-
-      const tp = tHb(wPeak.mul(float(1.0).sub(wSand)), Lh, rh).mul(float(1.0).sub(cliff));
-      const peakC = mix(vec3(0.42, 0.37, 0.31), vec3(0.3, 0.25, 0.2), m3).mul(float(0.7).add(dot(ry.c, vec3(0.333)).mul(0.6)));
-      Lc.assign(mix(Lc, peakC, tp));
-      Lr.assign(mix(Lr, 0.9, tp));
-    });
+    const tp = tHb(wPeak.mul(float(1.0).sub(wSand)), Lh, rh).mul(float(1.0).sub(cliff));
+    const peakC = mix(vec3(0.42, 0.37, 0.31), vec3(0.3, 0.25, 0.2), m3).mul(float(0.7).add(dot(ry.c, vec3(0.333)).mul(0.6)));
+    Lc.assign(mix(Lc, peakC, tp));
+    Lr.assign(mix(Lr, 0.9, tp));
 
     // Cliff under-lip shadow & foot crevice.
     Lc.mulAssign(float(1.0).sub(cliff.mul(under.mul(0.35).add(foot.mul(0.3)))));
@@ -222,15 +222,13 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     Lc.assign(mix(Lc, Sc.mul(vec3(0.72, 0.86, 0.8)), smoothstep(0.1, 0.8, depth).mul(float(1.0).sub(cliff.mul(0.5)))));
     Lc.assign(mix(Lc, vec3(0.1, 0.2, 0.2), smoothstep(0.5, 4.0, depth).mul(0.45)));
 
-    // Pack color (rgb), roughness (a) — normal & ao computed via parallel light nodes below.
-    return { color: Lc.mul(mix(1.0, aAo, 0.5)), normal: Nw, roughness: Lr, ao: Lao.mul(aAo) };
-  });
+    return TerrainSurf(Lc.mul(mix(1.0, aAo, 0.5)), Nw, Lr, Lao.mul(aAo));
+  }).once();
 
-  // Evaluate once per fragment via TSL cached variable sharing.
   const surf = surfaceEval();
-  mat.colorNode = surf.color;
-  mat.normalNode = transformNormalToView(surf.normal);
-  mat.roughnessNode = surf.roughness;
-  mat.aoNode = surf.ao;
+  mat.colorNode = surf.get('color') as Node<'vec3'>;
+  mat.normalNode = transformNormalToView(surf.get('normal') as Node<'vec3'>);
+  mat.roughnessNode = surf.get('roughness') as Node<'float'>;
+  mat.aoNode = surf.get('ao') as Node<'float'>;
   return mat;
 }

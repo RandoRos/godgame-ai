@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
-  Fn, attribute, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep, min, sin, cos,
-  length, fwidth, select, If, positionLocal, normalLocal, instanceColor, batchColor, bumpMap,
+  Fn, struct, attribute, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep, min, sin, cos,
+  length, fwidth, select, If, positionLocal, normalLocal, transformNormalToView,
+  instanceColor, batchColor, bumpMap,
 } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -478,6 +479,11 @@ export interface AnimUniforms {
 
 export type EntityMaterialMode = 'instanced' | 'batched' | 'walker';
 
+const EntitySurf = struct(
+  { color: 'vec3', height: 'float', roughness: 'float', metalness: 'float', emissive: 'vec3' },
+  'EntitySurf',
+);
+
 /**
  * TSL `MeshStandardNodeMaterial` for houses, settlement props, animals, and animated villagers.
  * Supports `InstancedMesh`, `BatchedMesh`, and vertex-shader limb swing (`walker`).
@@ -508,13 +514,14 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
       return p;
     })();
 
-    mat.normalNode = Fn(() => {
+    const swungNormal = Fn(() => {
       const n = normalLocal.toVar();
       If(aSwing.x.notEqual(0.0), () => {
         n.assign(vec3(n.x, n.y.mul(sc).sub(n.z.mul(ss)), n.y.mul(ss).add(n.z.mul(sc))));
       });
       return n;
     })();
+    mat.normalNode = transformNormalToView(swungNormal);
   }
 
   const instTint = resolved === 'batched' ? batchColor.rgb : instanceColor;
@@ -630,16 +637,16 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
     });
 
     col.mulAssign(mix(0.92, shade, fade));
-    return { color: col, height: eH.mul(fade), roughness: eRough, metalness: eMetal, emissive: eEmit };
-  });
+    return EntitySurf(col, eH.mul(fade), eRough, eMetal, eEmit);
+  }).once();
 
   const surf = surfaceEval();
-  mat.colorNode = surf.color;
-  mat.roughnessNode = surf.roughness;
-  mat.metalnessNode = surf.metalness;
-  mat.emissiveNode = surf.emissive;
+  mat.colorNode = surf.get('color') as Node<'vec3'>;
+  mat.roughnessNode = surf.get('roughness') as Node<'float'>;
+  mat.metalnessNode = surf.get('metalness') as Node<'float'>;
+  mat.emissiveNode = surf.get('emissive') as Node<'vec3'>;
   if (resolved !== 'walker') {
-    mat.normalNode = bumpMap(surf.height, float(4.0));
+    mat.normalNode = bumpMap(surf.get('height') as Node<'float'>, float(4.0));
   }
   return mat;
 }

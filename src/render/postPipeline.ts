@@ -138,7 +138,7 @@ export function createPostPipeline(
             const inBounds = quv.x.greaterThan(0.0).and(quv.x.lessThan(1.0))
               .and(quv.y.greaterThan(0.0)).and(quv.y.lessThan(1.0));
             If(inBounds, () => {
-              const sd = scenePassDepth.sample(quv).r;
+              const sd = scenePassDepth.sample(quv).level(float(0)).r;
               const sv = getViewPosition(quv, sd, cameraProjectionMatrixInverse);
               const dz = sv.z.sub(qv.z);
               If(dz.greaterThan(0.025).and(dz.lessThan(0.42)), () => {
@@ -260,7 +260,8 @@ export function createPostPipeline(
         if (facing > 0.001) {
           sunWorld.copy(camera.position).addScaledVector(sunDirNorm, 1000).project(camera);
           const su = Math.max(-0.6, Math.min(1.6, sunWorld.x * 0.5 + 0.5));
-          const sv = Math.max(-0.4, Math.min(1.5, sunWorld.y * 0.5 + 0.5));
+          // TSL `screenUV` has origin at top-left (v = 0 at top, v = 1 at bottom).
+          const sv = Math.max(-0.4, Math.min(1.5, 0.5 - sunWorld.y * 0.5));
           uSunUv.value.set(su, sv);
           const elev = Math.min(1, Math.max(0, (sunDirNorm.y - 0.08) / 0.38));
           uRays.value = 0.28 * elev * facing;

@@ -4,7 +4,7 @@ import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
   Fn, uniform, uniformArray, attribute, texture, reference, vec2, vec3, vec4, float,
   sin, cos, dot, cross, normalize, reflect, refract, mix, smoothstep, clamp, max, min, pow, exp, sqrt,
-  fract, length, fwidth, Loop, If, select, positionLocal, cameraPosition, varying,
+  fract, length, fwidth, Loop, If, select, positionGeometry, positionLocal, positionWorld, cameraPosition, varying,
 } from 'three/tsl';
 import type { TerrainUniforms } from './terrainLook';
 import type { RenderSettings } from './settings';
@@ -186,10 +186,11 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     select(u.greaterThan(0.86), smoothstep(0.86, 1.0, u), pow(float(1.0).sub(u.div(0.86)), 2.2));
   const lin = (c: Node<'vec3'>) => pow(c, vec3(2.2));
 
-  // Vertex displacement: Gerstner sum + shore breakers.
+  // Vertex displacement: Gerstner sum + shore breakers (uses unmodified `positionGeometry` so
+  // `uGridOrigin` is applied exactly once and not doubled when `positionNode` updates `positionLocal`).
   const aSpacing = attribute('aSpacing', 'float');
   const displaced = Fn(() => {
-    const p = positionLocal.xz.add(uGridOrigin);
+    const p = positionGeometry.xz.add(uGridOrigin);
     const depth = depthAt(p);
     const sd = shoreAt(p);
     const att = waveAtten(depth);
@@ -211,17 +212,16 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     return vec3(p.x.add(disp.x), uWaterY.add(disp.y), p.y.add(disp.z));
   })();
 
-  const vP0 = varying(positionLocal.xz.add(uGridOrigin), 'vOceanP0');
-  const vWorld = varying(displaced, 'vOceanWorld');
-  const vHeight = varying(displaced.y.sub(uWaterY), 'vOceanHeight');
-  const vReflCoord = varying(uReflMatrix.mul(vec4(displaced, 1.0)), 'vOceanRefl');
+  const vP0 = varying(positionGeometry.xz.add(uGridOrigin), 'vOceanP0');
+  const vReflCoord = varying(uReflMatrix.mul(vec4(positionLocal, 1.0)), 'vOceanRefl');
 
   const waterFrag = Fn(() => {
     const t = uTime;
     const p = vP0;
-    const toCam = cameraPosition.sub(vWorld);
+    const toCam = cameraPosition.sub(positionWorld);
     const dist = length(toCam);
     const V = toCam.div(max(dist, 1e-4));
+    const vHeight = positionWorld.y.sub(uWaterY);
     const depthRaw = depthAt(p);
     const depth = max(depthRaw, 0.0);
     const sd = shoreAt(p);
@@ -479,7 +479,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     reflCam.projectionMatrix.elements[8] *= -1;
     reflCam.projectionMatrix.elements[12] *= -1;
 
-    uReflMatrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    // TSL RenderTarget UV convention has origin at top-left (same as `screenUV`), so clip Y is flipped.
+    uReflMatrix.value.set(0.5, 0, 0, 0.5, 0, -0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
     uReflMatrix.value.multiply(reflCam.projectionMatrix).multiply(reflCam.matrixWorldInverse);
 
     // Oblique near plane at the water surface (Lengyel).

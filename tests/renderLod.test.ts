@@ -68,7 +68,9 @@ describe('render geometry welding, house LODs, BatchedMesh props, and TSL NodeMa
     for (const mode of ['instanced', 'batched', 'walker'] as const) {
       const m = makeEntityMaterial(mode);
       expect(m).toBeInstanceOf(NodeMaterial);
-      expect(m.colorNode).not.toBeNull();
+      expect(m.colorNode).toBeTruthy();
+      expect(m.roughnessNode).toBeTruthy();
+      expect(m.normalNode).toBeTruthy();
       m.dispose();
     }
 
@@ -80,8 +82,10 @@ describe('render geometry welding, house LODs, BatchedMesh props, and TSL NodeMa
       tex,
     );
     expect(tMat).toBeInstanceOf(NodeMaterial);
-    expect(tMat.colorNode).not.toBeNull();
-    expect(tMat.normalNode).not.toBeNull();
+    expect(tMat.colorNode).toBeTruthy();
+    expect(tMat.normalNode).toBeTruthy();
+    expect(tMat.roughnessNode).toBeTruthy();
+    expect(tMat.aoNode).toBeTruthy();
     tMat.dispose();
     settle.dispose();
     tex.dispose();
