@@ -117,9 +117,11 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform sampler2D tAo;
   uniform sampler2D tDepth;
   uniform float uStrength;
+  uniform mat4 uProj;
   uniform mat4 uProjInv;
   uniform mat4 uViewInv;
   uniform vec3 uSunDir;
+  uniform vec3 uSunView;
   uniform float uTime;
   uniform float uCloudOn;
   uniform float uAoOn;
@@ -137,17 +139,40 @@ const COMPOSITE_FRAG = /* glsl */ `
       float ao = texture2D(tAo, vUv).x;
       c.rgb *= mix(1.0, ao, uStrength);
     }
-    // Cloud shadows: project the surface point along the sun onto a drifting noise layer.
     float d = texture2D(tDepth, vUv).x;
-    if (uCloudOn > 0.5 && d < 0.99999 && uSunDir.y > 0.05) {
+    if (d < 0.99999 && uSunDir.y > 0.05) {
       vec4 v = uProjInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-      vec3 wp = (uViewInv * vec4(v.xyz / v.w, 1.0)).xyz;
-      vec3 q = wp + uSunDir * ((uCloudY - wp.y) / uSunDir.y);
-      // [landscape] Same density as the visible cloud layer (envClouds.ts), so shadows match clouds.
-      float cloud = wp.y < uCloudY ? cloudDensity(q.xz) : 0.0;
-      // Mostly removes direct light: darken lit surfaces more than surfaces already in shade.
-      float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-      c.rgb *= 1.0 - uCloudDark * cloud * smoothstep(0.02, 0.25, lum);
+      vec3 vp = v.xyz / v.w;
+      // Short screen-space contact shadow raymarch along the sun (grounds walkers, sheep, fences & tufts).
+      if (uAoOn > 0.5 && -vp.z < 75.0) {
+        float fadeDist = smoothstep(75.0, 32.0, -vp.z);
+        float hit = 0.0;
+        const int CS_STEPS = 6;
+        for (int i = 1; i <= CS_STEPS; i++) {
+          vec3 qv = vp + uSunView * (float(i) * 0.085);
+          vec4 qc = uProj * vec4(qv, 1.0);
+          vec2 quv = (qc.xy / qc.w) * 0.5 + 0.5;
+          if (quv.x <= 0.0 || quv.x >= 1.0 || quv.y <= 0.0 || quv.y >= 1.0) break;
+          float sd = texture2D(tDepth, quv).x;
+          vec4 sv = uProjInv * vec4(quv * 2.0 - 1.0, sd * 2.0 - 1.0, 1.0);
+          float dz = (sv.z / sv.w) - qv.z;
+          if (dz > 0.025 && dz < 0.42) {
+            hit = max(hit, 1.0 - float(i - 1) / float(CS_STEPS));
+          }
+        }
+        float lumCs = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        c.rgb *= 1.0 - 0.34 * hit * fadeDist * smoothstep(0.02, 0.22, lumCs);
+      }
+      // Cloud shadows: project the surface point along the sun onto a drifting noise layer.
+      if (uCloudOn > 0.5) {
+        vec3 wp = (uViewInv * vec4(vp, 1.0)).xyz;
+        vec3 q = wp + uSunDir * ((uCloudY - wp.y) / uSunDir.y);
+        // [landscape] Same density as the visible cloud layer (envClouds.ts), so shadows match clouds.
+        float cloud = wp.y < uCloudY ? cloudDensity(q.xz) : 0.0;
+        // Mostly removes direct light: darken lit surfaces more than surfaces already in shade.
+        float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        c.rgb *= 1.0 - uCloudDark * cloud * smoothstep(0.02, 0.25, lum);
+      }
     }
     gl_FragColor = c;
   }`;
@@ -201,9 +226,11 @@ class AmbientOcclusionPass extends Pass {
         tAo: { value: this.aoRT.texture },
         tDepth: { value: null },
         uStrength: { value: 0.85 },
+        uProj: { value: new THREE.Matrix4() },
         uProjInv: { value: new THREE.Matrix4() },
         uViewInv: { value: new THREE.Matrix4() },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        uSunView: { value: new THREE.Vector3(0, 1, 0) },
         uTime: { value: 0 },
         uCloudOn: { value: 1 },
         uAoOn: { value: 1 },
@@ -242,9 +269,11 @@ class AmbientOcclusionPass extends Pass {
     this.quad.material = this.compMat;
     cu.tDiffuse.value = readBuffer.texture;
     cu.tDepth.value = readBuffer.depthTexture;
+    cu.uProj.value.copy(this.camera.projectionMatrix);
     cu.uProjInv.value.copy(this.camera.projectionMatrixInverse);
     cu.uViewInv.value.copy(this.camera.matrixWorld);
     cu.uSunDir.value.copy(this.clouds.sunDir);
+    (cu.uSunView.value as THREE.Vector3).copy(this.clouds.sunDir).transformDirection(this.camera.matrixWorldInverse).normalize();
     cu.uTime.value = this.clouds.time;
     cu.uCloudOn.value = this.clouds.on ? 1 : 0;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
@@ -295,6 +324,7 @@ const GRADE_UNIFORMS = {
     uTime: { value: 0 },
     uRays: { value: 0.0 },
     uRayColor: { value: new THREE.Vector3(1.0, 0.86, 0.62) },
+    uSunUv: { value: new THREE.Vector2(-0.06, 1.1) },
 };
 
 const GRADE_PARS = /* glsl */ `
@@ -306,6 +336,7 @@ const GRADE_PARS = /* glsl */ `
     uniform float uTime;
     uniform float uRays;
     uniform vec3 uRayColor;
+    uniform vec2 uSunUv;
     float gHash(float x) { return fract(sin(x * 127.1) * 43758.5453); }
     float gNoise(float x) { float i = floor(x); float f = fract(x); return mix(gHash(i), gHash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
 `;
@@ -314,16 +345,16 @@ const GRADE_MAIN = /* glsl */ `
     {
       vec4 t = texture2D(tDiffuse, vUv);
       vec3 c = t.rgb;
-      // [landscape] Soft god rays fanning in from the top-left corner (screen space, no occlusion).
+      // Soft god rays fanning from the real projected 3D sun direction (faded when looking away).
       if (uRays > 0.0) {
-        vec2 d = (vUv - vec2(-0.06, 1.1)) * vec2(uAspect, 1.0);
+        vec2 d = (vUv - uSunUv) * vec2(uAspect, 1.0);
         float r = length(d);
         float ang = atan(d.y, d.x);
         float shafts = gNoise(ang * 9.0 + uTime * 0.03) * 0.65 + gNoise(ang * 23.0 - uTime * 0.05 + 4.0) * 0.35;
         shafts = smoothstep(0.3, 0.95, shafts);
-        float fall = exp(-r * 2.4) * smoothstep(0.02, 0.3, r);
-        float glow = exp(-r * 4.0);
-        c += uRayColor * uRays * (shafts * fall * 0.5 + glow * 0.4);
+        float fall = exp(-r * 2.2) * smoothstep(0.02, 0.3, r);
+        float glow = exp(-r * 3.8);
+        c += uRayColor * uRays * (shafts * fall * 0.5 + glow * 0.38);
       }
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c *= mix(uShadowTint, vec3(1.0), smoothstep(0.02, 0.3, l));
@@ -374,6 +405,8 @@ export function createPostPipeline(
   let godRays = true;
   let cloudShadows = true;
   let aoOn = true;
+  const sunWorld = new THREE.Vector3();
+  const camFwd = new THREE.Vector3();
 
   return {
     composer,
@@ -395,9 +428,24 @@ export function createPostPipeline(
       ao.clouds.time = timeSec;
       ao.clouds.on = on && cloudShadows;
       ao.enabled = aoOn || ao.clouds.on;
-      // [landscape] God rays: strongest with a high-ish sun, gone at dusk.
+      // Project actual 3D sun direction into screen space; fade out cleanly when camera looks away.
       grade.uTime.value = timeSec;
-      grade.uRays.value = godRays ? 0.3 * Math.min(1, Math.max(0, (sunDir.y - 0.1) / 0.4)) : 0;
+      if (godRays && ao.clouds.sunDir.y > 0.08) {
+        camera.getWorldDirection(camFwd);
+        const facing = Math.min(1, Math.max(0, (camFwd.dot(ao.clouds.sunDir) + 0.15) / 0.65));
+        if (facing > 0.001) {
+          sunWorld.copy(camera.position).addScaledVector(ao.clouds.sunDir, 1000).project(camera);
+          const su = Math.max(-0.6, Math.min(1.6, sunWorld.x * 0.5 + 0.5));
+          const sv = Math.max(-0.4, Math.min(1.5, sunWorld.y * 0.5 + 0.5));
+          grade.uSunUv.value.set(su, sv);
+          const elev = Math.min(1, Math.max(0, (ao.clouds.sunDir.y - 0.08) / 0.38));
+          grade.uRays.value = 0.28 * elev * facing;
+        } else {
+          grade.uRays.value = 0;
+        }
+      } else {
+        grade.uRays.value = 0;
+      }
     },
     render() {
       composer.render();

@@ -304,6 +304,24 @@ export class ChunkedInstances {
     return changed && this.opts.castShadow;
   }
 
+  /**
+   * Temporarily force all visible chunks to their low-poly LOD (e.g. during ocean reflection pass)
+   * and restore normal per-chunk state when called with `false`.
+   */
+  setForceLod(forceLo: boolean): void {
+    if (!this.enabled) return;
+    for (const c of this.chunks) {
+      if (!c.hi || !c.lo || c.state === 0) continue;
+      if (forceLo) {
+        c.hi.visible = false;
+        c.lo.visible = true;
+      } else {
+        c.hi.visible = c.state === 1;
+        c.lo.visible = c.state === 2;
+      }
+    }
+  }
+
   /** Instances drawn per level for the last view: [hi, lo, hidden]. */
   stats(): [number, number, number] {
     const s: [number, number, number] = [0, 0, 0];

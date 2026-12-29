@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /**
@@ -232,12 +232,12 @@ export class Kit {
    * `scale` uniformly scales the finished model (pattern coordinates keep design units).
    */
   build(scale = 1, ao = 0.09): THREE.BufferGeometry {
-    const g = mergeGeometries(this.parts, false);
-    if (!g) throw new Error('mergeGeometries failed');
+    const merged = mergeGeometries(this.parts, false);
+    if (!merged) throw new Error('mergeGeometries failed');
     for (const p of this.parts) p.dispose();
     this.parts = [];
     if (ao > 0) {
-      const pos = g.getAttribute('position'), col = g.getAttribute('color'), mat = g.getAttribute('aMat');
+      const pos = merged.getAttribute('position'), col = merged.getAttribute('color'), mat = merged.getAttribute('aMat');
       for (let i = 0; i < pos.count; i++) {
         const m = mat.getX(i);
         if (m === MAT.GLASS || m === MAT.EMBER) continue;
@@ -246,7 +246,9 @@ export class Kit {
         col.setXYZ(i, col.getX(i) * f, col.getY(i) * f, col.getZ(i) * f);
       }
     }
-    if (scale !== 1) g.scale(scale, scale, scale);
+    if (scale !== 1) merged.scale(scale, scale, scale);
+    const g = mergeVertices(merged, 1e-4);
+    merged.dispose();
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;
@@ -652,6 +654,9 @@ export function makeEntityMaterial(walker: boolean): THREE.MeshStandardMaterial 
         #ifdef USE_INSTANCING_COLOR
           // Only tribe-tagged vertices take the instance colour.
           vColor.rgb = color.rgb * mix(vec3(1.0), instanceColor.rgb, aTribe);
+        #endif
+        #ifdef USE_BATCHING_COLOR
+          vColor.rgb = color.rgb * mix(vec3(1.0), getBatchingColor(getIndirectIndex(gl_DrawID)).rgb, aTribe);
         #endif`,
       );
     shader.fragmentShader = shader.fragmentShader

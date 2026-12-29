@@ -66,6 +66,15 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       y0 = Math.min(y0, corner.y); y1 = Math.max(y1, corner.y);
       z0 = Math.min(z0, corner.z); z1 = Math.max(z1, corner.z);
     }
+    // Snap ortho bounds to shadow-map texels so edges don't shimmer when height bounds shift.
+    const texW = (x1 - x0) / Math.max(1, sun.shadow.mapSize.x);
+    const texH = (y1 - y0) / Math.max(1, sun.shadow.mapSize.y);
+    if (texW > 0 && texH > 0) {
+      x0 = Math.floor(x0 / texW) * texW;
+      x1 = Math.ceil(x1 / texW) * texW;
+      y0 = Math.floor(y0 / texH) * texH;
+      y1 = Math.ceil(y1 / texH) * texH;
+    }
     cam.left = x0; cam.right = x1; cam.bottom = y0; cam.top = y1;
     cam.near = -z1 - 1; cam.far = -z0 + 1;
     cam.updateProjectionMatrix();

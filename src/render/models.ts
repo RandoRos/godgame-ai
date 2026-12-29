@@ -443,6 +443,61 @@ export function makeHouseGeometries(tribe: Tribe = 0): THREE.BufferGeometry[] {
 }
 
 /**
+ * Low-poly far LOD silhouettes for house tiers 1..5 (~40-200 tris vs 10-30k on high tiers).
+ * Keeps identical footprint, height, wall/roof palette and tribe roof/banner accents so distant
+ * villages and ocean reflections read identically at a fraction of the triangle count.
+ */
+export function makeHouseLodGeometries(tribe: Tribe = 0): THREE.BufferGeometry[] {
+  const red = tribe === 1;
+  const wall = red ? C.stone : C.plaster;
+  const wallMat = red ? MAT.STONE : MAT.PLASTER;
+  const roof = red ? C.roofRed : C.roofBlue;
+  const roofMat = red ? MAT.TILE : MAT.SHINGLE;
+
+  // Tier 1: tent
+  const t1 = new Kit();
+  t1.prism(0.36, 0.3, 0.44, 0, 0, 0, 0, C.canvas, { mat: MAT.CLOTH });
+  t1.box(0.06, 0.32, 0.45, 0, 0, 0, C.white, { mat: MAT.CLOTH, tribe: true });
+  const g1 = t1.build(TIER_SCALE[0]);
+
+  // Tier 2: hut
+  const t2 = new Kit();
+  t2.box(0.4, 0.24, 0.36, 0, 0, 0, wall, { mat: wallMat });
+  gableRoof(t2, 0, 0.23, 0, 0.4, 0.38, 0.22, { color: red ? roof : C.thatch, mat: red ? roofMat : MAT.THATCH, overhang: 0.05, thick: 0.03, trim: false, fill: wall, fillMat: wallMat });
+  const g2 = t2.build(TIER_SCALE[1]);
+
+  // Tier 3: cottage
+  const t3 = new Kit();
+  t3.box(0.56, 0.34, 0.44, 0, 0, 0, wall, { mat: wallMat });
+  gableRoof(t3, 0, 0.33, 0, 0.44, 0.58, 0.28, { color: roof, mat: roofMat, overhang: 0.05, thick: 0.03, trim: false, fill: wall, fillMat: wallMat });
+  t3.box(0.08, 0.2, 0.08, 0.16, 0.45, -0.06, C.stoneDark, { mat: MAT.STONE });
+  const g3 = t3.build(TIER_SCALE[2]);
+
+  // Tier 4: manor (main hall + cross wing + tower)
+  const t4 = new Kit();
+  t4.box(0.92, 0.5, 0.5, 0, 0, -0.08, wall, { mat: wallMat });
+  gableRoof(t4, 0, 0.49, -0.08, 0.5, 0.94, 0.34, { color: roof, mat: roofMat, overhang: 0.05, thick: 0.035, trim: false, fill: wall, fillMat: wallMat });
+  t4.box(0.42, 0.44, 0.42, -0.26, 0, 0.24, wall, { mat: wallMat });
+  gableRoof(t4, -0.26, 0.43, 0.24, 0.42, 0.44, 0.26, { color: roof, mat: roofMat, overhang: 0.04, thick: 0.03, ry: Math.PI / 2, trim: false, fill: wall, fillMat: wallMat });
+  t4.box(0.24, 0.78, 0.24, 0.38, 0, 0.14, C.stone, { mat: MAT.STONE });
+  t4.cone(0.19, 0.28, 4, 0.38, 0.78, 0.14, roof, { mat: roofMat });
+  const g4 = t4.build(TIER_SCALE[3]);
+
+  // Tier 5: castle (curtain wall + keep + 4 corner towers)
+  const t5 = new Kit();
+  t5.box(1.24, 0.34, 1.24, 0, 0, 0, C.stone, { mat: MAT.STONE });
+  t5.box(0.58, 0.92, 0.54, 0, 0.06, -0.08, C.stoneWarm, { mat: MAT.STONE });
+  gableRoof(t5, 0, 0.96, -0.08, 0.54, 0.6, 0.32, { color: roof, mat: roofMat, overhang: 0.04, thick: 0.035, trim: false, fill: C.stoneWarm, fillMat: MAT.STONE });
+  for (const [tx, tz] of [[-0.58, -0.58], [0.58, -0.58], [-0.58, 0.58], [0.58, 0.58]] as const) {
+    t5.cyl(0.14, 0.15, 0.62, 6, tx, 0, tz, C.stone, { mat: MAT.STONE });
+    t5.cone(0.18, 0.26, 6, tx, 0.62, tz, roof, { mat: roofMat });
+  }
+  const g5 = t5.build(TIER_SCALE[4]);
+
+  return [g1, g2, g3, g4, g5];
+}
+
+/**
  * Villager. Origin at the feet, facing +Z, ~0.3 tall. Chunky proportions (big head, broad shoulders) so the
  * silhouette reads from the game camera. Variant 0: tunic, belt and trousers; variant 1: long dress with an
  * apron and a headscarf. Tribe-tagged parts take the instance colour; legs/arms carry aSwing for the walk cycle.
@@ -529,6 +584,8 @@ export interface EntityLayer {
   ): void;
   /** Per frame: chunk LOD / distance culling. Returns true if shadow casters changed. */
   updateView(cameraPos: THREE.Vector3): boolean;
+  /** Force all visible houses to low-poly LOD (used by the ocean reflection pass). */
+  setForceLod(forceLo: boolean): void;
   /** Settlement props (fields, animals, fences, mills...) on/off. */
   setProps(on: boolean): void;
   /** Bumped when shadow-casting instances (houses, static props) change. */
@@ -552,6 +609,8 @@ export function houseBaseY(x: number, z: number, ground: (x: number, z: number) 
 const WALKER_LOD_DISTANCE = 18;
 /** ...and are not drawn at all beyond this (a villager is under ~2 px there at 1080p). */
 const WALKER_MAX_DISTANCE = 160;
+/** Houses switch to simplified far silhouettes beyond this distance (world units). */
+const HOUSE_LOD_DISTANCE = 40;
 
 export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalkers: number): EntityLayer {
   const houseMat = makeEntityMaterial(false);
@@ -559,8 +618,16 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   // houseLayers[tribe][level - 1]; static (re-filled only when houses or terrain change).
   // 32-tile chunks: ten house meshes would otherwise cost many small draws.
   const houseGeos = ([0, 1] as const).map((tribe) => makeHouseGeometries(tribe));
+  const houseLodGeos = ([0, 1] as const).map((tribe) => makeHouseLodGeometries(tribe));
   const houseLayers = ([0, 1] as const).map((tribe) =>
-    houseGeos[tribe].map((g, i) => new ChunkedInstances(scene, { name: `houses-${i + 1}-${tribe ? 'red' : 'blue'}`, geometry: g, material: houseMat, chunk: 32 })),
+    houseGeos[tribe].map((g, i) => new ChunkedInstances(scene, {
+      name: `houses-${i + 1}-${tribe ? 'red' : 'blue'}`,
+      geometry: g,
+      lodGeometry: houseLodGeos[tribe][i],
+      lodDistance: HOUSE_LOD_DISTANCE,
+      material: houseMat,
+      chunk: 32,
+    })),
   );
   const WV = 2; // walker variants
   const walkerGeos = Array.from({ length: WV }, (_, v) => [makeWalkerGeometry(v), makeWalkerGeometry(v, true)]);
@@ -734,8 +801,11 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     let changed = false;
     for (const l of allLayers) if (l.updateView(cam)) changed = true;
     if (props.updateView(cam)) changed = true;
-    if (changed) version++;
     return changed;
+  }
+
+  function setForceLod(forceLo: boolean): void {
+    for (const l of allHouseLayers) l.setForceLod(forceLo);
   }
 
   function stats(): Record<string, [number, number, number]> {
@@ -748,13 +818,13 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   function dispose(): void {
     props.dispose();
     for (const l of allLayers) l.dispose();
-    for (const g of [...houseGeos[0], ...houseGeos[1], ...walkerGeos.flat()]) g.dispose();
+    for (const g of [...houseGeos[0], ...houseGeos[1], ...houseLodGeos[0], ...houseLodGeos[1], ...walkerGeos.flat()]) g.dispose();
     houseMat.dispose();
     walkerMat.dispose();
   }
 
   return {
-    update, updateView, stats, dispose,
+    update, updateView, setForceLod, stats, dispose,
     setProps: (on) => props.setEnabled(on),
     get version() { return version; },
   };

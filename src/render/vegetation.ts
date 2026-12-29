@@ -510,6 +510,8 @@ export interface VegetationLayer {
   update(world: WorldState, terrainChanged: boolean, time: number, stateChanged?: boolean): void;
   /** Per frame: chunk LOD and distance culling. Returns true if shadow casters changed. */
   updateView(cameraPos: THREE.Vector3): boolean;
+  /** Force all visible trees/bushes to their low-poly LOD (used by the ocean reflection pass). */
+  setForceLod(forceLo: boolean): void;
   /** 0..1.5; below 1 drops a stable hash-selected fraction, above 1 adds extra grass and bushes. */
   setDensity(d: number): void;
   setGrass(on: boolean): void;
@@ -634,8 +636,10 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     updateView(cam) {
       let changed = false;
       for (const k of kinds) if (layers[k].updateView(cam)) changed = true;
-      if (changed) version++;
       return changed;
+    },
+    setForceLod(forceLo) {
+      for (const k of kinds) layers[k].setForceLod(forceLo);
     },
     setDensity(d) {
       const v = Math.min(1.5, Math.max(0, d));

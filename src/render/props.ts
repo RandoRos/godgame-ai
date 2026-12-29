@@ -22,7 +22,6 @@ const PS = 1.6;
 export type StaticKind =
   | 'fieldGreen' | 'fieldGold' | 'haystack' | 'woodpile' | 'barrels' | 'well' | 'cart' | 'pen'
   | 'watchtower' | 'windmill' | 'bannerPole';
-const STATIC_KINDS: StaticKind[] = ['fieldGreen', 'fieldGold', 'haystack', 'woodpile', 'barrels', 'well', 'cart', 'pen', 'watchtower', 'windmill', 'bannerPole'];
 
 /** Half extents (world) of each kind's footprint before rotation. */
 const FOOT: Record<StaticKind, [number, number]> = {
@@ -499,9 +498,55 @@ export interface PropsLayer {
   dispose(): void;
 }
 
-const CAP_STATIC = 1024;
+const CAP_FIELDS = 1536;
+const CAP_SMALL = 2048;
+const CAP_TALL = 512;
 const CAP_ANIMALS = 768;
 const CAP_SAILS = 128;
+
+const FIELD_KINDS: readonly StaticKind[] = ['fieldGreen', 'fieldGold'];
+const SMALL_KINDS: readonly StaticKind[] = ['haystack', 'woodpile', 'barrels', 'well', 'cart', 'pen', 'bannerPole'];
+const TALL_KINDS: readonly StaticKind[] = ['watchtower', 'windmill'];
+
+interface PropBatch {
+  mesh: THREE.BatchedMesh;
+  geoIds: Partial<Record<StaticKind, number>>;
+  active: number[];
+  cap: number;
+}
+
+function makePropBatch(
+  scene: THREE.Scene,
+  name: string,
+  kinds: readonly StaticKind[],
+  builders: Record<StaticKind, () => THREE.BufferGeometry>,
+  material: THREE.Material,
+  cap: number,
+  castShadow: boolean,
+): PropBatch {
+  const built = kinds.map((k) => [k, builders[k]()] as const);
+  let maxVerts = 0;
+  let maxIdx = 0;
+  for (const [, g] of built) {
+    maxVerts += g.getAttribute('position').count;
+    maxIdx += g.index ? g.index.count : g.getAttribute('position').count;
+  }
+  const mesh = new THREE.BatchedMesh(cap, Math.max(1, maxVerts), Math.max(1, maxIdx), material);
+  mesh.name = name;
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  mesh.perObjectFrustumCulled = true;
+  mesh.sortObjects = true;
+  const geoIds: Partial<Record<StaticKind, number>> = {};
+  for (const [k, g] of built) {
+    geoIds[k] = mesh.addGeometry(g);
+    g.dispose();
+  }
+  // Pre-enable batching color texture so shader compilation stays stable even when count is 0.
+  mesh.visible = false;
+  scene.add(mesh);
+  return { mesh, geoIds, active: [], cap };
+}
 
 export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): PropsLayer {
   const builders: Record<StaticKind, () => THREE.BufferGeometry> = {
@@ -509,14 +554,20 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
     watchtower, windmill, bannerPole,
   };
   const geos: THREE.BufferGeometry[] = [];
-  // 32-tile chunks: props are few per kind, so bigger chunks keep the draw-call count down.
   const chunked = (name: string, geo: THREE.BufferGeometry, castShadow: boolean, dynamic: boolean): ChunkedInstances => {
     geos.push(geo);
     return new ChunkedInstances(scene, { name, geometry: geo, material, chunk: 32, castShadow, dynamic, maxDistance: dynamic ? 120 : Infinity });
   };
-  const statics = {} as Record<StaticKind, ChunkedInstances>;
-  // Fields barely cast useful shadows and are numerous: skip them in the shadow pass.
-  for (const kind of STATIC_KINDS) statics[kind] = chunked(`props-${kind}`, builders[kind](), kind !== 'fieldGreen' && kind !== 'fieldGold', false);
+  // Static props packed into 3 BatchedMesh buckets (WEBGL_multi_draw): collapses 44+ chunk draws into 3.
+  const fieldBatch = makePropBatch(scene, 'props-field', FIELD_KINDS, builders, material, CAP_FIELDS, false);
+  const smallBatch = makePropBatch(scene, 'props-small', SMALL_KINDS, builders, material, CAP_SMALL, true);
+  const tallBatch = makePropBatch(scene, 'props-tall', TALL_KINDS, builders, material, CAP_TALL, true);
+  const batches = [fieldBatch, smallBatch, tallBatch];
+  const batchOf = {} as Record<StaticKind, PropBatch>;
+  for (const k of FIELD_KINDS) batchOf[k] = fieldBatch;
+  for (const k of SMALL_KINDS) batchOf[k] = smallBatch;
+  for (const k of TALL_KINDS) batchOf[k] = tallBatch;
+
   // Animals move every frame; casting would force a shadow-map update per frame.
   const sheepLayer = chunked('props-sheep', sheep(), false, true);
   const cowLayer = chunked('props-cow', cow(), false, true);
@@ -530,7 +581,7 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
   sailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   sailMesh.setColorAt(0, TRIBE_COLORS[0]);
   scene.add(sailMesh);
-  const allLayers = [...Object.values(statics), sheepLayer, cowLayer];
+  const allLayers = [sheepLayer, cowLayer];
   let enabled = true;
   let size = -1;
 
@@ -563,23 +614,33 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
       size = world.terrain.size;
       for (const l of allLayers) l.setMapSize(size);
     }
-    const counts = {} as Record<StaticKind, number>;
-    for (const kind of STATIC_KINDS) {
-      counts[kind] = 0;
-      statics[kind].begin();
+    for (const b of batches) {
+      for (let i = 0; i < b.active.length; i++) b.mesh.deleteInstance(b.active[i]!);
+      b.active.length = 0;
     }
     mills.length = 0;
     for (const pr of layout.props) {
-      if (counts[pr.kind] >= CAP_STATIC) continue;
-      counts[pr.kind]++;
+      const b = batchOf[pr.kind];
+      if (b.active.length >= b.cap) continue;
+      const geoId = b.geoIds[pr.kind];
+      if (geoId === undefined) continue;
       const y = ground(pr.x, pr.z);
       p.set(pr.x, y, pr.z);
       q.setFromAxisAngle(up, pr.rot);
       m4.compose(p, q, one);
-      statics[pr.kind].push(m4.elements, TRIBE_COLORS[pr.tribe]);
+      const id = b.mesh.addInstance(geoId);
+      b.mesh.setMatrixAt(id, m4);
+      b.mesh.setColorAt(id, TRIBE_COLORS[pr.tribe]);
+      b.active.push(id);
       if (pr.kind === 'windmill' && mills.length < CAP_SAILS) mills.push({ x: pr.x, z: pr.z, rot: pr.rot, y });
     }
-    for (const kind of STATIC_KINDS) statics[kind].end();
+    for (const b of batches) {
+      b.mesh.visible = enabled && b.active.length > 0;
+      if (b.active.length > 0) {
+        b.mesh.computeBoundingBox();
+        b.mesh.computeBoundingSphere();
+      }
+    }
     villagers.length = 0;
     for (const v of layout.villagers) villagers.push(v);
   }
@@ -667,11 +728,16 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
       if (on === enabled) return;
       enabled = on;
       for (const l of allLayers) l.setEnabled(on);
+      for (const b of batches) b.mesh.visible = on && b.active.length > 0;
       sailMesh.visible = on;
       key = -1; // shadow casters changed; also re-sync after being off
     },
     dispose() {
       for (const l of allLayers) l.dispose();
+      for (const b of batches) {
+        scene.remove(b.mesh);
+        b.mesh.dispose();
+      }
       for (const g of geos) g.dispose();
       scene.remove(sailMesh);
       sailGeo.dispose();

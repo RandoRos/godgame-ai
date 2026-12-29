@@ -16,6 +16,7 @@ import { createTerrainTextures } from './texturesTerrain';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createEffectsLayer } from './effects';
+import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
 import type { RenderSettings } from './settings';
 
@@ -495,7 +496,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     // Per-view LOD and distance culling of terrain chunks and instanced layers.
     camPos.setFromMatrixPosition(camera.matrixWorld);
     renderer.getDrawingBufferSize(bufSize);
-    if (terrainR.updateLod(camera, bufSize.y, TERRAIN_PIXEL_ERROR)) shadowDirty = true;
+    terrainR.updateLod(camera, bufSize.y, TERRAIN_PIXEL_ERROR);
     vegetation.updateView(camPos);
     entities.updateView(camPos);
     updateShadowCache();
@@ -517,8 +518,16 @@ export function createWorldView(container: HTMLElement): WorldView {
         }
       }
     }
-    // The ocean skips this itself when reflections are off.
-    ocean.renderReflection(renderer, scene, camera);
+    // Reflection pass uses coarse terrain/house/tree LODs (~4-6x fewer reflection triangles).
+    if (settings.reflections) {
+      terrainR.setForceLod(2);
+      entities.setForceLod(true);
+      vegetation.setForceLod(true);
+      ocean.renderReflection(renderer, scene, camera);
+      terrainR.setForceLod(null);
+      entities.setForceLod(false);
+      vegetation.setForceLod(false);
+    }
     if (needsPost()) {
       const pp = getPost();
       pp.setClouds(dirTmp, time, settings.cloudShadows);
@@ -579,7 +588,14 @@ export function createWorldView(container: HTMLElement): WorldView {
     const passes = post && needsPost()
       ? post.composer.passes.map((p) => `${p.constructor.name}${p.enabled ? '' : ' (off)'}${'strength' in p ? ` strength=${(p as { strength: number }).strength.toFixed(3)}` : ''}`)
       : ['direct render (no post)'];
-    return { terrain: terrainR.lodStats(), vegetation: vegetation.stats(), entities: entities.stats(), post: passes, shadowMapSize: sun.shadow.mapSize.x };
+    return {
+      gpu: detectGpuCapabilities(renderer),
+      terrain: terrainR.lodStats(),
+      vegetation: vegetation.stats(),
+      entities: entities.stats(),
+      post: passes,
+      shadowMapSize: sun.shadow.mapSize.x,
+    };
   }
 
   function dispose(): void {

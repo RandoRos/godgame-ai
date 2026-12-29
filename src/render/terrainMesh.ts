@@ -239,6 +239,8 @@ export interface TerrainRenderer {
    * this camera. `viewHeightPx` is the drawing-buffer height. Returns true if any chunk changed LOD.
    */
   updateLod(camera: THREE.PerspectiveCamera, viewHeightPx: number, maxPixelError?: number): boolean;
+  /** Temporarily override all chunks to a fixed LOD index (0..3), or pass null to restore main LODs. */
+  setForceLod(lod: number | null): void;
   lodStats(): TerrainLodStats;
   /** Rebuilds the parts of the mesh whose heights changed since the last call. Returns true if anything changed. */
   update(terrain: Terrain): boolean;
@@ -505,6 +507,14 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     return changed;
   }
 
+  function setForceLod(lod: number | null): void {
+    const forced = lod === null ? null : clampi(lod, 0, LOD_STEPS.length - 1);
+    for (const c of chunks) {
+      const idx = forced === null ? c.lod : Math.max(c.lod, forced);
+      c.geo.setDrawRange(c.ranges[idx][0], c.ranges[idx][1]);
+    }
+  }
+
   function lodStats(): TerrainLodStats {
     const perLod = LOD_STEPS.map(() => 0);
     let triangles = 0;
@@ -722,5 +732,5 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     settleTex.dispose();
   }
 
-  return { mesh, material: surfaceMat, update, updateLod, lodStats, setHouses, dispose };
+  return { mesh, material: surfaceMat, update, updateLod, setForceLod, lodStats, setHouses, dispose };
 }
