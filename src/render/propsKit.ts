@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { MeshStandardNodeMaterial } from 'three/webgpu';
-import type { Node } from 'three/webgpu';
+import { MeshStandardNodeMaterial, BufferAttributeNode } from 'three/webgpu';
+import type { Node, NodeBuilder } from 'three/webgpu';
 import {
   Fn, struct, attribute, vec2, vec3, float, int, floor, fract, dot, cross, mix, smoothstep, min, max,
   abs, sign, sin, cos, length, normalize, dFdx, dFdy, fwidth, select, If,
-  positionLocal, positionView, normalLocal, normalView, faceDirection, transformNormalToView,
+  positionLocal, positionPrevious, positionView, normalLocal, normalView, faceDirection,
   instanceColor, batchColor,
 } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -14,13 +14,17 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
  * Shared kit for procedural entity models (houses, props, animals, villagers): the part merger,
  * reusable building pieces and the entity material.
  *
- * Each model is ONE merged, non-indexed BufferGeometry with per-vertex attributes:
- * - color   base albedo (sRGB values converted to linear)
- * - aMat    surface id (MAT.*) that selects a procedural pattern in the entity shader
- *           (stone courses, shingles, thatch, planks, window panes...) with bump + roughness
- * - aTribe  1 where the instance (tribe) colour replaces the albedo (banners, roof trim, tunics)
- * - aPat    2D pattern coordinates in world-sized units (from the part's local geometry)
- * - aSwing  walkers only: [swing sign, pivot height] for the vertex-shader walk cycle
+ * Each model is ONE merged BufferGeometry with exactly four vertex attributes (= four vertex buffers):
+ * - position, normal
+ * - color   vec4: rgb = base albedo (sRGB values converted to linear), a = walker limb pivot height
+ * - aMat    vec4: x = surface id (MAT.*) that selects a procedural pattern in the entity shader
+ *           (stone courses, shingles, thatch, planks, window panes...) with bump + roughness,
+ *           y = packed flags (`packEntityFlags`: tribe tint + walker limb swing sign),
+ *           zw = 2D pattern coordinates in world-sized units (from the part's local geometry)
+ *
+ * WebGPU allows 8 vertex buffers per pipeline. An instanced entity adds instanceMatrix, instanceColor
+ * and (with the TRAA velocity MRT) the previous instanceMatrix, so 4 geometry buffers leave 7 in use.
+ * Walkers drop instanceColor (tribe comes from `aWalk.z`) to fit their per-instance `aWalk`.
  *
  * Materials are TSL `MeshStandardNodeMaterial`s (WebGPU + WebGL2 fallback), so standard lighting,
  * shadows, fog and IBL apply. Everything is instanced per tier: one draw call per tier (plus shadow pass).
@@ -94,6 +98,57 @@ interface PartOpts {
   swing?: [number, number];
 }
 
+/** Packs the per-vertex tribe-tint flag and walker swing sign (-1, 0, 1) into one exact small integer. */
+export function packEntityFlags(tribe: boolean, swingSign: number): number {
+  const s = Math.sign(swingSign);
+  return (tribe ? 1 : 0) + 2 * (s + 1);
+}
+
+export function unpackEntityFlags(flags: number): { tribe: boolean; swingSign: number } {
+  const f = Math.round(flags);
+  return { tribe: f % 2 === 1, swingSign: Math.floor(f / 2) - 1 };
+}
+
+/** Peak limb swing (radians) at full walk amount. */
+export const WALK_SWING = 0.75;
+
+/**
+ * Walker limb swing in the MODEL's local frame (before the instance transform): rotates `p` about the
+ * local X axis through (0, pivot, 0) by sin(phase) * WALK_SWING * amount * swingSign.
+ * CPU mirror of the vertex shader in `makeEntityMaterial('walker')`, used by tests.
+ */
+export function walkerSwingLocal(p: THREE.Vector3, swingSign: number, pivot: number, phase: number, amount: number, out = new THREE.Vector3()): THREE.Vector3 {
+  const a = Math.sin(phase) * WALK_SWING * amount * swingSign;
+  const c = Math.cos(a), s = Math.sin(a);
+  const qy = p.y - pivot, qz = p.z;
+  return out.set(p.x, qy * c - qz * s + pivot, qy * s + qz * c);
+}
+
+/** Max WebGPU vertex buffers per render pipeline (spec default `maxVertexBuffers`). */
+export const WEBGPU_MAX_VERTEX_BUFFERS = 8;
+
+/**
+ * Upper bound of WebGPU vertex buffers a mesh binds: geometry attributes (interleaved attributes
+ * sharing an InterleavedBuffer count once), plus instanceMatrix, instanceColor and, with the
+ * velocity MRT used by TRAA, the previous instanceMatrix. BatchedMesh reads matrices/colours from
+ * textures and the draw id from a builtin, so it adds none. Counts every attribute on the geometry,
+ * even ones the shader may not read (three's `canReferenceInstanceData` does the same).
+ */
+export function countVertexBuffers(mesh: THREE.Mesh, velocity = true): number {
+  const bufs = new Set<unknown>();
+  for (const a of Object.values(mesh.geometry.attributes)) {
+    bufs.add((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a);
+  }
+  let n = bufs.size;
+  const im = mesh as THREE.InstancedMesh;
+  if (im.isInstancedMesh) {
+    n += 1;
+    if (im.instanceColor) n += 1;
+    if (velocity) n += 1;
+  }
+  return n;
+}
+
 const tmpColor = new THREE.Color();
 const tmpM = new THREE.Matrix4();
 const tmpE = new THREE.Euler();
@@ -159,27 +214,24 @@ export class Kit {
     tmpM.compose(tmpV.set(at[0], at[1], at[2]), tmpQ, ONE);
     g.applyMatrix4(tmpM);
     tmpColor.set(color); // sRGB hex -> linear working space (ColorManagement)
-    const col = new Float32Array(count * 3);
-    const mat = new Float32Array(count);
-    const tribe = new Float32Array(count);
-    const swing = new Float32Array(count * 2);
+    const col = new Float32Array(count * 4);
+    const mat = new Float32Array(count * 4);
+    const matId = o.mat ?? MAT.PLAIN;
+    const flags = packEntityFlags(!!o.tribe, o.swing ? o.swing[0] : 0);
+    const pivot = o.swing ? o.swing[1] : 0;
     for (let i = 0; i < count; i++) {
-      col[i * 3] = tmpColor.r;
-      col[i * 3 + 1] = tmpColor.g;
-      col[i * 3 + 2] = tmpColor.b;
-      mat[i] = o.mat ?? MAT.PLAIN;
-      tribe[i] = o.tribe ? 1 : 0;
-      if (o.swing) {
-        swing[i * 2] = o.swing[0];
-        swing[i * 2 + 1] = o.swing[1];
-      }
+      col[i * 4] = tmpColor.r;
+      col[i * 4 + 1] = tmpColor.g;
+      col[i * 4 + 2] = tmpColor.b;
+      col[i * 4 + 3] = pivot;
+      mat[i * 4] = matId;
+      mat[i * 4 + 1] = flags;
+      mat[i * 4 + 2] = pat[i * 2];
+      mat[i * 4 + 3] = pat[i * 2 + 1];
     }
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('aMat', new THREE.BufferAttribute(mat, 1));
-    g.setAttribute('aTribe', new THREE.BufferAttribute(tribe, 1));
-    g.setAttribute('aPat', new THREE.BufferAttribute(pat, 2));
-    g.setAttribute('aSwing', new THREE.BufferAttribute(swing, 2));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+    g.setAttribute('aMat', new THREE.BufferAttribute(mat, 4));
     this.parts.push(g);
     return g;
   }
@@ -505,46 +557,92 @@ const perturbProceduralBump = Fn(([h, scale]: [Node<'float'>, Node<'float'>]) =>
 });
 
 /**
+ * Walker material: the limb swing runs in the model's local space BEFORE three applies the instance
+ * transform. (`positionNode` would run after instancing in r188, i.e. in mesh space, rotating limbs
+ * about the world X axis through a pivot at world height ~0.1 and flinging them off far walkers.)
+ * Previous-frame position (velocity MRT) gets the same swing so TRAA sees only the instance motion.
+ */
+class WalkerNodeMaterial extends MeshStandardNodeMaterial {
+  override setupPosition(builder: NodeBuilder): Node {
+    const aWalk = attribute('aWalk', 'vec4');
+    const sw = unpackSwingNode(attribute('aMat', 'vec4').y);
+    const pivot = attribute('color', 'vec4').w;
+    const angle = sin(aWalk.x).mul(WALK_SWING).mul(aWalk.y).mul(sw);
+    const sc = cos(angle);
+    const ss = sin(angle);
+    const rot = (v: Node<'vec3'>, piv: Node<'float'> | number) => {
+      const qy = v.y.sub(piv), qz = v.z;
+      return vec3(v.x, qy.mul(sc).sub(qz.mul(ss)).add(piv), qy.mul(ss).add(qz.mul(sc)));
+    };
+    // Unconditional (no branch): rigid parts have swing sign 0, so angle 0 is an exact identity.
+    // Branch-free also keeps the first use of normalLocal/positionLocal outside a nested scope.
+    positionLocal.assign(rot(positionLocal, pivot));
+    if ((builder as NodeBuilder & { needsPreviousData(): boolean }).needsPreviousData()) positionPrevious.assign(rot(positionPrevious, pivot));
+    normalLocal.assign(rot(normalLocal, 0.0));
+    return super.setupPosition(builder);
+  }
+}
+
+/** Swing sign (-1, 0, 1) from the packed `aMat.y` flags (see `packEntityFlags`). */
+function unpackSwingNode(flagsRaw: Node<'float'>): Node<'float'> {
+  return floor(floor(flagsRaw.add(0.5)).mul(0.5)).sub(1.0);
+}
+
+/**
+ * Mesh-space origin (instance translation) of the instance being drawn, read from column 3 of the
+ * object's own `instanceMatrix`. It views the same GPU buffer three already binds for instancing,
+ * so it costs one extra vertex attribute location and no extra vertex buffer.
+ * Only valid on `InstancedMesh` objects.
+ */
+class InstanceOriginNode extends (BufferAttributeNode as unknown as new (value: null, type: string, stride: number, offset: number) => InstanceType<typeof BufferAttributeNode<'vec4'>>) {
+  private static columns = new WeakMap<THREE.BufferAttribute, THREE.InterleavedBufferAttribute>();
+  constructor() {
+    super(null, 'vec4', 16, 12);
+    this.instanced = true;
+  }
+  override getObjectAttribute(object: THREE.Object3D): THREE.InterleavedBufferAttribute | null {
+    const im = (object as THREE.InstancedMesh).instanceMatrix;
+    if (!im) return null;
+    let col = InstanceOriginNode.columns.get(im);
+    if (!col) {
+      // Same trick three uses for its own instanceMatrix columns: an interleaved view of the attribute.
+      col = new THREE.InterleavedBufferAttribute(im as unknown as THREE.InterleavedBuffer, 4, 12);
+      InstanceOriginNode.columns.set(im, col);
+    }
+    return col;
+  }
+  override setup(builder: NodeBuilder): undefined {
+    this.attribute = this.getObjectAttribute(builder.object);
+    return undefined;
+  }
+}
+
+/** TSL vec3: the current instance's translation in mesh space (InstancedMesh only). */
+export function instanceOrigin(): Node<'vec3'> {
+  return (new InstanceOriginNode() as unknown as Node<'vec4'>).xyz;
+}
+
+/**
  * TSL `MeshStandardNodeMaterial` for houses, settlement props, animals, and animated villagers.
  * Supports `InstancedMesh`, `BatchedMesh`, and vertex-shader limb swing (`walker`).
  * Compiles natively to both WGSL (WebGPU) and GLSL (WebGL2 fallback).
  */
 export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStandardNodeMaterial {
   const resolved: EntityMaterialMode = mode === true ? 'walker' : mode === false ? 'instanced' : mode;
-  const mat = new MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.85, metalness: 0 });
+  const mat = resolved === 'walker'
+    ? new WalkerNodeMaterial({ vertexColors: false, roughness: 0.85, metalness: 0 })
+    : new MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.85, metalness: 0 });
 
-  const baseColor = attribute('color', 'vec3');
-  const aMat = attribute('aMat', 'float');
-  const aTribe = attribute('aTribe', 'float');
-  const aPat = attribute('aPat', 'vec2');
+  const baseColor = attribute('color', 'vec4').rgb;
+  const aMatV = attribute('aMat', 'vec4');
+  const aMat = aMatV.x;
+  const flags = floor(aMatV.y.add(0.5));
+  const aTribe = flags.sub(floor(flags.mul(0.5)).mul(2.0));
+  const aPat = aMatV.zw;
 
-  if (resolved === 'walker') {
-    const aSwing = attribute('aSwing', 'vec2');
-    const aWalk = attribute('aWalk', 'vec2');
-    const swingAngle = sin(aWalk.x).mul(0.75).mul(aWalk.y).mul(aSwing.x);
-    const sc = cos(swingAngle);
-    const ss = sin(swingAngle);
-
-    mat.positionNode = Fn(() => {
-      const p = positionLocal.toVar();
-      If(aSwing.x.notEqual(0.0), () => {
-        const q = p.sub(vec3(0.0, aSwing.y, 0.0));
-        p.assign(vec3(q.x, q.y.mul(sc).sub(q.z.mul(ss)), q.y.mul(ss).add(q.z.mul(sc))).add(vec3(0.0, aSwing.y, 0.0)));
-      });
-      return p;
-    })();
-
-    const swungNormal = Fn(() => {
-      const n = normalLocal.toVar();
-      If(aSwing.x.notEqual(0.0), () => {
-        n.assign(vec3(n.x, n.y.mul(sc).sub(n.z.mul(ss)), n.y.mul(ss).add(n.z.mul(sc))));
-      });
-      return n;
-    })();
-    mat.normalNode = transformNormalToView(swungNormal);
-  }
-
-  const instTint = resolved === 'batched' ? batchColor.rgb : instanceColor;
+  // Walkers carry the tribe in aWalk.z instead of an instanceColor buffer (vertex-buffer budget).
+  const walkerTint = mix(vec3(TRIBE_COLORS[0].r, TRIBE_COLORS[0].g, TRIBE_COLORS[0].b), vec3(TRIBE_COLORS[1].r, TRIBE_COLORS[1].g, TRIBE_COLORS[1].b), attribute('aWalk', 'vec4').z);
+  const instTint = resolved === 'batched' ? batchColor.rgb : resolved === 'walker' ? walkerTint : instanceColor;
 
   const surfaceEval = Fn(() => {
     const col = baseColor.mul(mix(vec3(1.0), instTint, aTribe)).toVar();
@@ -664,14 +762,19 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
   // `NodeMaterial.setupDiffuseColor()` unconditionally multiplies `colorNode` by `instanceColor` /
   // `batchColor`. Since `surfaceEval` already applies `instTint` selectively where `aTribe > 0`,
   // divide out `instTint` here so plaster, thatch, wood, and crop fields keep their true colours.
-  const safeTint = select(dot(instTint, vec3(1.0)).greaterThan(1e-4), max(instTint, vec3(1e-4)), vec3(1.0));
-  mat.colorNode = (surf.get('color') as Node<'vec3'>).div(safeTint);
+  if (resolved === 'walker') {
+    // Walker meshes have no instanceColor, so nothing is multiplied in afterwards.
+    mat.colorNode = surf.get('color') as Node<'vec3'>;
+  } else {
+    const safeTint = select(dot(instTint, vec3(1.0)).greaterThan(1e-4), max(instTint, vec3(1e-4)), vec3(1.0));
+    mat.colorNode = (surf.get('color') as Node<'vec3'>).div(safeTint);
+  }
   mat.roughnessNode = surf.get('roughness') as Node<'float'>;
   mat.metalnessNode = surf.get('metalness') as Node<'float'>;
   mat.emissiveNode = surf.get('emissive') as Node<'vec3'>;
-  if (resolved !== 'walker') {
-    mat.normalNode = perturbProceduralBump(surf.get('height') as Node<'float'>, float(4.0));
-  }
+  // Walkers too: their swung normal now flows in through normalLocal (WalkerNodeMaterial), so the
+  // normalNode slot is free for the pattern bump (which fades out with distance via `fade`).
+  mat.normalNode = perturbProceduralBump(surf.get('height') as Node<'float'>, float(4.0));
   return mat;
 }
 

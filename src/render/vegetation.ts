@@ -10,6 +10,7 @@ import type { WorldState } from '../sim/types';
 import { surfaceHeight } from './terrainMesh';
 import { layoutSettlements, isClaimed } from './props';
 import { ChunkedInstances } from './instanceChunks';
+import { instanceOrigin } from './propsKit';
 
 /**
  * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
@@ -348,8 +349,10 @@ function windMaterial(
 ): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, ...opts });
   const aWind = attribute('aWind', 'float');
+  // positionNode runs after three applies the instance matrix, so read the instance's own origin for a
+  // per-plant phase (the mesh origin is (0,0,0) for every chunk, which made all plants sway in lockstep).
   mat.positionNode = Fn(() => {
-    const ip = modelWorldMatrix.mul(vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    const ip = modelWorldMatrix.mul(vec4(instanceOrigin(), 1.0)).xyz;
     const ph = ip.x.mul(0.37).add(ip.z.mul(0.61));
     const gust = float(0.55).add(sin(uTime.mul(0.4).add(ip.x.mul(0.07)).add(ip.z.mul(0.05))).mul(0.45));
     const w = aWind.mul(aWind);

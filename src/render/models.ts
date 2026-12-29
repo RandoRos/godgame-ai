@@ -637,7 +637,8 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   // re-render each frame) and the AO pass already grounds them.
   const walkerLayers = walkerGeos.map(([hi, lo], v) => new ChunkedInstances(scene, {
     name: `walkers-${v}`, geometry: hi, lodGeometry: lo, lodDistance: WALKER_LOD_DISTANCE, maxDistance: WALKER_MAX_DISTANCE,
-    material: walkerMat, chunk: 16, castShadow: false, dynamic: true, extras: { aWalk: 2 },
+    // aWalk = [phase, amount, tribe, 0]; no instanceColor so walkers stay within WebGPU's vertex-buffer limit.
+    material: walkerMat, chunk: 16, castShadow: false, dynamic: true, color: false, extras: { aWalk: 4 },
   }));
   const props = createPropsLayer(scene, propBatchMat, houseMat);
   const allHouseLayers = [...houseLayers[0], ...houseLayers[1]];
@@ -648,7 +649,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   const p = new THREE.Vector3();
   const s = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  const walkExtra = new Float32Array(2);
+  const walkExtra = new Float32Array(4);
   const perVariant = new Int32Array(WV);
   const vis = new Map<number, WalkerVis>();
   let frame = 0;
@@ -668,7 +669,8 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     m4.compose(p, q, s);
     walkExtra[0] = phase;
     walkExtra[1] = amount;
-    walkerLayers[v].push(m4.elements, TRIBE_COLORS[tribe], walkExtra, sc);
+    walkExtra[2] = tribe;
+    walkerLayers[v].push(m4.elements, undefined, walkExtra, sc);
   }
 
   function houseStateKey(world: EntityWorld, hc: number): number {
