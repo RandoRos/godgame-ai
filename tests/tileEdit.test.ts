@@ -102,6 +102,7 @@ describe('tile raise/lower', () => {
 
   it('queued raise/lower actions use tile coords and apply inside tickWorld', () => {
     const w = mkWorld(createTerrain(32, 1));
+    w.mana = [10, 10];
     const [x, z] = findTile(w.terrain, (c) => spread(c) === 0 && c[0]! > WATER_LEVEL && c[0]! < MAX_HEIGHT);
     const h = corners(w.terrain, x, z)[0]!;
     queueAction(w, { kind: 'raise', tribe: 0, x, z });

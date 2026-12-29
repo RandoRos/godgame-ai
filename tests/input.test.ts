@@ -2,23 +2,36 @@ import { describe, expect, it } from 'vitest';
 import type { PlayerAction, PowerId } from '../src/sim/types';
 import { createInputController, type PointerLike, type RepeatTimers } from '../src/ui/brush';
 import {
-  actionFor, canAfford, decideInputMode, matchHotkey, toggleSelection,
+  actionFor, canAfford, decideInputMode, matchHotkey, toggleSelection, toggleTerrainMode, type TerrainMode,
 } from '../src/ui/inputLogic';
+import { formatSimCountdown, inspectTile } from '../src/ui/inspectLogic';
+import { createWorld, mulberry32, tickWorld } from '../src/sim';
+import { flat } from './helpers/fakeTerrain';
 import { worldToCell, type PickResult, type ScreenPos } from '../src/ui/picking';
 
 const btn = (button: number, shiftKey = false, ctrlKey = false) => ({ button, shiftKey, ctrlKey });
 
 describe('decideInputMode', () => {
-  it('left raises, shift/ctrl+left lowers, other buttons do nothing', () => {
-    expect(decideInputMode(btn(0), null)).toEqual({ kind: 'raise' });
-    expect(decideInputMode(btn(0, true), null)).toEqual({ kind: 'lower' });
-    expect(decideInputMode(btn(0, false, true), null)).toEqual({ kind: 'lower' });
-    expect(decideInputMode(btn(1), null)).toBeNull();
+  it('defaults to neutral cursor (null); when Raise/Lower is armed, Shift/Ctrl inverts it', () => {
+    expect(decideInputMode(btn(0), null)).toBeNull();
+    expect(decideInputMode(btn(0, true), null)).toBeNull();
+    expect(decideInputMode(btn(0), null, 'raise')).toEqual({ kind: 'raise' });
+    expect(decideInputMode(btn(0, true), null, 'raise')).toEqual({ kind: 'lower' });
+    expect(decideInputMode(btn(0, false, true), null, 'raise')).toEqual({ kind: 'lower' });
+    expect(decideInputMode(btn(0), null, 'lower')).toEqual({ kind: 'lower' });
+    expect(decideInputMode(btn(0, false, true), null, 'lower')).toEqual({ kind: 'raise' });
+    expect(decideInputMode(btn(1), null, 'raise')).toBeNull();
     expect(decideInputMode(btn(2), 'flood')).toBeNull();
   });
   it('a selected power wins over terrain editing on left click', () => {
-    expect(decideInputMode(btn(0), 'swamp')).toEqual({ kind: 'power', power: 'swamp' });
-    expect(decideInputMode(btn(0, true), 'swamp')).toEqual({ kind: 'power', power: 'swamp' });
+    expect(decideInputMode(btn(0), 'swamp', 'raise')).toEqual({ kind: 'power', power: 'swamp' });
+    expect(decideInputMode(btn(0, true), 'swamp', 'raise')).toEqual({ kind: 'power', power: 'swamp' });
+  });
+  it('toggleTerrainMode selects and deselects back to neutral cursor', () => {
+    expect(toggleTerrainMode(null, 'raise')).toBe('raise');
+    expect(toggleTerrainMode('raise', 'raise')).toBeNull();
+    expect(toggleTerrainMode('raise', 'lower')).toBe('lower');
+    expect(toggleTerrainMode('lower', 'lower')).toBeNull();
   });
 });
 
@@ -70,7 +83,7 @@ function fakeTimers() {
   return { timers, live, fire: () => [...live.values()].forEach((f) => f()) };
 }
 
-function setup(opts: { selected?: PowerId | null; affordable?: boolean } = {}) {
+function setup(opts: { selected?: PowerId | null; affordable?: boolean; terrain?: TerrainMode; canEdit?: boolean } = {}) {
   const t = fakeTimers();
   let now = 0;
   const emitted: PlayerAction[] = [];
@@ -78,10 +91,15 @@ function setup(opts: { selected?: PowerId | null; affordable?: boolean } = {}) {
   const pick = (p: ScreenPos): PickResult => ({
     vertex: { x: p.clientX, z: p.clientY }, tile: { x: p.clientX, z: p.clientY }, point: { x: p.clientX, z: p.clientY },
   });
-  const state = { selected: opts.selected ?? null };
+  const state = { selected: opts.selected ?? null, terrain: opts.terrain !== undefined ? opts.terrain : 'raise' as TerrainMode };
   const ctl = createInputController({
     pick, emit: (a) => emitted.push(a), intervalMs: 100, now: () => now, timers: t.timers,
-    powers: { selected: () => state.selected, affordable: () => opts.affordable ?? true },
+    powers: {
+      selected: () => state.selected,
+      affordable: () => opts.affordable ?? true,
+      terrainMode: () => state.terrain,
+      canEdit: () => opts.canEdit ?? true,
+    },
   });
   const ev = (x: number, z: number, pointerId = 1, button = 0, shiftKey = false): PointerLike =>
     ({ clientX: x, clientY: z, pointerId, button, shiftKey, ctrlKey: false });
@@ -89,6 +107,19 @@ function setup(opts: { selected?: PowerId | null; affordable?: boolean } = {}) {
 }
 
 describe('createInputController', () => {
+  it('neutral cursor (terrain = null) does not sculpt on left click', () => {
+    const s = setup({ terrain: null });
+    expect(s.ctl.down(s.ev(2, 2))).toBe(false);
+    expect(s.emitted).toEqual([]);
+    expect(s.t.live.size).toBe(0);
+  });
+
+  it('blocked tile (canEdit = false) does not emit sculpt actions', () => {
+    const s = setup({ terrain: 'raise', canEdit: false });
+    expect(s.ctl.down(s.ev(2, 2))).toBe(true);
+    expect(s.emitted).toEqual([]);
+    s.ctl.end(1);
+  });
   it('a second pointerdown does not leak the repeat timer', () => {
     const s = setup();
     expect(s.ctl.down(s.ev(1, 1))).toBe(true);
@@ -140,5 +171,46 @@ describe('createInputController', () => {
     const s = setup();
     expect(s.ctl.down(s.ev(1, 1, 1, 2))).toBe(false);
     expect(s.emitted).toEqual([]);
+  });
+});
+
+describe('inspectTile hover info (#35)', () => {
+  it('formats sim tick countdowns and reports house upgrade progress and requirements', () => {
+    expect(formatSimCountdown(450)).toBe('0:45');
+    expect(formatSimCountdown(1255)).toBe('2:06');
+
+    const w = createWorld(flat(16), 1);
+    w.walkers = [];
+    w.houses = [{ id: 1, tribe: 0, x: 8.5, z: 8.5, level: 1 }];
+    const rng = mulberry32(1);
+    for (let i = 0; i < 100; i++) tickWorld(w, rng);
+
+    const info = inspectTile(w, 8, 8);
+    expect(info?.kind).toBe('house');
+    if (info?.kind === 'house') {
+      expect(info.name).toBe('Tent');
+      expect(info.nextName).toBe('Hut');
+      expect(info.info.level).toBe(1);
+      expect(info.info.progress).toBeGreaterThan(0);
+      expect(info.info.remainingTicks).not.toBeNull();
+      expect(info.upgradeLabel).toContain('Upgrading to Hut');
+    }
+
+    // Max level castle reports max level reached.
+    w.houses = [{ id: 2, tribe: 1, x: 8.5, z: 8.5, level: 5 }];
+    const castle = inspectTile(w, 8, 8);
+    expect(castle?.kind).toBe('house');
+    if (castle?.kind === 'house') {
+      expect(castle.name).toBe('Castle');
+      expect(castle.upgradeLabel).toBe('Max level reached');
+      expect(castle.info.remainingTicks).toBeNull();
+    }
+
+    // Empty ground returns null; walker tile returns walker info.
+    expect(inspectTile(w, 2, 2)).toBeNull();
+    w.walkers = [{ id: 9, tribe: 0, x: 2.5, z: 2.5, strength: 3 }];
+    const wk = inspectTile(w, 2, 2);
+    expect(wk?.kind).toBe('walker');
+    if (wk?.kind === 'walker') expect(wk.strength).toBe(3);
   });
 });

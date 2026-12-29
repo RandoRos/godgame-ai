@@ -35,6 +35,7 @@ describe('sim events', () => {
     const t = createTerrain(16, 1);
     t.heights.fill(2);
     const w = mkWorld(t);
+    w.mana = [10, 10];
     const rng = mulberry32(1);
 
     queueAction(w, { kind: 'raise', tribe: 0, x: 4, z: 5 });
@@ -48,9 +49,11 @@ describe('sim events', () => {
       { kind: 'tileEdited', tick: 1, tribe: 1, op: 'lower', x: 4, z: 5 },
     ]);
 
-    // Clamped at MAX_HEIGHT: accepted by applyAction, but no corner moved -> no event.
+    // Clamped at MAX_HEIGHT: no corner moved -> returns false, no event, no mana spent.
+    const manaBefore = w.mana[0];
     t.heights.fill(MAX_HEIGHT);
-    expect(applyAction(w, { kind: 'raise', tribe: 0, x: 4, z: 5 }, rng)).toBe(true);
+    expect(applyAction(w, { kind: 'raise', tribe: 0, x: 4, z: 5 }, rng)).toBe(false);
+    expect(w.mana[0]).toBe(manaBefore);
     expect(drainEvents(w)).toEqual([]);
   });
 
