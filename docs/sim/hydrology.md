@@ -45,7 +45,7 @@ tiles apart. Flat or low maps may get fewer or none.
 3. Five diffusion passes: each tile takes the max of itself and `0.8 ×` each orthogonal neighbour.
 4. `hydroVersion++`.
 
-It runs from [`initEcology`](../../src/sim/ecology.ts#L75) and after terrain-changing actions ([actions](actions.md)).
+It runs from [`initEcology`](../../src/sim/ecology.ts#L70) and after terrain-changing actions ([actions](actions.md)).
 It does not run on its own every tick.
 
 ## What to change

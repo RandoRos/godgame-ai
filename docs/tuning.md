@@ -69,7 +69,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Ecology tick | [`ECO_PERIOD`](../src/sim/ecology.ts#L9) | 20 ticks (2 s) | Forest growth, road decay cadence. |
 | Road threshold | [`ROAD_THRESHOLD`](../src/sim/ecology.ts#L11) | 55 / 255 | Wear for a tile to count as a road (faster walking, preferred path). |
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L13) | 95 / 255 | Density for the timber bonus. |
-| Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L183) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
+| Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L178) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
 | Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L277) | 0.85×..1.35× | Growth speed from soil moisture. |
 | Springs | [`seedSprings`](../src/sim/hydrology.ts#L58) | 2..4 (3 on 64), avg height ≥ 3 | Number and spacing of rivers. |
 
