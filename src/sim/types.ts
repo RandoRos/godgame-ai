@@ -90,7 +90,12 @@ export interface WorldEcology {
   forest: Uint8Array;
   /** Monotonic counter bumped whenever rivers/moisture are recomputed. */
   hydroVersion: number;
-  /** Monotonic counter bumped whenever roads/forest update. */
+  /**
+   * Monotonic counter bumped only on VISIBLE roads/forest changes: a tile's forest crossing a
+   * render density band (forest >> 5 changes, or appearing/disappearing) or a road crossing a
+   * render wear band (roads >> 5 changes, or ROAD_THRESHOLD). Slow per-unit decay/growth inside a
+   * band must NOT bump it; renderers rebuild vegetation/rivers/ground splat when it changes.
+   */
   ecoVersion: number;
 }
 
@@ -146,4 +151,10 @@ export interface WorldState {
   winner: TribeId | null;
   /** Living hydrology (springs, rivers, moisture) & ecology (forests, dirt roads). */
   ecology?: WorldEcology;
+  /**
+   * True once both tribes have simultaneously had >= 1 entity; gates win/loss elimination.
+   * Lives on WorldState (not the spatial cache) so cloned/serialized worlds keep it.
+   * Optional for hand-built test worlds; treat undefined as false.
+   */
+  bothTribesActive?: boolean;
 }
