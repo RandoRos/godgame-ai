@@ -13,7 +13,8 @@ import { createFreshwater } from './freshwater';
 import type { FreshwaterLightUniforms } from './freshwater';
 import { buildFreshField, buildSurfaceGrid, estuaryMask, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
 import { createRiverPropsLayer } from './riverProps';
-import type { RiverPropPlacement, WaterwheelSlot } from './riverProps';
+import type { BankRock, RiverPropPlacement, WaterwheelSlot } from './riverProps';
+import { MAX_BANK_ROCKS } from './riverProps';
 import type { TerrainUniforms } from './terrainLook';
 import { groundY } from './terrainMesh';
 
@@ -397,6 +398,19 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       for (const [ox, oz] of occupied) if ((ox - x) * (ox - x) + (oz - z) * (oz - z) < d2) return false;
       return true;
     };
+    const rocks: BankRock[] = [];
+    const rockCells = new Set<number>();
+    /** Bank rock on the ground at (x, z); one per 0.3-tile cell, never inside a landmark's footprint. */
+    const addRock = (x: number, z: number, scale: number, seed: number): void => {
+      if (rocks.length >= MAX_BANK_ROCKS) return;
+      const key = Math.round(x / 0.3) * 4096 + Math.round(z / 0.3);
+      if (rockCells.has(key) || !farFromProps(x, z, 0.28)) return;
+      const g = groundY(t, x, z);
+      if (g < SEA_Y - 0.02) return;
+      rockCells.add(key);
+      rocks.push({ x, y: g - 0.025 * scale, z, rotY: hash1(x, z, seed) * 6.28, scale, squash: 0.7 + hash1(x, z, seed + 1) * 0.6 });
+    };
+
     const addProp = (p: RiverPropPlacement, spacing: number): boolean => {
       if (props.length >= 500 || !farFromProps(p.x, p.z, spacing)) return false;
       props.push(p);
@@ -573,10 +587,28 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
           lastPlunge = i;
           addMistCluster(p.x + tx * 0.15, yc[i]!, p.z + tz * 0.15, 0.6 + Math.min(0.6, halfW * 0.35), hash1(p.x, p.z, 7));
           emitPlungeRing(p.x + tx * 0.25, yc[i]!, p.z + tz * 0.25, 0.3 + halfW * 0.5, tx, tz);
+          // Tumbled rocks round the pool rim: on the shore or just breaking the surface, never mid-pool.
+          for (let r = 0; r < 9; r++) {
+            const ang = (r / 9) * Math.PI * 2 + hash1(p.x, p.z, 41) * 0.7;
+            const rr = (halfW + 0.2) * (1 + hash1(p.x, p.z, 43 + r) * 0.4);
+            const rx = p.x + tx * 0.25 + Math.cos(ang) * rr, rz = p.z + tz * 0.25 + Math.sin(ang) * rr;
+            if (groundY(t, rx, rz) > yc[i]! - 0.1) addRock(rx, rz, 0.85 + hash1(rx, rz, 47) * 0.8, 49);
+          }
           for (const s of [-1, 1]) {
             const bx = p.x + px * halfW * 1.05 * s, bz = p.z + pz * halfW * 1.05 * s;
             const by = groundY(t, bx, bz);
             if (by > SEA_Y) addProp({ kind: 'boulder', x: bx, y: Math.max(by, yc[i]! - 0.12) - 0.04, z: bz, rotY: hash1(bx, bz, 11 + s) * 6.28, scale: 0.9 + hash1(bx, bz, 13 + s) * 0.7 }, 0.35);
+          }
+        }
+        // Bank rocks along steep reaches, beside fall faces and just below falls.
+        const nearFall = steep > 0.06 || (lastPlunge >= 0 && dist[i]! - dist[lastPlunge]! < 1.6);
+        if (nearFall) {
+          for (const s of [-1, 1]) {
+            const h = hash1(p.x, p.z, 61 + s);
+            if (h > 0.6) continue;
+            const off = halfW * (0.95 + h * 0.5) + 0.06;
+            const rx = p.x + px * off * s, rz = p.z + pz * off * s;
+            addRock(rx, rz, 0.7 + hash1(rx, rz, 65) * 0.9 + Math.min(0.4, steep * 0.6), 67);
           }
         }
         // Rocks breaking the surface in rapids and below falls.
@@ -958,7 +990,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     mistMesh.geometry = mGeo;
     mistMesh.visible = mIdx.length > 0;
 
-    propsLayer.setPlacements(props, wheels);
+    propsLayer.setPlacements(props, wheels, rocks);
   }
 
   const hide = (): void => {

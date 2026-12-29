@@ -162,6 +162,25 @@ function makeRiverBoulderGeo(): THREE.BufferGeometry {
   return k.build(1.2, 0.06);
 }
 
+/**
+ * Bank rocks: three low-poly wet stones (no moss) for steep reaches and plunge pools. Cheap enough to
+ * instance by the hundred; per-instance squash and rotation hide the shared shape.
+ */
+function makeBankRockGeo(): THREE.BufferGeometry {
+  const k = new Kit();
+  const stones: [number, number, number, number, number, string][] = [
+    [0, 0.035, 0, 0.1, 0.3, '#6f6a62'],
+    [0.1, 0.02, 0.05, 0.065, 1.4, '#7c766b'],
+    [-0.07, 0.015, 0.07, 0.05, 2.3, '#625e57'],
+  ];
+  for (const [x, y, z, r, ry, col] of stones) {
+    const g = new THREE.DodecahedronGeometry(r, 0);
+    g.scale(1.2, 0.62, 1.0);
+    k.add(g, col, [x, y, z], [0.18, ry, 0.08], { mat: MAT.STONE });
+  }
+  return k.build(1, 0.05);
+}
+
 /** 03/05: Clump of riverside cattail reeds swaying along meanders and estuary sandbars. */
 function makeReedClumpGeo(): THREE.BufferGeometry {
   const k = new Kit();
@@ -230,19 +249,31 @@ export interface WaterwheelSlot {
   phase: number;
 }
 
+/** One instanced bank-rock cluster: position, yaw, uniform scale and vertical squash. */
+export interface BankRock {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  squash: number;
+}
+
 export interface RiverPropsLayer {
-  setPlacements(props: readonly RiverPropPlacement[], wheels: readonly WaterwheelSlot[]): void;
+  setPlacements(props: readonly RiverPropPlacement[], wheels: readonly WaterwheelSlot[], rocks?: readonly BankRock[]): void;
   animate(timeSec: number): void;
   dispose(): void;
 }
 
 const MAX_RIVER_PROPS = 512;
 const MAX_WHEELS = 32;
+export const MAX_BANK_ROCKS = 768;
 
 /**
  * Renders all riverside architecture & flora in 2 draw calls:
  * 1 `BatchedMesh` for shrines, bridges, watermills, mossy boulders, reeds & lily pads, plus
- * 1 `InstancedMesh` for continuously spinning wooden watermill wheels.
+ * 1 `InstancedMesh` for continuously spinning wooden watermill wheels, plus
+ * 1 `InstancedMesh` for bank rocks along steep reaches and plunge pools (static, rebuilt with hydrology).
  */
 export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
   const batchMat = makeEntityMaterial('batched');
@@ -290,6 +321,17 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
   wheelMesh.setColorAt(0, WHITE);
   scene.add(wheelMesh);
 
+  const rockGeo = makeBankRockGeo();
+  const rockMesh = new THREE.InstancedMesh(rockGeo, instMat, MAX_BANK_ROCKS);
+  rockMesh.name = 'river-rocks';
+  rockMesh.castShadow = true;
+  rockMesh.receiveShadow = true;
+  rockMesh.frustumCulled = false;
+  rockMesh.count = 0;
+  rockMesh.visible = false;
+  rockMesh.setColorAt(0, WHITE);
+  scene.add(rockMesh);
+
   const activeIds: number[] = [];
   let wheelSlots: WaterwheelSlot[] = [];
 
@@ -303,7 +345,7 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
   const xAxis = new THREE.Vector3(1, 0, 0);
 
   return {
-    setPlacements(props, wheels) {
+    setPlacements(props, wheels, rocks = []) {
       for (let i = 0; i < activeIds.length; i++) batchMesh.deleteInstance(activeIds[i]!);
       activeIds.length = 0;
 
@@ -324,6 +366,22 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
         batchMesh.computeBoundingBox();
         batchMesh.computeBoundingSphere();
       }
+
+      const nr = Math.min(rocks.length, MAX_BANK_ROCKS);
+      for (let i = 0; i < nr; i++) {
+        const r = rocks[i]!;
+        pos.set(r.x, r.y, r.z);
+        qY.setFromAxisAngle(up, r.rotY);
+        scl.set(r.scale, r.scale * r.squash, r.scale);
+        m4.compose(pos, qY, scl);
+        rockMesh.setMatrixAt(i, m4);
+        rockMesh.setColorAt(i, WHITE);
+      }
+      rockMesh.count = nr;
+      rockMesh.visible = nr > 0;
+      rockMesh.instanceMatrix.needsUpdate = true;
+      if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true;
+      if (nr > 0) rockMesh.computeBoundingSphere();
 
       wheelSlots = wheels.slice(0, MAX_WHEELS);
       wheelMesh.count = wheelSlots.length;
@@ -350,6 +408,9 @@ export function createRiverPropsLayer(scene: THREE.Scene): RiverPropsLayer {
       batchMesh.dispose();
       scene.remove(wheelMesh);
       wheelGeo.dispose();
+      scene.remove(rockMesh);
+      rockMesh.dispose();
+      rockGeo.dispose();
       batchMat.dispose();
       instMat.dispose();
     },
