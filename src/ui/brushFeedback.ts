@@ -48,11 +48,18 @@ const POWER_COLOR: Record<PowerId, THREE.Color> = {
 };
 const POOR = new THREE.Color(0.75, 0.16, 0.12);
 
-const LOWER = new THREE.Color(1.0, 0.45, 0.08);
+const LOWER = new THREE.Color(1.0, 0.36, 0.04);
+/** Deeper gold for the raise column so its beams survive tone mapping as gold, not cream. */
+const COLUMN = new THREE.Color(1.0, 0.5, 0.04);
 const LIFT = 0.05;
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const STEP = 1 / 6; // drape sample spacing (matches the render mesh subdivision)
-const CURTAIN_H = 1.15;
-const ARROWS = 4;
+/** Height of the golden column above the tile's highest corner. */
+const BOX_H = 1.05;
+const ARROWS = 3;
+/** Arrow offsets from the tile centre (x, z) and phase. */
+const ARROW_SLOTS: [number, number, number][] = [[0, 0, 0], [-0.24, 0.2, 0.36], [0.24, -0.2, 0.68]];
 
 const RIBBON_VS = `
 attribute float edge; attribute float alpha;
@@ -82,17 +89,20 @@ void main(){
 }`;
 const GLOW_FS = `
 uniform vec3 uColor; uniform float uGain; uniform float uTime; uniform float uSquare;
-varying vec2 vUv;
+varying vec2 vUv; varying float vK;
 void main(){
   vec2 p = vUv * 2.0 - 1.0;
   float d = mix(length(p), max(abs(p.x), abs(p.y)), uSquare);
-  float a = smoothstep(1.0, 0.0, d);
+  // vK 0: soft halo fading out from the centre. vK 1: tile fill, brighter toward the rim.
+  float halo = smoothstep(1.0, 0.0, d);
+  float fill = 0.32 + 0.68 * pow(d, 4.0);
+  float a = mix(halo, fill, vK);
   a = a * (0.75 + 0.1 * sin(uTime * 4.0));
   gl_FragColor = vec4(uColor * a * uGain, 1.0);
 }`;
 const GLOW_VS = `
-varying vec2 vUv;
-void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+attribute float kind; varying vec2 vUv; varying float vK;
+void main(){ vUv = uv; vK = kind; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
 
 function additive(vs: string, fs: string, extra: Record<string, THREE.IUniform> = {}): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -170,8 +180,9 @@ function arrowTexture(): THREE.CanvasTexture {
 
 /**
  * Glowing golden cursor feedback in the 3D scene.
- * Raise/lower: gold-outlined tile footprint draped on the ground, soft additive glow, light curtains
- * along its edges and arrows rising (raise) or sinking (lower). Powers: a pulsing ring in the power's
+ * Raise/lower: exactly one tile (the sim edits `pick.tile`). A golden column outline stands on that
+ * tile: draped ground outline, glowing pillars and top rim, faint level lines, light curtains on the
+ * walls, a soft additive glow on the tile top, and arrows rising (raise) or sinking (lower). Powers: a pulsing ring in the power's
  * colour with the power's radius (red-grey when unaffordable). Never touches sim state.
  */
 export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptions): BrushFeedback {
@@ -217,6 +228,12 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   let time = 0;
   let flash = 0;
   const rb = new Builder();
+  const tmpD = new THREE.Vector3();
+  const tmpP1 = new THREE.Vector3();
+  const tmpP2 = new THREE.Vector3();
+  const corner = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const cornerTop = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const mid = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const cb = new Builder();
   const gb = new Builder();
   const size = opts.size;
@@ -250,6 +267,19 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     }
     if (closed && n > 1) rb.quad(prev, prev + 1, rb.pos.length / 3 - 2 * n, rb.pos.length / 3 - 2 * n + 1);
   }
+  /** Glowing 3D line segment: two crossed quads so it reads from any camera angle. */
+  function addBeam(a: THREE.Vector3, b: THREE.Vector3, width: number, alpha = 1): void {
+    const d = tmpD.subVectors(b, a).normalize();
+    const p1 = tmpP1.crossVectors(d, Math.abs(d.y) > 0.9 ? X_AXIS : Y_AXIS).normalize().multiplyScalar(width / 2);
+    const p2 = tmpP2.crossVectors(d, p1).normalize().multiplyScalar(width / 2);
+    for (const p of [p1, p2]) {
+      const i0 = rb.vert(a.x - p.x, a.y - p.y, a.z - p.z, -1, alpha);
+      rb.vert(a.x + p.x, a.y + p.y, a.z + p.z, 1, alpha);
+      rb.vert(b.x - p.x, b.y - p.y, b.z - p.z, -1, alpha);
+      rb.vert(b.x + p.x, b.y + p.y, b.z + p.z, 1, alpha);
+      rb.quad(i0, i0 + 1, i0 + 2, i0 + 3);
+    }
+  }
   const line = (x0: number, z0: number, x1: number, z1: number): [number, number][] => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const k = Math.max(1, Math.ceil(len / STEP));
@@ -267,15 +297,15 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     return out;
   };
   /** Draped quad grid over [x0,x1]x[z0,z1] with uv 0..1. */
-  function addGlow(x0: number, z0: number, x1: number, z1: number): void {
+  function addGlow(x0: number, z0: number, x1: number, z1: number, kind = 0, lift = LIFT * 0.6): void {
     const k = Math.max(2, Math.ceil(Math.max(x1 - x0, z1 - z0) / (STEP * 2)));
     const base = gb.pos.length / 3;
     for (let j = 0; j <= k; j++)
       for (let i = 0; i <= k; i++) {
         const x = x0 + ((x1 - x0) * i) / k;
         const z = z0 + ((z1 - z0) * j) / k;
-        gb.pos.push(x, gy(x, z) + LIFT * 0.6, z);
-        gb.a.push(0);
+        gb.pos.push(x, gy(x, z) + lift, z);
+        gb.a.push(kind);
         gb.b.push(i / k, j / k);
       }
     for (let j = 0; j < k; j++)
@@ -284,14 +314,14 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
         gb.quad(a, a + 1, a + k + 1, a + k + 2);
       }
   }
-  /** Vertical light walls along a closed polyline. */
-  function addCurtain(pts: [number, number][], h: number): void {
+  /** Vertical light walls along a closed polyline, from the ground up to a flat top at `topY`. */
+  function addCurtain(pts: [number, number][], topY: number): void {
     let prev = -1;
     const first = cb.pos.length / 3;
     for (const [x, z] of pts) {
       const y = gy(x, z) + LIFT;
       const i0 = cb.vert(x, y, z, 0);
-      cb.vert(x, y + h, z, 1);
+      cb.vert(x, topY, z, 1);
       if (prev >= 0) cb.quad(prev, prev + 1, i0, i0 + 1);
       prev = i0;
     }
@@ -334,51 +364,80 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       curtain.visible = false;
       for (const a of arrows) a.visible = false;
     } else {
-      // Footprint: the tiles sharing the target vertex.
-      const vx = pick.vertex.x;
-      const vz = pick.vertex.z;
-      const x0 = Math.max(0, vx - 1);
-      const z0 = Math.max(0, vz - 1);
-      const x1 = Math.min(size, vx + 1);
-      const z1 = Math.min(size, vz + 1);
-      for (let x = x0; x <= x1; x++) addRibbon(line(x, z0, x, z1), x === x0 || x === x1 ? 0.2 : 0.14, false);
-      for (let z = z0; z <= z1; z++) addRibbon(line(x0, z, x1, z), z === z0 || z === z1 ? 0.2 : 0.14, false);
+      // Footprint: exactly the target tile, as a golden column standing on its surface.
+      const x0 = Math.min(size - 1, Math.max(0, pick.tile.x));
+      const z0 = Math.min(size - 1, Math.max(0, pick.tile.z));
+      const x1 = x0 + 1;
+      const z1 = z0 + 1;
+      const lower = m.kind === 'lower';
+      const cs: [number, number][] = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+      let top = -Infinity;
+      cs.forEach(([x, z], i) => {
+        const y = gy(x, z) + LIFT;
+        corner[i]!.set(x, y, z);
+        top = Math.max(top, y);
+      });
+      const topY = top + BOX_H * (1 + flash * 0.35);
+      cs.forEach(([x, z], i) => cornerTop[i]!.set(x, topY, z));
+      // Ground outline hugging the (possibly sloped) tile.
       const perim = [
         ...line(x0, z0, x1, z0).slice(0, -1), ...line(x1, z0, x1, z1).slice(0, -1),
         ...line(x1, z1, x0, z1).slice(0, -1), ...line(x0, z1, x0, z0).slice(0, -1),
       ];
-      addCurtain(perim, CURTAIN_H * (1 + flash * 0.6));
-      addGlow(x0 - 0.35, z0 - 0.35, x1 + 0.35, z1 + 0.35);
-      const lower = m.kind === 'lower';
-      const col = lower ? LOWER : GOLD;
+      addRibbon(perim, 0.14, true);
+      // Box edges: four pillars, the top rim, and two faint level lines across each face.
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        addBeam(corner[i]!, cornerTop[i]!, 0.12);
+        addBeam(cornerTop[i]!, cornerTop[j]!, 0.12);
+        for (const f of [1 / 3, 2 / 3]) {
+          mid[0]!.lerpVectors(corner[i]!, cornerTop[i]!, f);
+          mid[1]!.lerpVectors(corner[j]!, cornerTop[j]!, f);
+          addBeam(mid[0]!, mid[1]!, 0.05, 0.5);
+        }
+        // A vertical centre line on each face, like the reference cube's grid.
+        mid[2]!.lerpVectors(corner[i]!, corner[j]!, 0.5);
+        mid[3]!.lerpVectors(cornerTop[i]!, cornerTop[j]!, 0.5);
+        addBeam(mid[2]!, mid[3]!, 0.045, 0.4);
+      }
+      addCurtain(perim, topY);
+      // Tile top fill plus a soft halo that spills a little onto the neighbours.
+      addGlow(x0, z0, x1, z1, 1, LIFT * 0.8);
+      addGlow(x0 - 0.6, z0 - 0.6, x1 + 0.6, z1 + 0.6, 0, LIFT * 0.4);
+      const col = lower ? LOWER : COLUMN;
       ribbonMat.uniforms.uColor!.value.copy(col);
-      curtainMat.uniforms.uColor!.value.copy(col);
-      glowMat.uniforms.uColor!.value.copy(col).multiplyScalar(0.6);
+      curtainMat.uniforms.uColor!.value.copy(col).multiplyScalar(0.7);
+      glowMat.uniforms.uColor!.value.copy(col).multiplyScalar(0.85);
       glowMat.uniforms.uSquare!.value = 1;
       curtainMat.uniforms.uDir!.value = lower ? -1 : 1;
-      ribbonMat.uniforms.uGain!.value = pulse;
-      glowMat.uniforms.uGain!.value = pulse;
+      // Below 1 so the beam cores stay gold instead of clipping to white under AgX.
+      ribbonMat.uniforms.uGain!.value = 0.8 * pulse;
+      glowMat.uniforms.uGain!.value = 1.3 * pulse;
       curtainMat.uniforms.uGain!.value = pulse;
       curtain.visible = true;
-      // Arrows over the four tile centres, staggered.
-      const cx = (x0 + x1) / 2;
-      const cz = (z0 + z1) / 2;
+      // Arrows rise through the column (raise) or sink into the tile (lower).
+      const cx = x0 + 0.5;
+      const cz = z0 + 0.5;
       arrows.forEach((s, i) => {
-        const ax = cx + (i % 2 ? 0.5 : -0.5);
-        const az = cz + (i < 2 ? -0.5 : 0.5);
-        const f = (time * 0.75 + i * 0.27) % 1;
-        const base = gy(ax, az);
+        const [ox, oz, ph] = ARROW_SLOTS[i]!;
+        const ax = cx + ox;
+        const az = cz + oz;
+        const f = (time * 0.7 + ph) % 1;
         const t = lower ? 1 - f : f;
-        s.position.set(ax, base + 0.35 + t * 1.7, az);
+        const base = gy(ax, az);
+        const k = i === 0 ? 1 : 0.75;
+        s.scale.set(0.56 * k, 0.82 * k, 1);
+        s.position.set(ax, base + 0.3 + t * (topY - base + 0.5), az);
         s.material.rotation = lower ? Math.PI : 0;
-        s.material.opacity = Math.sin(Math.PI * f) * 0.95;
-        s.material.color.copy(col).multiplyScalar(2.2);
+        // Plateau-shaped fade so the arrow reads clearly for most of its travel.
+        s.material.opacity = Math.min(1, Math.sin(Math.PI * f) * 1.8);
+        s.material.color.copy(col).multiplyScalar(1.6);
         s.visible = true;
       });
     }
     rb.flush(ribbonGeo, 'edge', 'alpha');
     cb.flush(curtainGeo, 'v', null);
-    gb.flush(glowGeo, 'aUnused', 'uv', 2);
+    gb.flush(glowGeo, 'kind', 'uv', 2);
   }
 
   const onKey = (e: KeyboardEvent): void => {

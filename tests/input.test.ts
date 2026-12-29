@@ -24,9 +24,9 @@ describe('decideInputMode', () => {
 
 describe('actionFor', () => {
   const pick: PickResult = { vertex: { x: 4, z: 5 }, tile: { x: 3, z: 4 }, point: { x: 3.6, z: 4.7 } };
-  it('raise/lower target the vertex, powers the tile, tribe 0 by default', () => {
-    expect(actionFor({ kind: 'raise' }, pick)).toEqual({ kind: 'raise', tribe: 0, x: 4, z: 5 });
-    expect(actionFor({ kind: 'lower' }, pick)).toEqual({ kind: 'lower', tribe: 0, x: 4, z: 5 });
+  it('raise/lower and powers all target the tile, tribe 0 by default', () => {
+    expect(actionFor({ kind: 'raise' }, pick)).toEqual({ kind: 'raise', tribe: 0, x: 3, z: 4 });
+    expect(actionFor({ kind: 'lower' }, pick)).toEqual({ kind: 'lower', tribe: 0, x: 3, z: 4 });
     expect(actionFor({ kind: 'power', power: 'earthquake' }, pick))
       .toEqual({ kind: 'power', tribe: 0, power: 'earthquake', x: 3, z: 4 });
   });

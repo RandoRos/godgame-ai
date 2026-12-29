@@ -28,12 +28,11 @@ export function decideInputMode(
   return { kind: (terrain === 'lower') !== invert ? 'lower' : 'raise' };
 }
 
-/** Raise/lower target the nearest vertex; powers target the tile under the cursor. */
+/** Raise/lower and powers all target the tile under the cursor (integer tile coords). */
 export function actionFor(mode: InputMode, pick: PickResult, tribe: TribeId = PLAYER_TRIBE): PlayerAction {
-  if (mode.kind === 'power') {
-    return { kind: 'power', tribe, power: mode.power, x: pick.tile.x, z: pick.tile.z };
-  }
-  return { kind: mode.kind, tribe, x: pick.vertex.x, z: pick.vertex.z };
+  const { x, z } = pick.tile;
+  if (mode.kind === 'power') return { kind: 'power', tribe, power: mode.power, x, z };
+  return { kind: mode.kind, tribe, x, z };
 }
 
 export function canAfford(mana: number, cost: number): boolean {

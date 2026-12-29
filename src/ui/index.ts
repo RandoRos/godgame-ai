@@ -15,3 +15,5 @@ export * from './minimapLogic';
 export * from './minimap';
 export * from './brushFeedback';
 export * from './cursor';
+export * from './settingsPanelLogic';
+export * from './settingsPanel';

@@ -11,7 +11,12 @@ export interface DebugPanelOptions {
   onPause(paused: boolean): void;
   /** Run exactly one tick. Only fired while paused. */
   onStep(): void;
-  /** If provided, a Low/High toggle is shown (starts at 'high', not persisted). */
+  /**
+   * If provided, the Quality row becomes a "Visual settings" button that opens the settings panel
+   * (pass `() => settings.toggle()`). Quality presets live in the settings panel now.
+   */
+  onOpenSettings?(): void;
+  /** @deprecated Use the settings panel (`onOpenSettings`). Ignored when `onOpenSettings` is set. */
   onQuality?(q: Quality): void;
   /** Used when nothing is stored yet. Default 1. */
   initialSpeed?: number;
@@ -59,6 +64,7 @@ const CSS = `
 .gg-dbg-label{display:flex;justify-content:space-between;margin-bottom:calc(3 * var(--u));color:#b9c6cf}
 .gg-dbg-label b{color:#fff;font-variant-numeric:tabular-nums}
 .gg-dbg-slider{width:100%;margin:0 0 calc(5 * var(--u));accent-color:#e6c06a;cursor:pointer}
+.gg-dbg-settings{width:100%;display:flex;align-items:center;justify-content:center;gap:calc(6 * var(--u))}
 .gg-dbg-quick .gg-dbg-btn{padding:calc(3 * var(--u)) 0;font-size:calc(10.5 * var(--u))}
 .gg-dbg-stats{display:grid;grid-template-columns:1fr auto;gap:calc(1 * var(--u)) calc(10 * var(--u));font-variant-numeric:tabular-nums}
 .gg-dbg-stats .gg-dbg-k{color:#b9c6cf}
@@ -180,9 +186,18 @@ export function createDebugPanel(container: HTMLElement, opts: DebugPanelOptions
   speedBox.append(speedLabel, slider, ticks, quick);
   body.append(ctrlRow, speedBox);
 
-  // Quality.
+  // Quality: opens the visual settings panel (legacy Low/High toggle only without it).
   let qualityBtns: { q: Quality; b: HTMLButtonElement }[] = [];
-  if (opts.onQuality) {
+  if (opts.onOpenSettings) {
+    const openSettings = opts.onOpenSettings;
+    const qBox = el('div');
+    qBox.append(el('div', 'gg-dbg-label', 'Quality'));
+    const b = button('', () => openSettings(), 'Open visual settings (F2)');
+    b.className = 'gg-dbg-btn gg-dbg-settings';
+    b.append('⚙ Visual settings ', el('span', 'gg-dbg-kbd', 'F2'));
+    qBox.append(b);
+    body.append(qBox);
+  } else if (opts.onQuality) {
     const qBox = el('div');
     qBox.append(el('div', 'gg-dbg-label', 'Quality'));
     const row = el('div', 'gg-dbg-row');
