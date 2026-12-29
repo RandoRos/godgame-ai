@@ -7,3 +7,5 @@ export * from './powers';
 export * from './ai';
 export * from './pacing';
 export * from './events';
+export * from './hydrology';
+export * from './ecology';

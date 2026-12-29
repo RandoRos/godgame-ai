@@ -1,5 +1,6 @@
 import { applyQueuedActions } from './actions';
 import { AI_PERIOD, AI_TRIBE, aiMayCastEarthquake, aiMayCastPower, stepAI } from './ai';
+import { ECO_PERIOD, initEcology, stepEcology } from './ecology';
 import { emitEvent } from './events';
 import { PACING } from './pacing';
 import { addWalker, housePopulation, stepPeople } from './people';
@@ -41,6 +42,7 @@ export function createWorld(terrain: Terrain, seed = 1): WorldState {
       addWalker(world, tribe, x, z);
     }
   });
+  initEcology(world, rng, seed * 31 + 17);
   return world;
 }
 
@@ -66,6 +68,9 @@ export function tickWorld(world: WorldState, rng: () => number): void {
   }
   applyQueuedActions(world, rng);
   stepPeople(world, rng);
+  if (world.ecology && world.tick % ECO_PERIOD === 0) {
+    stepEcology(world, rng);
+  }
   // Mana regenerates mostly from people living in houses, a little from walkers, capped at MAX_MANA.
   for (const w of world.walkers) world.mana[w.tribe] += MANA_PER_WALKER * w.strength;
   for (const h of world.houses) world.mana[h.tribe] += MANA_PER_POP * housePopulation(h);

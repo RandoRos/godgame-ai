@@ -126,6 +126,18 @@ export function createMinimap(container: HTMLElement, opts: MinimapOptions = {})
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(terrainCanvas, 0, 0, size, size);
+    // Flowing rivers & highland springs (from world.ecology).
+    const eco = world.ecology;
+    if (eco && eco.size === size) {
+      ctx.fillStyle = 'rgba(72, 224, 240, 0.85)';
+      for (let z = 0; z < size; z++) {
+        for (let x = 0; x < size; x++) {
+          if (eco.flow[z * size + x]! > 0) ctx.fillRect(x, z, 1, 1);
+        }
+      }
+      ctx.fillStyle = '#d8ffff';
+      for (const sp of eco.springs) ctx.fillRect(sp.x, sp.z, 1.1, 1.1);
+    }
     ctx.fillStyle = 'rgba(40,58,22,.85)';
     for (const s of world.swamps) ctx.fillRect(s.x, s.z, 1, 1);
     ctx.restore();

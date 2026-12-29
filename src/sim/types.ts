@@ -64,6 +64,36 @@ export type PlayerAction =
   | { kind: 'placeBanner'; tribe: TribeId; x: number; z: number }
   | { kind: 'clearBanner'; tribe: TribeId };
 
+/** Natural highland spring feeding a river (integer tile coords, 0..size-1). */
+export interface Spring {
+  x: number;
+  z: number;
+}
+
+/**
+ * Living world hydrology & ecology state (pure simulation data, deterministic).
+ * All arrays are row-major `size * size` (tile index `z * size + x`).
+ */
+export interface WorldEcology {
+  readonly size: number;
+  /** Natural highland springs feeding rivers (tile coords). */
+  springs: Spring[];
+  /** River water discharge per tile (0 = dry land, >0 = stream/river/pool). */
+  flow: Float32Array;
+  /** Downstream flow direction index into 8-neighbour dirs (0..7), or -1 if none/pool. */
+  flowDir: Int8Array;
+  /** Soil moisture & fertility per tile in [0, 1]. */
+  moisture: Float32Array;
+  /** Villager-worn dirt road traffic per tile (0..255). */
+  roads: Uint8Array;
+  /** Living woodland canopy density per tile (0..255). */
+  forest: Uint8Array;
+  /** Monotonic counter bumped whenever rivers/moisture are recomputed. */
+  hydroVersion: number;
+  /** Monotonic counter bumped whenever roads/forest update. */
+  ecoVersion: number;
+}
+
 /** A swamp tile: walkers of other tribes that step on it die. */
 export interface Swamp {
   x: number;
@@ -94,6 +124,7 @@ export type SimEvent =
   | { kind: 'combatHit'; tick: number; attackerId: number; defenderId: number; attackerTribe: TribeId; x: number; z: number; damage: number; highGround: boolean }
   | { kind: 'swampCreated'; tick: number; tribe: TribeId; x: number; z: number }
   | { kind: 'swampConsumed'; tick: number; tribe: TribeId; x: number; z: number; reason: 'triggered' | 'flooded' }
+  | { kind: 'riversUpdated'; tick: number }
   | { kind: 'gameOver'; tick: number; winner: TribeId };
 
 export interface WorldState {
@@ -113,4 +144,6 @@ export interface WorldState {
   banners: [Banner | null, Banner | null];
   /** Winning tribe once the rival is eliminated, or null while the match is in progress. */
   winner: TribeId | null;
+  /** Living hydrology (springs, rivers, moisture) & ecology (forests, dirt roads). */
+  ecology?: WorldEcology;
 }

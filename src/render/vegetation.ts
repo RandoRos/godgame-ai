@@ -388,11 +388,12 @@ const CLEAR_SMALL = [0.35, 0.38, 0.5, 0.65, 0.8];
  * Deterministic scatter for the given world. Pure function of terrain heights, houses and swamps.
  * Calls `emit` for every placed object.
  */
-export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' | 'swamps'>, emit: (p: Placement) => void): void {
+export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' | 'swamps' | 'ecology'>, emit: (p: Placement) => void): void {
   const t = world.terrain;
   const size = t.size;
   const h = t.heights;
   const n = size + 1;
+  const eco = world.ecology;
   const occ = new Int8Array(size * size);
   for (const hs of world.houses) {
     const x = Math.floor(hs.x), z = Math.floor(hs.z);
@@ -438,14 +439,24 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
       const hmax = Math.max(c0, c1, c2, c3), hmin = Math.min(c0, c1, c2, c3);
       if (hmax <= W) continue;
       if (occ[tz * size + tx] || swamp[tz * size + tx]) continue;
+      const ti = tz * size + tx;
+      const isRiver = eco ? eco.flow[ti]! > 0 : false;
+      const roadWear = eco ? eco.roads[ti]! : 0;
+      const moist = eco ? eco.moisture[ti]! : 0.35;
       const havg = (c0 + c1 + c2 + c3) / 4;
       const steep = hmax - hmin;
       const flat = steep === 0;
-      const forest = vnoise(tx * 0.09, tz * 0.09, 1) * 0.7 + vnoise(tx * 0.23, tz * 0.23, 2) * 0.3;
+      const forestNoise = vnoise(tx * 0.09, tz * 0.09, 1) * 0.7 + vnoise(tx * 0.23, tz * 0.23, 2) * 0.3;
+      const ecoForest = eco ? eco.forest[ti]! / 255 : -1;
       const kindNoise = vnoise(tx * 0.15, tz * 0.15, 3);
 
-      // Trees.
-      const treeP = (sstep(0.5, 0.72, forest) * 0.7 + 0.03) * (flat ? 0.3 : 1) * (havg > 10.2 ? 0 : 1);
+      // Trees: driven by living `world.ecology.forest` when present, else static noise fallback.
+      const treeP = isRiver || roadWear >= 45
+        ? 0
+        : ecoForest >= 0
+          ? (ecoForest > 0.15 ? 0.22 + ecoForest * 0.65 : 0) * (havg > 10.2 ? 0 : 1)
+          : (sstep(0.5, 0.72, forestNoise) * 0.7 + 0.03) * (flat ? 0.3 : 1) * (havg > 10.2 ? 0 : 1);
+      const treeMaturity = ecoForest >= 0 ? 0.55 + ecoForest * 0.55 : 1;
       for (let c = 0; c < 2; c++) {
         if (hashTile(tx, tz, c) >= treeP) continue;
         const x = tx + 0.2 + 0.6 * hashTile(tx, tz, 10 + c), z = tz + 0.2 + 0.6 * hashTile(tx, tz, 20 + c);
@@ -454,25 +465,28 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
         const conif = sstep(3, 6.5, y + (kindNoise - 0.5) * 3);
         const r = hashTile(tx, tz, 30 + c);
         const kind: Kind = r < conif ? 'conifer' : hashTile(tx, tz, 40 + c) < 0.35 + (kindNoise - 0.5) ? 'birch' : 'oak';
-        put(kind, x, z, 0.78 + 0.5 * hashTile(tx, tz, 50 + c), hashTile(tx, tz, 60 + c) * Math.PI * 2, 0.02);
+        put(kind, x, z, (0.78 + 0.5 * hashTile(tx, tz, 50 + c)) * treeMaturity, hashTile(tx, tz, 60 + c) * Math.PI * 2, 0.02);
       }
-      // Bushes, mostly at forest edges.
-      const bushP = 0.1 + 0.35 * sstep(0.35, 0.55, forest) * (1 - sstep(0.62, 0.75, forest));
+      // Bushes, mostly at forest edges & moist banks (cleared on roads and rivers).
+      const bushP = isRiver || roadWear >= 40
+        ? 0
+        : (0.1 + 0.35 * sstep(0.35, 0.55, ecoForest >= 0 ? ecoForest : forestNoise) * (1 - sstep(0.62, 0.75, forestNoise)))
+          * (0.8 + moist * 0.45);
       if (hashTile(tx, tz, 70) < bushP && havg < 8.5) {
         const x = tx + 0.15 + 0.7 * hashTile(tx, tz, 71), z = tz + 0.15 + 0.7 * hashTile(tx, tz, 72);
         const y = surfaceHeight(h, size, x, z);
         if (y > W + 0.45 && clear(x, z, true)) put('bush', x, z, 0.7 + 0.7 * hashTile(tx, tz, 73), hashTile(tx, tz, 74) * 6.28);
       }
-      // Rocks: on steep tiles, at altitude, and a few along the shore.
-      const rockP = 0.05 + 0.25 * sstep(5, 9, havg) + (steep >= 1 ? 0.12 : 0) + (hmin <= W ? 0.1 : 0);
+      // Rocks: on steep tiles, at altitude, along the shore, and a few river stones.
+      const rockP = 0.05 + 0.25 * sstep(5, 9, havg) + (steep >= 1 ? 0.12 : 0) + (hmin <= W ? 0.1 : 0) + (isRiver ? 0.18 : 0);
       for (let c = 0; c < 2; c++) {
         if (hashTile(tx, tz, 80 + c) >= rockP) continue;
         const x = tx + 0.1 + 0.8 * hashTile(tx, tz, 82 + c), z = tz + 0.1 + 0.8 * hashTile(tx, tz, 84 + c);
         const y = surfaceHeight(h, size, x, z);
         if (y > W + 0.05 && clear(x, z, false)) put('rock', x, z, 0.5 + 1.1 * hashTile(tx, tz, 86 + c) ** 2, hashTile(tx, tz, 88 + c) * 6.28, 0.025);
       }
-      // Grass tufts: sparse on open grass, clumped along cliff tops (tiles next to a drop).
-      if (havg < 8.5) {
+      // Grass tufts & wildflowers: suppressed on worn dirt roads/rivers, lusher along moist riverbanks.
+      if (havg < 8.5 && !isRiver && roadWear < 45) {
         let drop = false;
         for (let dz = -1; dz <= 2 && !drop; dz++) {
           for (let dx = -1; dx <= 2; dx++) {
@@ -481,13 +495,14 @@ export function scatterVegetation(world: Pick<WorldState, 'terrain' | 'houses' |
             if (h[vz * n + vx] < hmin) { drop = true; break; }
           }
         }
-        const nT = drop ? 3 + Math.floor(3 * hashTile(tx, tz, 90)) : hashTile(tx, tz, 90) < 0.3 ? 1 : 0;
+        const moistBank = moist > 0.65;
+        const nT = drop ? 3 + Math.floor(3 * hashTile(tx, tz, 90)) : moistBank ? 2 + Math.floor(2 * hashTile(tx, tz, 90)) : hashTile(tx, tz, 90) < 0.3 ? 1 : 0;
         for (let c = 0; c < nT; c++) {
           const x = tx + hashTile(tx, tz, 100 + c), z = tz + hashTile(tx, tz, 120 + c);
           const y = surfaceHeight(h, size, x, z);
           if (y < W + 0.6 || !clear(x, z, false)) continue;
           const sc = drop ? 1.1 + 0.7 * hashTile(tx, tz, 160 + c) : 0.8 + 0.5 * hashTile(tx, tz, 160 + c);
-          put(hashTile(tx, tz, 140 + c) < 0.15 ? 'flower' : 'tuft', x, z, sc, hashTile(tx, tz, 180 + c) * 6.28, 0.005);
+          put(hashTile(tx, tz, 140 + c) < (moistBank ? 0.3 : 0.15) ? 'flower' : 'tuft', x, z, sc, hashTile(tx, tz, 180 + c) * 6.28, 0.005);
         }
       }
     }
@@ -562,6 +577,8 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   const up = new THREE.Vector3(0, 1, 0);
   const tint = new THREE.Color();
   let key = -1;
+  let lastEcoVer = -1;
+  let lastHydroVer = -1;
   let size = -1;
   let density = 1;
   let dirty = false;
@@ -614,18 +631,22 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   return {
     update(world, terrainChanged, t, stateChanged) {
       time.value = t;
+      const eco = world.ecology;
+      const ecoChanged = eco !== undefined && (eco.ecoVersion !== lastEcoVer || eco.hydroVersion !== lastHydroVer);
       if (stateChanged !== undefined) {
-        if (terrainChanged || dirty || stateChanged || world.terrain.size !== size || key === -1) {
+        if (terrainChanged || dirty || stateChanged || ecoChanged || world.terrain.size !== size || key === -1) {
           key = 0;
           dirty = false;
+          if (eco) { lastEcoVer = eco.ecoVersion; lastHydroVer = eco.hydroVersion; }
           rebuild(world);
         }
         return;
       }
       const k = stateKey(world);
-      if (terrainChanged || dirty || k !== key || world.terrain.size !== size) {
+      if (terrainChanged || dirty || ecoChanged || k !== key || world.terrain.size !== size) {
         key = k;
         dirty = false;
+        if (eco) { lastEcoVer = eco.ecoVersion; lastHydroVer = eco.hydroVersion; }
         rebuild(world);
       }
     },

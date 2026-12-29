@@ -17,6 +17,7 @@ import { createTerrainTextures } from './texturesTerrain';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createEffectsLayer } from './effects';
+import { createRiverLayer } from './rivers';
 import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
 import type { RenderSettings } from './settings';
@@ -52,6 +53,8 @@ export interface WorldView {
   applySettings(s: Partial<RenderSettings>): void;
   /** A copy of the current settings. */
   getSettings(): RenderSettings;
+  /** Active rendering backend once `ready` resolves. */
+  backend(): 'webgpu' | 'webgl2';
   /** Debug counters for the perf harness: LOD/culling state of the chunked layers. */
   renderStats(): Record<string, unknown>;
 }
@@ -180,6 +183,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   // Entities [render-builder wiring]: one instanced mesh per house tier + animated walkers (models.ts).
   const entities = createEntityLayer(scene, MAX_HOUSES, MAX_WALKERS);
   const vegetation = createVegetationLayer(scene);
+  const rivers = createRiverLayer(scene);
   const warned = { swamps: false };
   function warnCap(kind: keyof typeof warned, count: number, cap: number): void {
     if (count <= cap || warned[kind]) return;
@@ -351,8 +355,10 @@ export function createWorldView(container: HTMLElement): WorldView {
   // Post-processing: built lazily once, resized with setSize.
   let post: PostPipeline | null = null;
   const settings: RenderSettings = { ...DEFAULT_SETTINGS };
-  /** The composer is only needed for screen-space effects or the grade; otherwise render direct. */
-  const needsPost = (): boolean => settings.ao || settings.bloom || settings.cloudShadows || settings.godRays || settings.antialias || Math.abs(settings.saturation - 1) > 1e-3;
+  /** The post pipeline is only needed for screen-space effects or the grade; otherwise render direct. */
+  const needsPost = (): boolean =>
+    settings.ao || settings.contactShadows || settings.bloom || (settings.clouds && settings.cloudShadows)
+    || settings.godRays || settings.antialias || Math.abs(settings.saturation - 1) > 1e-3;
   function getPost(): PostPipeline {
     if (post) return post;
     post = createPostPipeline(renderer, scene, camera, clouds.uniforms); // [landscape] cloud shadows match the cloud layer
@@ -396,8 +402,10 @@ export function createWorldView(container: HTMLElement): WorldView {
       updateEntities(world, dt);
       updateSwamps(world);
       updateBanners(world);
-      // [render-builder wiring] vegetation + trampled ground around houses.
+      // [render-builder wiring] vegetation + trampled ground + hydrology/ecology.
       terrainR.setHouses(world.houses, world.terrain.size);
+      terrainR.setEcology(world.ecology);
+      rivers.update(world, now);
       vegetation.update(world, terrainChanged, now);
       terrainChanged = false;
       initialized = true;
@@ -465,6 +473,8 @@ export function createWorldView(container: HTMLElement): WorldView {
     if (housesDirty || terrainChanged) {
       terrainR.setHouses(world.houses, world.terrain.size);
     }
+    terrainR.setEcology(world.ecology);
+    rivers.update(world, now);
     vegetation.update(world, terrainChanged, now, layoutDirty);
     terrainChanged = false;
   }
@@ -512,7 +522,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     ocean.updateCamera(camera);
     if (needsPost()) {
       const pp = getPost();
-      pp.setClouds(dirTmp, time, settings.cloudShadows);
+      pp.setClouds(dirTmp, time, settings.clouds && settings.cloudShadows);
       pp.render();
     } else {
       renderer.setRenderTarget(null);
@@ -541,7 +551,8 @@ export function createWorldView(container: HTMLElement): WorldView {
     const changed = (k: keyof RenderSettings): boolean => prev[k] !== s[k];
     if (changed('renderScale')) resize();
     if (changed('shadows')) {
-      sun.castShadow = s.shadows;
+      renderer.shadowMap.enabled = s.shadows;
+      rig.setShadowsEnabled(s.shadows);
     }
     if (changed('shadowMapSize')) {
       rig.setShadowMapSize(s.shadowMapSize);
@@ -560,6 +571,10 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   function getSettings(): RenderSettings {
     return { ...settings };
+  }
+
+  function backend(): 'webgpu' | 'webgl2' {
+    return detectGpuCapabilities(renderer).backend;
   }
 
   function renderStats(): Record<string, unknown> {
@@ -598,6 +613,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     for (const c of bannerCloths) (c.material as THREE.Material).dispose();
     for (const m of bannerRingMats) m.dispose();
     effects.dispose();
+    rivers.dispose();
     // [render-builder wiring]
     entities.dispose();
     vegetation.dispose();
@@ -628,6 +644,6 @@ export function createWorldView(container: HTMLElement): WorldView {
   return {
     scene, camera, renderer, ready, terrainMesh, update, render, resize, dispose, sun, setQuality,
     setSunAngles: (azimuth, elevation) => applySettings({ sunAzimuth: azimuth, sunElevation: elevation }),
-    applySettings, getSettings, renderStats,
+    applySettings, getSettings, backend, renderStats,
   };
 }

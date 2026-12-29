@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { House, Terrain } from '../sim/types';
+import type { House, Terrain, WorldEcology } from '../sim/types';
 
 /**
  * High-resolution terrain surface.
@@ -246,12 +246,14 @@ export interface TerrainRenderer {
   update(terrain: Terrain): boolean;
   /** Feeds house positions to the terrain shader (trampled dirt around settlements). Cheap when unchanged. */
   setHouses(houses: readonly House[], size: number): void;
+  /** Feeds hydrology & ecology maps (moisture, villager roads, wet riverbanks) into the terrain shader. */
+  setEcology(ecology: WorldEcology | undefined): void;
   dispose(): void;
 }
 
 /** Uniforms the terrain renderer owns and the material reads. */
 export interface TerrainMeshUniforms {
-  /** R8 texture, one texel per tile: trampled-ground amount around houses. */
+  /** RGBA8 texture, one texel per tile: R = trampled ground, G = soil moisture, B = road wear, A = river bank wetness. */
   uSettle: { value: THREE.Texture };
   uSize: { value: number };
 }
@@ -260,8 +262,8 @@ export interface TerrainMeshUniforms {
  * @param makeMaterial builds the surface material; receives uniforms owned by the renderer.
  */
 export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => THREE.Material): TerrainRenderer {
-  let settleData = new Uint8Array(1);
-  let settleTex = new THREE.DataTexture(settleData, 1, 1, THREE.RedFormat);
+  let settleData = new Uint8Array([0, 90, 0, 0]);
+  let settleTex = new THREE.DataTexture(settleData, 1, 1, THREE.RGBAFormat);
   const uniforms: TerrainMeshUniforms = { uSettle: { value: settleTex }, uSize: { value: 1 } };
   const geo0 = new THREE.BufferGeometry();
   const surfaceMat = makeMaterial(uniforms);
@@ -310,14 +312,17 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     prev = new Float32Array((s + 1) * (s + 1));
     vertAo = new Float32Array((s + 1) * (s + 1));
     uniforms.uSize.value = s;
-    settleData = new Uint8Array(s * s);
+    settleData = new Uint8Array(s * s * 4);
+    for (let i = 0; i < s * s; i++) settleData[i * 4 + 1] = 90; // default neutral moisture (~0.35)
     settleTex.dispose();
-    settleTex = new THREE.DataTexture(settleData, s, s, THREE.RedFormat);
+    settleTex = new THREE.DataTexture(settleData, s, s, THREE.RGBAFormat);
     settleTex.magFilter = THREE.LinearFilter;
     settleTex.minFilter = THREE.LinearFilter;
     settleTex.needsUpdate = true;
     uniforms.uSettle.value = settleTex;
     houseKey = -1;
+    ecoHydroVer = -1;
+    ecoVer = -1;
   }
 
   function disposeChunks(): void {
@@ -639,7 +644,25 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
         }
       }
     }
-    for (let i = 0; i < acc.length; i++) settleData[i] = Math.round(Math.min(1, acc[i]) * 255);
+    for (let i = 0; i < acc.length; i++) settleData[i * 4] = Math.round(Math.min(1, acc[i]) * 255);
+    settleTex.needsUpdate = true;
+  }
+
+  let ecoHydroVer = -1;
+  let ecoVer = -1;
+  function setEcology(eco: WorldEcology | undefined): void {
+    if (!eco || eco.size !== size) return;
+    if (eco.hydroVersion === ecoHydroVer && eco.ecoVersion === ecoVer) return;
+    ecoHydroVer = eco.hydroVersion;
+    ecoVer = eco.ecoVersion;
+    const { moisture, roads, flow } = eco;
+    const tiles = size * size;
+    for (let i = 0; i < tiles; i++) {
+      settleData[i * 4 + 1] = Math.round(Math.max(0, Math.min(1, moisture[i]!)) * 255);
+      settleData[i * 4 + 2] = roads[i]!;
+      const fl = flow[i]!;
+      settleData[i * 4 + 3] = fl > 0 ? Math.min(255, Math.round((0.65 + Math.min(1, fl * 0.25) * 0.35) * 255)) : 0;
+    }
     settleTex.needsUpdate = true;
   }
 
@@ -732,5 +755,5 @@ export function createTerrainRenderer(makeMaterial: (u: TerrainMeshUniforms) => 
     settleTex.dispose();
   }
 
-  return { mesh, material: surfaceMat, update, updateLod, setForceLod, lodStats, setHouses, dispose };
+  return { mesh, material: surfaceMat, update, updateLod, setForceLod, lodStats, setHouses, setEcology, dispose };
 }

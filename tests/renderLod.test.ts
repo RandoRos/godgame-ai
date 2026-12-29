@@ -11,6 +11,7 @@ import { createOcean } from '../src/render/ocean';
 import { createHeightField, HF_RES } from '../src/render/heightField';
 import { createSunRig } from '../src/render/envLight';
 import { createVegetationLayer } from '../src/render/vegetation';
+import { createRiverLayer } from '../src/render/rivers';
 
 const triCount = (g: THREE.BufferGeometry): number =>
   (g.index ? g.index.count : g.getAttribute('position').count) / 3;
@@ -104,12 +105,15 @@ describe('render geometry welding, house LODs, BatchedMesh props, and TSL NodeMa
     ocean.dispose();
     hf.dispose();
 
-    // Vegetation & CSM SunRig
+    // Vegetation, Rivers & CSM SunRig
     const veg = createVegetationLayer(scene);
+    const rivers = createRiverLayer(scene);
+    expect(rivers.mesh.material).toBeInstanceOf(NodeMaterial);
     const rig = createSunRig(scene);
     expect(rig.sun.shadow.shadowNode).not.toBeNull();
 
     rig.dispose();
+    rivers.dispose();
     veg.dispose();
   });
 });

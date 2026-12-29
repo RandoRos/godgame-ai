@@ -2,7 +2,9 @@
 // population up to a level-based capacity and release a walker only when full; houses upgrade one level at
 // a time while the flat land around them supports a higher level, and downgrade when that land is disturbed.
 // Pure TS, deterministic given the rng passed in. Tile (tx,tz) = (floor(x), floor(z)); walkers sit at tile centres.
+import { isRoadTile, recordRoadStep, timberMultiplier } from './ecology';
 import { emitEvent } from './events';
+import { fertilityMultiplier, isRiverTile } from './hydrology';
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
 import {
   type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, foughtMarks, hasHouse, hasSwamp, houseWithin, peekIndex,
@@ -233,9 +235,9 @@ function claimYards(world: WorldState, ix: SimIndex): void {
   setYards(ix, yardScratch, HOUSE_YARD_RADIUS);
 }
 
-/** A walker may found a house on (tx,tz): flat, no swamp, spaced from houses, outside cottage yards. */
+/** A walker may found a house on (tx,tz): flat, no swamp, no river, spaced from houses, outside cottage yards. */
 function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boolean {
-  if (!inBounds(world, tx, tz) || Number.isNaN(flatHeight(world, ix, tx, tz)) || hasSwamp(ix, tx, tz)) return false;
+  if (!inBounds(world, tx, tz) || Number.isNaN(flatHeight(world, ix, tx, tz)) || hasSwamp(ix, tx, tz) || isRiverTile(world, tx, tz)) return false;
   if (ix.yardCover[tz * ix.size + tx]! > 0) return false;
   return !houseWithin(ix, tx, tz, MIN_HOUSE_SPACING - 1);
 }
@@ -343,10 +345,13 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
       if (canSettle(world, ix, nx, nz)) score += 1;
       // Bonus for flat neighbours of the target: drifts toward larger flat areas.
       for (const [ex, ez] of DIRS) if (!Number.isNaN(flatHeight(world, ix, nx + ex, nz + ez))) score += 0.4;
+      // Gentle attraction to fertile/moist soil near rivers.
+      if (world.ecology) score += world.ecology.moisture[nz * ix.size + nx]! * 0.45;
     } else if (stance === 'attack') {
       // Slight tactical preference for higher ground while advancing.
       if (world.terrain.heightAt(nx, nz) > curH) score += 0.25;
     }
+    if (isRoadTile(world, nx, nz)) score += 0.35;
     if (pull > 0) {
       const nd = Math.abs(targetScratch[0]! - nx) + Math.abs(targetScratch[1]! - nz);
       if (nd < curDist) score += pull;
@@ -397,11 +402,13 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
-    const movePeriod = world.stances[w.tribe] === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    const baseMovePeriod = world.stances[w.tribe] === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    const movePeriod = isRoadTile(world, tx, tz) ? Math.max(4, Math.round(baseMovePeriod * 0.75)) : baseMovePeriod;
     if ((world.tick + w.id) % movePeriod !== 0) continue;
     const d = chooseStep(world, ix, w, tx, tz, rng);
     if (d >= 0) {
       tx += DIRS[d]![0]; tz += DIRS[d]![1]; w.x = tx + 0.5; w.z = tz + 0.5;
+      recordRoadStep(world, tx, tz);
       if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; }
     }
   }
@@ -452,7 +459,8 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     // and is lost when the house downgrades.
     if (supported > h.level) {
       h.decay = 0;
-      if (++h.build >= PACING.upgradeTicks[h.level + 1]!) {
+      h.build += timberMultiplier(world, tx, tz);
+      if (h.build >= PACING.upgradeTicks[h.level + 1]!) {
         const from = h.level;
         h.level++; h.build = 0;
         emitEvent(world, { kind: 'houseUpgraded', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, from, to: h.level });
@@ -472,7 +480,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       release(world, h, s);
       walkersOut[h.tribe]++;
     }
-    if (h.pop < cap) h.pop = Math.min(cap, h.pop + 1 / PACING.growthTicks[h.level]!);
+    if (h.pop < cap) h.pop = Math.min(cap, h.pop + fertilityMultiplier(world, tx, tz) / PACING.growthTicks[h.level]!);
     // Populous rule: a full house sends out a walker carrying half its people.
     if (h.pop >= cap && walkersOut[h.tribe] < PACING.maxWalkersPerTribe) {
       release(world, h, Math.min(MAX_STRENGTH, Math.max(1, Math.floor(cap / 2))));

@@ -102,11 +102,20 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const macro = m1.mul(0.65).add(m2.mul(0.35));
     const n1 = macro.sub(0.5);
 
-    // Grass base + meadow warmth + wildflowers.
+    // Ecology & settlement map: R = trample dirt, G = soil moisture, B = worn dirt roads, A = wet riverbanks.
+    const ecoSample = settleNode.sample(P.xz.div(uSize));
+    const moist = ecoSample.g;
+    const roadRaw = ecoSample.b;
+    const riverWet = ecoSample.a;
+
+    // Grass base + meadow warmth + moisture biome modulation (emerald river valleys vs sun-dried ridges).
     const G = sample2(P.xz, 0.34, 0, 0.45);
     const meadow = smoothstep(0.5, 0.8, macro);
     const tint = mix(vec3(1.1, 1.12, 0.62), vec3(1.5, 1.22, 0.4), meadow.mul(0.7)).toVar();
     tint.assign(mix(tint, vec3(0.72, 0.95, 0.62), smoothstep(0.62, 0.2, m2).mul(0.35)));
+    // Lush emerald tint in moist river valleys; warmer dry grass on arid highlands.
+    tint.assign(mix(tint, vec3(0.62, 1.18, 0.48), smoothstep(0.45, 0.92, moist).mul(0.55)));
+    tint.assign(mix(tint, vec3(1.25, 1.05, 0.56), smoothstep(0.28, 0.1, moist).mul(0.38)));
     tint.assign(mix(tint, vec3(0.85, 0.86, 0.66), smoothstep(6.0, 10.0, P.y).mul(0.6)));
     tint.mulAssign(float(0.9).add(m3.mul(0.28)));
 
@@ -137,9 +146,10 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     const W = uWaterY;
     const lvl = P.y.sub(floor(P.y.sub(1e-4)));
     const cliff = smoothstep(0.36, 0.56, slope.add(n1.mul(0.08)));
-    const settleRaw = settleNode.sample(P.xz.div(uSize)).r;
+    const settleRaw = ecoSample.r;
     const settle = smoothstep(0.3, 0.7, settleRaw.add(m3.sub(0.5).mul(0.45)).add(Lh.sub(0.5).mul(0.3)));
-    const wDirt = max(settle, smoothstep(0.25, 0.4, slope).mul(float(1.0).sub(cliff)).mul(0.6));
+    const roadMask = smoothstep(0.18, 0.55, roadRaw.add(m3.sub(0.5).mul(0.22))).mul(float(1.0).sub(cliff));
+    const wDirt = max(max(settle, roadMask.mul(0.92)), smoothstep(0.25, 0.4, slope).mul(float(1.0).sub(cliff)).mul(0.6));
     // Restrict sand to flat/gentle beaches so steep coastal cliffs show layered rock strata instead of stretched sand.
     const wSand = float(1.0).sub(smoothstep(W.add(0.45), W.add(0.7), P.y.add(n1.mul(0.3))))
       .mul(float(1.0).sub(smoothstep(0.22, 0.42, slope)));
@@ -167,6 +177,10 @@ export function makeTerrainSurfaceMaterial(u: TerrainSurfaceUniforms, tex: Terra
     Lao.assign(mix(Lao, S.ao, ts));
     Lc.mulAssign(mix(1.0, 0.55, wWet));
     Lr.assign(mix(Lr, 0.22, wWet));
+    // Wet pebbles & darkened soil along flowing riverbanks.
+    const rBank = smoothstep(0.12, 0.7, riverWet);
+    Lc.mulAssign(mix(1.0, 0.68, rBank));
+    Lr.assign(mix(Lr, 0.28, rBank));
 
     const topN = normalize(vec3(Ln.x.add(Ng.x), Ng.y, Ln.y.add(Ng.z))).toVar();
     const lipN = normalize(Ng.add(vec3(0.0, 1.6, 0.0)));
