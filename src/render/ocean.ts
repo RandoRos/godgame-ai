@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { SMOOTH_HEIGHT_GLSL } from './heightField';
+import { MeshBasicNodeMaterial, RenderTarget } from 'three/webgpu';
+import type { WebGPURenderer, Node } from 'three/webgpu';
+import {
+  Fn, uniform, uniformArray, attribute, texture, reference, vec2, vec3, vec4, float,
+  sin, cos, dot, cross, normalize, reflect, refract, mix, smoothstep, clamp, max, min, pow, exp, sqrt,
+  fract, length, fwidth, Loop, If, select, positionLocal, cameraPosition, varying,
+} from 'three/tsl';
 import type { TerrainUniforms } from './terrainLook';
 import type { RenderSettings } from './settings';
 import { computeShoreDistance, makeFoamTexture, makeWaterNormalTexture } from './oceanTextures';
@@ -7,29 +13,13 @@ import { makeSpectrum, WAVE_COUNT } from './oceanWaves';
 import type { WaveSpectrum } from './oceanWaves';
 
 /**
- * Ocean.
+ * TSL Gerstner Ocean (`MeshBasicNodeMaterial`) for WebGPURenderer + WebGL2 fallback.
  *
- * Geometry: one camera-following grid (~300k vertices) whose spacing grows with distance from its
- * centre (0.22 units near the camera's focus, kilometres at the rim). The centre follows the point the
- * camera looks at, snapped to the inner spacing so near vertices don't swim.
- *
- * Waves: 12 Gerstner components around a wind direction (oceanWaves.ts). The vertex shader displaces
- * (per-vertex LOD drops waves shorter than ~4 grid cells); the fragment shader re-evaluates the same sum
- * at the undisplaced (Lagrangian) position for analytic normals and the Jacobian (whitecaps), with
- * per-pixel LOD from the pixel footprint so distant waves don't alias. Waves calm down over shallow water
- * (depth from the height field). Near the coast, shore-parallel breakers roll in along iso-lines of a
- * signed distance-to-shore field computed from the height field (oceanTextures.ts).
- *
- * Shading: three scrolling detail normal layers with Toksvig roughness (mip-filtered normal length) so
- * the sun glints stay sharp up close and blur into a sun path far away; Schlick Fresnel (F0 = 0.02);
- * GGX sun specular; planar reflection (mirrored camera, oblique clip plane at the water, reduced
- * resolution, small objects culled) distorted by the wave normals, or an analytic sky when off.
- * Refraction: when drawn into an off-screen target (the 'high' post pipeline), the opaque scene colour is
- * copied once at the moment the ocean draws and sampled with a normal-driven offset; otherwise the
- * water alpha-blends over the seabed. Beer-Lambert absorption along the refracted view path, an
- * in-scatter colour for deep water, sub-surface tint on crests facing the sun, caustics on the seabed.
- * Foam: waterline lapping, breaker lines with trailing foam, Jacobian whitecaps, all thresholded
- * against a Worley lace texture so they read as foam rather than blobs.
+ * - Camera-following radial grid (~300k vertices) with spacing growing from 0.22 units to 3.2 km.
+ * - 12 Gerstner wave components with per-vertex & per-pixel LOD, analytic Lagrangian normals,
+ *   Jacobian whitecaps, shore-parallel breakers from signed distance-to-shore field, 3 scrolling
+ *   detail normal layers with Toksvig roughness, Schlick Fresnel, GGX sun specular, planar reflection
+ *   (mirrored camera + oblique clip plane), Beer-Lambert depth absorption, caustics, and Worley foam.
  */
 export interface WaterUniforms extends TerrainUniforms {
   uTime: { value: number };
@@ -48,8 +38,10 @@ export interface Ocean {
   uniforms: WaterUniforms;
   /** Tell the ocean the map size (tiles). The mesh itself follows the camera. */
   setMapSize(size: number): void;
+  /** Sync camera-following grid origin and shore distance field before drawing. */
+  updateCamera(camera: THREE.Camera): void;
   /** Render the planar reflection for `camera` (call before the main render). No-op when reflections are off. */
-  renderReflection(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
+  renderReflection(renderer: WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   setReflections(on: boolean): void;
   /** Drawing-buffer size in pixels; the reflection target uses `reflectionScale` of it. */
   setSize(width: number, height: number): void;
@@ -60,17 +52,14 @@ export interface Ocean {
   dispose(): void;
 }
 
-/** Applies the ocean's render settings (see `Ocean.applySettings`). */
 export function applyOceanSettings(ocean: Ocean, s: OceanSettings): void {
   ocean.applySettings(s);
 }
 
-/** Small or flat things that don't read in a rippled reflection; skipping them keeps the pass cheap. */
 const DEFAULT_REFLECTION_CULL = ['veg-tuft', 'veg-flower', 'veg-bush', 'veg-rock', 'walkers-', 'props-field', 'props-small',
   'props-haystack', 'props-woodpile', 'props-barrels', 'props-well', 'props-cart', 'props-pen', 'props-bannerPole',
   'props-sheep', 'props-cow', 'vfx-'];
 
-/** Grid: rings spaced s(r) = S0 + A r + B r^2 out to ~3.2 km (about 270 steps per half-side). */
 const GRID_S0 = 0.22;
 const GRID_A = 0.006;
 const GRID_B = 0.00008;
@@ -92,11 +81,12 @@ function makeOceanGeometry(): THREE.BufferGeometry {
   const pos = new Float32Array(n * n * 3);
   const sp = new Float32Array(n * n);
   for (let j = 0; j < n; j++) {
+    const z = coord[j], sz = spacing[j];
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
       pos[k * 3] = coord[i];
-      pos[k * 3 + 2] = coord[j];
-      sp[k] = Math.max(spacing[i], spacing[j]);
+      pos[k * 3 + 2] = z;
+      sp[k] = Math.max(spacing[i], sz);
     }
   }
   const idx = new Uint32Array((n - 1) * (n - 1) * 6);
@@ -104,292 +94,23 @@ function makeOceanGeometry(): THREE.BufferGeometry {
   for (let j = 0; j < n - 1; j++) {
     for (let i = 0; i < n - 1; i++) {
       const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-      // Alternate the diagonal by quadrant so triangles stay symmetric around the centre.
-      if ((i < n / 2) === (j < n / 2)) idx.set([a, c, d, a, d, b], k);
-      else idx.set([a, c, b, b, c, d], k);
-      k += 6;
+      idx[k++] = a; idx[k++] = c; idx[k++] = b;
+      idx[k++] = b; idx[k++] = c; idx[k++] = d;
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aSpacing', new THREE.BufferAttribute(sp, 1));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), GRID_R * 1.5);
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), GRID_R * 2);
   return g;
 }
-
-const COMMON = /* glsl */ `
-  #define NW ${WAVE_COUNT}
-  uniform float uTime;
-  uniform float uWaterY;
-  uniform float uSize;
-  uniform vec4 uWaveA[NW];
-  uniform vec4 uWaveB[NW];
-  uniform sampler2D uShoreTex;
-  uniform float uWaveH;
-  ${SMOOTH_HEIGHT_GLSL}
-  vec2 hfUv(vec2 xz) { return (xz * uHf.x + 0.5) / uHf.y; }
-  vec2 outside(vec2 xz) { return max(vec2(0.0), max(-xz, xz - uSize)); }
-  float depthAt(vec2 xz) { return uWaterY - smoothHeight(xz) + length(outside(xz)) * 0.35; }
-  float shoreAt(vec2 xz) { return texture2D(uShoreTex, hfUv(xz)).r + length(outside(xz)); }
-  float waveAtten(float d) { return 0.1 + 0.9 * smoothstep(0.05, 2.2, d); }
-  // Shore-parallel breakers: phase runs along the distance-to-shore field and moves shoreward.
-  float surfPhase(vec2 p, float sd) {
-    float warp = vnoise(p * 0.19) * 1.2 + vnoise(p * 0.77 + 3.1) * 0.3;
-    return fract(sd * 0.75 + uTime * 0.21 + warp);
-  }
-  float surfEnv(float sd) { return smoothstep(0.0, 0.5, sd) * (1.0 - smoothstep(1.0, 3.4, sd)); }
-  // Steep front (u -> 1), long back slope; continuous across the wrap.
-  float surfShape(float u) { return u > 0.86 ? smoothstep(0.86, 1.0, u) : pow(1.0 - u / 0.86, 2.2); }
-`;
-
-const VERT = /* glsl */ `
-  ${COMMON}
-  attribute float aSpacing;
-  uniform vec2 uGridOrigin;
-  uniform mat4 uReflMatrix;
-  varying vec3 vWorld;
-  varying vec2 vP0;
-  varying float vHeight;
-  varying vec4 vReflCoord;
-  varying float vViewDist;
-
-  void main() {
-    vec2 p = position.xz + uGridOrigin;
-    float depth = depthAt(p);
-    float sd = shoreAt(p);
-    float att = waveAtten(depth);
-    vec3 disp = vec3(0.0);
-    for (int i = 0; i < NW; i++) {
-      vec4 a = uWaveA[i];
-      vec4 b = uWaveB[i];
-      float lod = 1.0 - smoothstep(b.z * 0.16, b.z * 0.4, aSpacing);
-      float th = a.z * dot(a.xy, p) - a.w * uTime + b.w;
-      float w = att * lod;
-      disp.xz += b.y * w * a.xy * cos(th);
-      disp.y += b.x * w * sin(th);
-    }
-    float u = surfPhase(p, sd);
-    disp.y += 0.06 * uWaveH * surfEnv(sd) * (surfShape(u) - 0.3) * (1.0 - smoothstep(0.5, 1.5, aSpacing));
-    vec3 wp = vec3(p.x, uWaterY, p.y) + disp;
-    vWorld = wp;
-    vP0 = p;
-    vHeight = disp.y;
-    vReflCoord = uReflMatrix * vec4(wp, 1.0);
-    vec4 mv = viewMatrix * vec4(wp, 1.0);
-    vViewDist = -mv.z;
-    gl_Position = projectionMatrix * mv;
-  }`;
-
-const FRAG = /* glsl */ `
-  ${COMMON}
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform vec3 uHorizon;
-  uniform vec3 uZenith;
-  uniform sampler2D uNormalMap;
-  uniform sampler2D uFoamTex;
-  uniform sampler2D uReflTex;
-  uniform sampler2D uRefrTex;
-  uniform float uReflOn;
-  uniform float uRefrOn;
-  uniform vec2 uInvRes;
-  uniform vec2 uWind;
-  uniform vec3 uAbsorb;
-  uniform float uFoamAmt;
-  uniform float uChop;
-  uniform float uWavePeak;
-  uniform vec3 fogColor;
-  uniform float fogDensity;
-  varying vec3 vWorld;
-  varying vec2 vP0;
-  varying float vHeight;
-  varying vec4 vReflCoord;
-  varying float vViewDist;
-
-  vec3 skyColor(vec3 R) {
-    float y = max(R.y, 0.0);
-    return mix(uHorizon * 1.05, uZenith, smoothstep(0.0, 0.6, y));
-  }
-  float caustics(vec2 p, float t) {
-    float a = texture2D(uFoamTex, p * 0.31 + vec2(t * 0.031, t * 0.017)).b;
-    float b = texture2D(uFoamTex, vec2(p.y, -p.x) * 0.26 + vec2(-t * 0.022, t * 0.029) + 0.41).b;
-    return a * b * 2.2 + (a + b) * 0.12;
-  }
-  float toksvig(vec3 n) {
-    float l = clamp(length(n), 0.05, 1.0);
-    return (1.0 - l) / l;
-  }
-
-  void main() {
-    float t = uTime;
-    vec2 p = vP0;
-    vec3 toCam = cameraPosition - vWorld;
-    float dist = length(toCam);
-    vec3 V = toCam / dist;
-    float depthRaw = depthAt(p);
-    float depth = max(depthRaw, 0.0);
-    float sd = shoreAt(p);
-    float att = waveAtten(depth);
-
-    // Analytic Gerstner normal + Jacobian at the Lagrangian position, filtered by pixel footprint.
-    vec2 fw = fwidth(p);
-    float foot = max(max(fw.x, fw.y), 1e-4);
-    float sx = 0.0, sz = 0.0, sxz = 0.0, gx = 0.0, gz = 0.0, lost = 0.0;
-    for (int i = 0; i < NW; i++) {
-      vec4 a = uWaveA[i];
-      vec4 b = uWaveB[i];
-      float lod = 1.0 - smoothstep(b.z * 0.09, b.z * 0.3, foot);
-      float th = a.z * dot(a.xy, p) - a.w * t + b.w;
-      float s = sin(th), c = cos(th);
-      float kA = a.z * b.x * att;
-      float kH = a.z * b.y * att * s * lod;
-      gx += a.x * kA * c * lod;
-      gz += a.y * kA * c * lod;
-      sx += a.x * a.x * kH;
-      sz += a.y * a.y * kH;
-      sxz += a.x * a.y * kH;
-      lost += (1.0 - lod) * kA * kA * 0.5;
-    }
-    // Breakers: slope = d(height)/d(phase) * d(phase)/d(sd) * grad(sd).
-    float u = surfPhase(p, sd);
-    float env = surfEnv(sd);
-    const float E = 0.25;
-    vec2 sg = vec2(shoreAt(p + vec2(E, 0.0)) - shoreAt(p - vec2(E, 0.0)),
-                   shoreAt(p + vec2(0.0, E)) - shoreAt(p - vec2(0.0, E))) / (2.0 * E);
-    float dS = (surfShape(fract(u + 0.01)) - surfShape(fract(u - 0.01))) / 0.02;
-    vec2 surfSlope = 0.06 * uWaveH * env * clamp(dS, -6.0, 6.0) * 0.75 * sg * (1.0 - smoothstep(0.03, 0.12, foot));
-    gx += surfSlope.x;
-    gz += surfSlope.y;
-    vec3 Tx = vec3(1.0 - sx, gx, -sxz);
-    vec3 Tz = vec3(-sxz, gz, 1.0 - sz);
-    vec3 Ng = normalize(cross(Tz, Tx));
-    float J = (1.0 - sx) * (1.0 - sz) - sxz * sxz;
-
-    // Detail normals: three scrolling layers (one rotated to the wind), Toksvig roughness from mips.
-    vec2 w = uWind;
-    vec2 wq = vec2(-w.y, w.x);
-    vec3 n1 = texture2D(uNormalMap, p * 0.12 + w * t * 0.014).xyz * 2.0 - 1.0;
-    vec3 n2 = texture2D(uNormalMap, vec2(dot(p, w), dot(p, wq)) * 0.31 + vec2(t * 0.024, 0.37)).xyz * 2.0 - 1.0;
-    vec3 n3 = texture2D(uNormalMap, p * 0.83 + vec2(-t * 0.034, t * 0.021)).xyz * 2.0 - 1.0;
-    float wd = mix(0.35, 1.0, att);
-    vec2 s1 = n1.xy / max(n1.z, 0.2);
-    vec2 s2r = n2.xy / max(n2.z, 0.2);
-    vec2 s2 = s2r.x * w + s2r.y * wq;
-    vec2 s3 = n3.xy / max(n3.z, 0.2);
-    vec2 ds = (s1 * 0.42 + s2 * 0.3 + s3 * 0.2) * wd;
-    vec3 N = normalize(vec3(Ng.x / Ng.y + ds.x, 1.0, Ng.z / Ng.y + ds.y));
-    float variance = (toksvig(n1) * 0.18 + toksvig(n2) * 0.09 + toksvig(n3) * 0.04) * wd * wd + lost;
-    float a2 = clamp(0.0016 + 2.0 * variance, 0.0016, 0.3);
-
-    float NdV = dot(N, V);
-    if (NdV < 0.03) { N = normalize(N + V * (0.03 - NdV)); NdV = dot(N, V); }
-    NdV = clamp(NdV, 0.03, 1.0);
-    float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
-
-    vec3 L = normalize(uSunDir);
-    float sunUp = smoothstep(-0.02, 0.1, L.y);
-
-    // Reflection: planar (distorted by the surface slope) or sky.
-    vec3 R = reflect(-V, N);
-    vec3 refl = skyColor(R);
-    if (uReflOn > 0.5) {
-      vec2 ruv = vReflCoord.xy / vReflCoord.w + (N.xz - Ng.xz * 0.5) * (0.05 / (1.0 + dist * 0.008));
-      refl = texture2D(uReflTex, clamp(ruv, vec2(0.002), vec2(0.998))).rgb;
-    }
-
-    // Sun: GGX with height-correlated Smith visibility.
-    vec3 H = normalize(L + V);
-    float NdL = max(dot(N, L), 0.0);
-    float NdH = max(dot(N, H), 0.0);
-    float VdH = max(dot(V, H), 0.0);
-    float dd = NdH * NdH * (a2 - 1.0) + 1.0;
-    float D = a2 / (3.14159 * dd * dd);
-    float vis = 0.5 / (NdL * sqrt(NdV * NdV * (1.0 - a2) + a2) + NdV * sqrt(NdL * NdL * (1.0 - a2) + a2) + 1e-4);
-    float Fs = 0.02 + 0.98 * pow(1.0 - VdH, 5.0);
-    vec3 spec = min(uSunColor * D * vis * Fs * NdL * sunUp, vec3(40.0));
-
-    // Water body: in-scattered light of deep water, brighter on faces turned to the sun.
-    vec3 sunIrr = uSunColor * max(L.y, 0.0) * 0.3183;
-    vec3 ambient = mix(uZenith, uHorizon, 0.4) * 0.9;
-    float sunFacing = clamp(dot(N, L) / max(L.y, 0.2), 0.0, 2.0);
-    vec3 light = sunIrr * (0.35 + 0.65 * sunFacing) + ambient * (0.7 + 0.3 * N.y);
-    // In-scatter colour: turquoise over the shallow shelf, rich blue-teal offshore.
-    vec3 deepAlb = mix(lin(vec3(0.12, 0.62, 0.6)) * 1.1, lin(vec3(0.035, 0.22, 0.36)) * 1.2, smoothstep(0.4, 3.0, depth));
-    vec3 scatter = deepAlb * light;
-    // Sub-surface tint: thin wave crests glow green-turquoise when the sun is behind or beside them.
-    float crest = clamp(vHeight / uWavePeak, 0.0, 1.0);
-    float back = pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 2.0);
-    scatter += lin(vec3(0.2, 0.8, 0.65)) * uSunColor * crest * crest * (0.03 + 0.12 * back) * sunUp * att;
-
-    // Absorption along the refracted view ray (Beer-Lambert).
-    vec3 Tr = refract(-V, N, 0.75);
-    float cosT = max(-Tr.y, 0.3);
-    // A small optical-depth floor keeps even the shallowest shelf tinted turquoise.
-    vec3 Tv = exp(-uAbsorb * (depth + 0.3) / cosT) * (1.0 - 0.85 * smoothstep(1.2, 2.8, depth));
-    vec2 bedP = p + Tr.xz / cosT * depth;
-    float cau = caustics(bedP, t) * exp(-uAbsorb.g * depth * 2.0) * smoothstep(0.02, 0.3, depth) * sunUp;
-
-    vec3 col;
-    float alpha;
-    if (uRefrOn > 0.5) {
-      vec2 suv = gl_FragCoord.xy * uInvRes;
-      vec2 off = (N.xz) * (0.03 * smoothstep(0.0, 0.7, depth) / (1.0 + dist * 0.015));
-      vec3 bed = texture2D(uRefrTex, suv + off).rgb;
-      bed *= (1.0 + cau * 0.8) * exp(-uAbsorb * depth * 0.5);
-      vec3 under = bed * Tv + scatter * (1.0 - Tv);
-      col = under * (1.0 - F) + refl * F + spec;
-      alpha = 1.0;
-    } else {
-      float Tm = dot(Tv, vec3(0.25, 0.45, 0.3));
-      float cover = 1.0 - Tm;
-      col = scatter * (1.0 - Tv) * (1.0 - F) + refl * F + spec + sunIrr * cau * 0.12 * Tm;
-      alpha = clamp(cover * (1.0 - F) + F, 0.0, 1.0);
-    }
-
-    // Foam: coverage fields thresholded against a Worley lace texture.
-    vec2 drift = w * t * 0.03;
-    float fn = texture2D(uFoamTex, p * 0.05 + vec2(t * 0.004, 0.0)).g;
-    float lace = texture2D(uFoamTex, p * 0.36 + drift).r;
-    float lace2 = texture2D(uFoamTex, p * 0.93 - drift * 1.7 + 0.3).r;
-    float bub = texture2D(uFoamTex, p * 1.9 + drift * 0.5).a;
-    float pat = clamp(lace * 0.5 + lace2 * 0.35 + bub * 0.3, 0.0, 1.0);
-    // Waterline: lapping band that swells as each breaker arrives.
-    float arrive = smoothstep(0.75, 1.0, surfPhase(p, 0.06));
-    float cw = 1.0 - smoothstep(0.02, 0.3 + 0.45 * fn + 0.35 * arrive, sd);
-    // Breaker lines with foam trailing seaward.
-    float sf = u > 0.92 ? pow(smoothstep(0.92, 1.0, u), 1.5) : exp(-u * 5.0);
-    float brk = smoothstep(0.2, 0.6, texture2D(uFoamTex, p * 0.06 + vec2(0.0, t * 0.005)).g + (1.0 - smoothstep(0.5, 1.6, sd)) * 0.45);
-    float cs = sf * env * brk;
-    // Whitecaps where the Gerstner surface compresses (Jacobian), stronger with choppiness.
-    float cj = smoothstep(0.64, 0.4, J) * 0.9 * min(uChop, 1.5) * smoothstep(1.5, 3.0, depth);
-    // Residual foam: lacy patches drifting in the surf zone between breakers.
-    float res = (1.0 - smoothstep(0.3, 2.2 + 0.8 * fn, sd)) * smoothstep(0.35, 0.75, fn) * 0.55;
-    float cov = clamp(max(max(cw, cs), res) + cj, 0.0, 1.0) * uFoamAmt;
-    cov = min(cov, 1.0);
-    float foam = smoothstep(1.0 - cov, 1.0 - cov + 0.28, pat) * smoothstep(0.0, 0.12, cov);
-    foam *= 1.0 - smoothstep(0.08, 0.3, foot) * 0.5;
-    vec3 foamCol = vec3(0.9, 0.94, 0.95) * (sunIrr * (0.55 + 0.45 * sunFacing) + ambient);
-    col = mix(col, foamCol, foam);
-    alpha = mix(alpha, 1.0, foam);
-
-    // Aerial perspective (exp2 fog), premultiplied.
-    float fogF = 1.0 - exp(-fogDensity * fogDensity * vViewDist * vViewDist);
-    col = mix(col, fogColor, fogF);
-    alpha = mix(alpha, 1.0, fogF);
-
-    gl_FragColor = vec4(col, alpha);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }`;
 
 export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const normalMap = makeWaterNormalTexture();
   const foamTex = makeFoamTexture();
-  const reflRT = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
+  const reflRT = new RenderTarget(16, 16, { type: THREE.HalfFloatType });
   reflRT.texture.generateMipmaps = false;
-  const reflMatrix = new THREE.Matrix4();
-  let refrTex: THREE.FramebufferTexture | null = null;
 
   // Distance-to-shore field, rebuilt when the height texture changes.
   let shoreData = new Uint16Array(1);
@@ -408,42 +129,264 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     uHorizon: { value: new THREE.Color(0.6, 0.7, 0.8) },
     uZenith: { value: new THREE.Color(0.15, 0.3, 0.6) },
   };
+
   const windAngle = 0.62;
   let spectrum: WaveSpectrum = makeSpectrum(null, windAngle, 1, 1);
-  const extra = {
-    uNormalMap: { value: normalMap },
-    uFoamTex: { value: foamTex },
-    uShoreTex: { value: shoreTex as THREE.Texture },
-    uReflTex: { value: reflRT.texture as THREE.Texture },
-    uReflOn: { value: 1 },
-    uReflMatrix: { value: reflMatrix },
-    uRefrTex: { value: reflRT.texture as THREE.Texture },
-    uRefrOn: { value: 0 },
-    uInvRes: { value: new THREE.Vector2(1, 1) },
-    uGridOrigin: { value: new THREE.Vector2() },
-    uWaveA: { value: spectrum.a },
-    uWaveB: { value: spectrum.b },
-    uWavePeak: { value: spectrum.peak },
-    uWaveH: { value: 1 },
-    uChop: { value: 1 },
-    uWind: { value: new THREE.Vector2(Math.cos(windAngle), Math.sin(windAngle)) },
-    uAbsorb: { value: new THREE.Vector3() },
-    uFoamAmt: { value: 1 },
+
+  // TSL uniforms synced from `uniforms` & settings.
+  const uTime = reference('value', 'float', uniforms.uTime);
+  const uSunDir = reference('value', 'vec3', uniforms.uSunDir);
+  const uSize = reference('value', 'float', uniforms.uSize);
+  const uSunColor = reference('value', 'color', uniforms.uSunColor);
+  const uHorizon = reference('value', 'color', uniforms.uHorizon);
+  const uZenith = reference('value', 'color', uniforms.uZenith);
+  const uHf = reference('value', 'vec2', uniforms.uHf);
+  const uWaterY = reference('value', 'float', uniforms.uWaterY);
+
+  const uReflOn = uniform(1);
+  const uReflMatrix = uniform(new THREE.Matrix4());
+  const uGridOrigin = uniform(new THREE.Vector2());
+  const uWaveA = uniformArray(spectrum.a, 'vec4');
+  const uWaveB = uniformArray(spectrum.b, 'vec4');
+  const uWavePeak = uniform(spectrum.peak);
+  const uWaveH = uniform(1);
+  const uChop = uniform(1);
+  const uWind = uniform(new THREE.Vector2(Math.cos(windAngle), Math.sin(windAngle)));
+  const uAbsorb = uniform(new THREE.Vector3(2.2, 0.42, 0.3));
+  const uFoamAmt = uniform(1);
+
+  const heightTexNode = texture(hf.uHeightTex.value);
+  const shoreTexNode = texture(shoreTex);
+  const normalMapNode = texture(normalMap);
+  const foamTexNode = texture(foamTex);
+  const reflTexNode = texture(reflRT.texture);
+
+  // Shared helper functions in TSL.
+  const hfUv = (p: Node<'vec2'>) => p.mul(uHf.x).add(0.5).div(uHf.y);
+  const inMap = (p: Node<'vec2'>) => {
+    const e = min(min(p.x, p.y), min(uSize.sub(p.x), uSize.sub(p.y)));
+    return smoothstep(-1.5, 1.5, e);
   };
-  const mat = new THREE.ShaderMaterial({
-    transparent: true,
-    premultipliedAlpha: true,
-    depthWrite: true,
-    fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...uniforms, ...extra },
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-  });
-  // Keep shared uniform objects (height texture, sun) shared rather than cloned.
-  Object.assign(mat.uniforms, uniforms, extra);
+  const depthAt = (p: Node<'vec2'>) => {
+    const h = heightTexNode.sample(hfUv(p)).r;
+    return mix(float(5.0), uWaterY.sub(h), inMap(p));
+  };
+  const shoreAt = (p: Node<'vec2'>) => {
+    const s = shoreTexNode.sample(hfUv(p)).r;
+    return mix(float(12.0), s, inMap(p));
+  };
+  const waveAtten = (depth: Node<'float'>) => smoothstep(0.05, 2.4, depth);
+  const surfEnv = (sd: Node<'float'>) =>
+    smoothstep(0.0, 0.35, sd).mul(float(1.0).sub(smoothstep(1.8, 4.5, sd)));
+  const surfPhase = (p: Node<'vec2'>, sd: Node<'float'>) => {
+    const w = sin(p.x.mul(0.27).add(p.y.mul(0.19))).mul(0.14).add(sin(p.x.mul(-0.13).add(p.y.mul(0.31))).mul(0.1));
+    return fract(sd.mul(0.58).add(uTime.mul(0.24)).add(w));
+  };
+  const surfShape = (u: Node<'float'>) =>
+    select(u.greaterThan(0.86), smoothstep(0.86, 1.0, u), pow(float(1.0).sub(u.div(0.86)), 2.2));
+  const lin = (c: Node<'vec3'>) => pow(c, vec3(2.2));
+
+  // Vertex displacement: Gerstner sum + shore breakers.
+  const aSpacing = attribute('aSpacing', 'float');
+  const displaced = Fn(() => {
+    const p = positionLocal.xz.add(uGridOrigin);
+    const depth = depthAt(p);
+    const sd = shoreAt(p);
+    const att = waveAtten(depth);
+    const disp = vec3(0.0).toVar();
+    Loop(WAVE_COUNT, ({ i }) => {
+      const a = uWaveA.element(i) as unknown as Node<'vec4'>;
+      const b = uWaveB.element(i) as unknown as Node<'vec4'>;
+      const lod = float(1.0).sub(smoothstep(b.z.mul(0.16), b.z.mul(0.4), aSpacing));
+      const th = a.z.mul(dot(a.xy, p)).sub(a.w.mul(uTime)).add(b.w);
+      const w = att.mul(lod);
+      disp.x.addAssign(b.y.mul(w).mul(a.x).mul(cos(th)));
+      disp.z.addAssign(b.y.mul(w).mul(a.y).mul(cos(th)));
+      disp.y.addAssign(b.x.mul(w).mul(sin(th)));
+    });
+    const u = surfPhase(p, sd);
+    disp.y.addAssign(
+      float(0.06).mul(uWaveH).mul(surfEnv(sd)).mul(surfShape(u).sub(0.3)).mul(float(1.0).sub(smoothstep(0.5, 1.5, aSpacing))),
+    );
+    return vec3(p.x.add(disp.x), uWaterY.add(disp.y), p.y.add(disp.z));
+  })();
+
+  const vP0 = varying(positionLocal.xz.add(uGridOrigin), 'vOceanP0');
+  const vWorld = varying(displaced, 'vOceanWorld');
+  const vHeight = varying(displaced.y.sub(uWaterY), 'vOceanHeight');
+  const vReflCoord = varying(uReflMatrix.mul(vec4(displaced, 1.0)), 'vOceanRefl');
+
+  const waterFrag = Fn(() => {
+    const t = uTime;
+    const p = vP0;
+    const toCam = cameraPosition.sub(vWorld);
+    const dist = length(toCam);
+    const V = toCam.div(max(dist, 1e-4));
+    const depthRaw = depthAt(p);
+    const depth = max(depthRaw, 0.0);
+    const sd = shoreAt(p);
+    const att = waveAtten(depth);
+
+    const fw = fwidth(p);
+    const foot = max(max(fw.x, fw.y), 1e-4);
+    const sx = float(0.0).toVar();
+    const sz = float(0.0).toVar();
+    const sxz = float(0.0).toVar();
+    const gx = float(0.0).toVar();
+    const gz = float(0.0).toVar();
+    const lost = float(0.0).toVar();
+
+    Loop(WAVE_COUNT, ({ i }) => {
+      const a = uWaveA.element(i) as unknown as Node<'vec4'>;
+      const b = uWaveB.element(i) as unknown as Node<'vec4'>;
+      const lod = float(1.0).sub(smoothstep(b.z.mul(0.09), b.z.mul(0.3), foot));
+      const th = a.z.mul(dot(a.xy, p)).sub(a.w.mul(t)).add(b.w);
+      const s = sin(th);
+      const c = cos(th);
+      const kA = a.z.mul(b.x).mul(att);
+      const kH = a.z.mul(b.y).mul(att).mul(s).mul(lod);
+      gx.addAssign(a.x.mul(kA).mul(c).mul(lod));
+      gz.addAssign(a.y.mul(kA).mul(c).mul(lod));
+      sx.addAssign(a.x.mul(a.x).mul(kH));
+      sz.addAssign(a.y.mul(a.y).mul(kH));
+      sxz.addAssign(a.x.mul(a.y).mul(kH));
+      lost.addAssign(float(1.0).sub(lod).mul(kA).mul(kA).mul(0.5));
+    });
+
+    // Shore breakers slope.
+    const u = surfPhase(p, sd);
+    const env = surfEnv(sd);
+    const E = float(0.25);
+    const sg = vec2(
+      shoreAt(p.add(vec2(E, 0.0))).sub(shoreAt(p.sub(vec2(E, 0.0)))),
+      shoreAt(p.add(vec2(0.0, E))).sub(shoreAt(p.sub(vec2(0.0, E)))),
+    ).div(E.mul(2.0));
+    const dS = surfShape(fract(u.add(0.01))).sub(surfShape(fract(u.sub(0.01)))).div(0.02);
+    const surfSlope = sg.mul(float(0.06).mul(uWaveH).mul(env).mul(clamp(dS, -6.0, 6.0)).mul(0.75).mul(float(1.0).sub(smoothstep(0.03, 0.12, foot))));
+    gx.addAssign(surfSlope.x);
+    gz.addAssign(surfSlope.y);
+
+    const Tx = vec3(float(1.0).sub(sx), gx, sxz.negate());
+    const Tz = vec3(sxz.negate(), gz, float(1.0).sub(sz));
+    const Ng = normalize(cross(Tz, Tx));
+    const J = float(1.0).sub(sx).mul(float(1.0).sub(sz)).sub(sxz.mul(sxz));
+
+    // Three scrolling detail normal layers + Toksvig roughness.
+    const w = uWind;
+    const wq = vec2(w.y.negate(), w.x);
+    const n1 = normalMapNode.sample(p.mul(0.12).add(w.mul(t.mul(0.014)))).xyz.mul(2.0).sub(1.0);
+    const n2 = normalMapNode.sample(vec2(dot(p, w), dot(p, wq)).mul(0.31).add(vec2(t.mul(0.024), 0.37))).xyz.mul(2.0).sub(1.0);
+    const n3 = normalMapNode.sample(p.mul(0.83).add(vec2(t.mul(-0.034), t.mul(0.021)))).xyz.mul(2.0).sub(1.0);
+    const wd = mix(0.35, 1.0, att);
+    const s1 = n1.xy.div(max(n1.z, 0.2));
+    const s2r = n2.xy.div(max(n2.z, 0.2));
+    const s2 = w.mul(s2r.x).add(wq.mul(s2r.y));
+    const s3 = n3.xy.div(max(n3.z, 0.2));
+    const ds = s1.mul(0.42).add(s2.mul(0.3)).add(s3.mul(0.2)).mul(wd);
+    const N = normalize(vec3(Ng.x.div(max(Ng.y, 0.1)).add(ds.x), 1.0, Ng.z.div(max(Ng.y, 0.1)).add(ds.y))).toVar();
+
+    const toksvig = (n: Node<'vec3'>) => {
+      const l = clamp(length(n), 0.05, 1.0);
+      return float(1.0).sub(l).div(l);
+    };
+    const variance = toksvig(n1).mul(0.18).add(toksvig(n2).mul(0.09)).add(toksvig(n3).mul(0.04)).mul(wd).mul(wd).add(lost);
+    const a2 = clamp(float(0.0016).add(variance.mul(2.0)), 0.0016, 0.3);
+
+    const NdVRaw = dot(N, V).toVar();
+    If(NdVRaw.lessThan(0.03), () => {
+      N.assign(normalize(N.add(V.mul(float(0.03).sub(NdVRaw)))));
+      NdVRaw.assign(dot(N, V));
+    });
+    const NdV = clamp(NdVRaw, 0.03, 1.0);
+    const F = float(0.02).add(pow(float(1.0).sub(NdV), 5.0).mul(0.98));
+
+    const L = normalize(uSunDir);
+    const sunUp = smoothstep(-0.02, 0.1, L.y);
+
+    // Reflection: planar (distorted by slope) or analytic sky.
+    const R = reflect(V.negate(), N);
+    const skyRefl = mix(uHorizon.mul(1.05), uZenith, smoothstep(0.0, 0.6, max(R.y, 0.0)));
+    const ruv = clamp(
+      vReflCoord.xy.div(max(vReflCoord.w, 1e-4)).add(N.xz.sub(Ng.xz.mul(0.5)).mul(float(0.05).div(float(1.0).add(dist.mul(0.008))))),
+      vec2(0.002), vec2(0.998),
+    );
+    const refl = select(uReflOn.greaterThan(0.5), reflTexNode.sample(ruv).rgb, skyRefl);
+
+    // GGX sun specular.
+    const H = normalize(L.add(V));
+    const NdL = max(dot(N, L), 0.0);
+    const NdH = max(dot(N, H), 0.0);
+    const VdH = max(dot(V, H), 0.0);
+    const dd = NdH.mul(NdH).mul(a2.sub(1.0)).add(1.0);
+    const D = a2.div(float(3.14159).mul(dd).mul(dd));
+    const vis = float(0.5).div(
+      NdL.mul(sqrt(NdV.mul(NdV).mul(float(1.0).sub(a2)).add(a2)))
+        .add(NdV.mul(sqrt(NdL.mul(NdL).mul(float(1.0).sub(a2)).add(a2))))
+        .add(1e-4),
+    );
+    const Fs = float(0.02).add(pow(float(1.0).sub(VdH), 5.0).mul(0.98));
+    const spec = min(uSunColor.mul(D).mul(vis).mul(Fs).mul(NdL).mul(sunUp), vec3(40.0));
+
+    // In-scattered water body + subsurface wave-crest glow.
+    const sunIrr = uSunColor.mul(max(L.y, 0.0)).mul(0.3183);
+    const ambient = mix(uZenith, uHorizon, 0.4).mul(0.9);
+    const sunFacing = clamp(dot(N, L).div(max(L.y, 0.2)), 0.0, 2.0);
+    const light = sunIrr.mul(float(0.35).add(sunFacing.mul(0.65))).add(ambient.mul(float(0.7).add(N.y.mul(0.3))));
+    const deepAlb = mix(lin(vec3(0.12, 0.62, 0.6)).mul(1.1), lin(vec3(0.035, 0.22, 0.36)).mul(1.2), smoothstep(0.4, 3.0, depth));
+    const crest = clamp(vHeight.div(max(uWavePeak, 1e-4)), 0.0, 1.0);
+    const back = pow(clamp(dot(V.negate(), L).mul(0.5).add(0.5), 0.0, 1.0), 2.0);
+    const scatter = deepAlb.mul(light).add(
+      lin(vec3(0.2, 0.8, 0.65)).mul(uSunColor).mul(crest).mul(crest).mul(float(0.03).add(back.mul(0.12))).mul(sunUp).mul(att),
+    );
+
+    // Beer-Lambert absorption + seabed caustics.
+    const Tr = refract(V.negate(), N, 0.75);
+    const cosT = max(Tr.y.negate(), 0.3);
+    const Tv = exp(uAbsorb.negate().mul(depth.add(0.3)).div(cosT)).mul(float(1.0).sub(smoothstep(1.2, 2.8, depth).mul(0.85)));
+    const bedP = p.add(Tr.xz.div(cosT).mul(depth));
+    const cauA = foamTexNode.sample(bedP.mul(0.31).add(vec2(t.mul(0.031), t.mul(0.017)))).b;
+    const cauB = foamTexNode.sample(vec2(bedP.y, bedP.x.negate()).mul(0.26).add(vec2(t.mul(-0.022), t.mul(0.029))).add(0.41)).b;
+    const cau = cauA.mul(cauB).mul(2.2).add(cauA.add(cauB).mul(0.12)).mul(exp(uAbsorb.y.negate().mul(depth).mul(2.0))).mul(smoothstep(0.02, 0.3, depth)).mul(sunUp);
+
+    const Tm = dot(Tv, vec3(0.25, 0.45, 0.3));
+    const cover = float(1.0).sub(Tm);
+    const col = scatter.mul(float(1.0).sub(Tv)).mul(float(1.0).sub(F)).add(refl.mul(F)).add(spec).add(sunIrr.mul(cau).mul(0.12).mul(Tm)).toVar();
+    const alpha = clamp(cover.mul(float(1.0).sub(F)).add(F), 0.0, 1.0).toVar();
+
+    // Shore foam, breaker lines, Jacobian whitecaps.
+    const drift = w.mul(t.mul(0.03));
+    const fn = foamTexNode.sample(p.mul(0.05).add(vec2(t.mul(0.004), 0.0))).g;
+    const lace = foamTexNode.sample(p.mul(0.36).add(drift)).r;
+    const lace2 = foamTexNode.sample(p.mul(0.93).sub(drift.mul(1.7)).add(0.3)).r;
+    const bub = foamTexNode.sample(p.mul(1.9).add(drift.mul(0.5))).a;
+    const pat = clamp(lace.mul(0.5).add(lace2.mul(0.35)).add(bub.mul(0.3)), 0.0, 1.0);
+    const arrive = smoothstep(0.75, 1.0, surfPhase(p, float(0.06)));
+    const cw = float(1.0).sub(smoothstep(0.02, float(0.3).add(fn.mul(0.45)).add(arrive.mul(0.35)), sd));
+    const sf = select(u.greaterThan(0.92), pow(smoothstep(0.92, 1.0, u), 1.5), exp(u.mul(-5.0)));
+    const brk = smoothstep(0.2, 0.6, foamTexNode.sample(p.mul(0.06).add(vec2(0.0, t.mul(0.005)))).g.add(float(1.0).sub(smoothstep(0.5, 1.6, sd)).mul(0.45)));
+    const cs = sf.mul(env).mul(brk);
+    const cj = smoothstep(0.64, 0.4, J).mul(0.9).mul(min(uChop, 1.5)).mul(smoothstep(1.5, 3.0, depth));
+    const res = float(1.0).sub(smoothstep(0.3, float(2.2).add(fn.mul(0.8)), sd)).mul(smoothstep(0.35, 0.75, fn)).mul(0.55);
+    const cov = min(clamp(max(max(cw, cs), res).add(cj), 0.0, 1.0).mul(uFoamAmt), 1.0);
+    const foam = smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.28), pat).mul(smoothstep(0.0, 0.12, cov)).mul(float(1.0).sub(smoothstep(0.08, 0.3, foot).mul(0.5)));
+    const foamCol = vec3(0.9, 0.94, 0.95).mul(sunIrr.mul(float(0.55).add(sunFacing.mul(0.45))).add(ambient));
+    col.assign(mix(col, foamCol, foam));
+    alpha.assign(mix(alpha, 1.0, foam));
+
+    return vec4(col, alpha);
+  })();
+
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = true;
+  mat.fog = true;
+  mat.positionNode = displaced;
+  mat.colorNode = waterFrag.rgb;
+  mat.opacityNode = waterFrag.a;
 
   const geo = makeOceanGeometry();
   const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'ocean';
   mesh.renderOrder = 1;
   mesh.frustumCulled = false;
 
@@ -461,7 +404,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       shoreTex.magFilter = shoreTex.minFilter = THREE.LinearFilter;
       shoreTex.wrapS = shoreTex.wrapT = THREE.ClampToEdgeWrapping;
       shoreTex.generateMipmaps = false;
-      extra.uShoreTex.value = shoreTex;
+      shoreTexNode.value = shoreTex;
     }
     const stride = img.data.length / (w * w);
     for (let i = 0; i < w * w; i++) surfF[i] = THREE.DataUtils.fromHalfFloat(img.data[i * stride]);
@@ -470,15 +413,15 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     shoreTex.needsUpdate = true;
   }
 
-  // Per draw: follow the camera, refresh the shore field, grab the opaque scene for refraction.
   const camPos = new THREE.Vector3();
   const fwd = new THREE.Vector3();
-  let refrAllowed = true;
-  mesh.onBeforeRender = (renderer, _scene, camera) => {
+
+  function updateCamera(camera: THREE.Camera): void {
     const src = hf.uHeightTex.value;
     if (src !== shoreSrc || src.version !== shoreVersion) {
       shoreSrc = src;
       shoreVersion = src.version;
+      heightTexNode.value = src;
       rebuildShore();
     }
     camPos.setFromMatrixPosition(camera.matrixWorld);
@@ -495,25 +438,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       fx = camPos.x + (fwd.x / l) * reach * 0.5;
       fz = camPos.z + (fwd.z / l) * reach * 0.5;
     }
-    extra.uGridOrigin.value.set(Math.round(fx / GRID_S0) * GRID_S0, Math.round(fz / GRID_S0) * GRID_S0);
-
-    const rt = renderer.getRenderTarget();
-    const tex = rt?.texture;
-    if (refrAllowed && rt && tex && rt.samples === 0 && tex.format === THREE.RGBAFormat && !(rt as THREE.WebGLCubeRenderTarget).isWebGLCubeRenderTarget) {
-      if (!refrTex || refrTex.image.width !== rt.width || refrTex.image.height !== rt.height || refrTex.type !== tex.type) {
-        refrTex?.dispose();
-        refrTex = new THREE.FramebufferTexture(rt.width, rt.height);
-        refrTex.type = tex.type;
-        refrTex.minFilter = refrTex.magFilter = THREE.LinearFilter;
-        extra.uRefrTex.value = refrTex;
-      }
-      renderer.copyFramebufferToTexture(refrTex);
-      extra.uRefrOn.value = 1;
-      extra.uInvRes.value.set(1 / rt.width, 1 / rt.height);
-    } else {
-      extra.uRefrOn.value = 0;
-    }
-  };
+    uGridOrigin.value.set(Math.round(fx / GRID_S0) * GRID_S0, Math.round(fz / GRID_S0) * GRID_S0);
+  }
 
   let reflections = true;
   let reflScale = 0.5;
@@ -533,12 +459,12 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     reflRT.setSize(Math.max(1, Math.floor(bufW * reflScale)), Math.max(1, Math.floor(bufH * reflScale)));
   }
 
-  function renderReflection(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  function renderReflection(renderer: WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     if (!reflections) return;
     camera.updateMatrixWorld();
     camPos.setFromMatrixPosition(camera.matrixWorld);
     if (camPos.y <= waterY + 0.05) return;
-    // Mirror the camera in the plane y = waterY.
+
     rot.extractRotation(camera.matrixWorld);
     lookAt.set(0, 0, -1).applyMatrix4(rot).add(camPos);
     reflCam.position.set(camPos.x, 2 * waterY - camPos.y, camPos.z);
@@ -553,10 +479,10 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     reflCam.projectionMatrix.elements[8] *= -1;
     reflCam.projectionMatrix.elements[12] *= -1;
 
-    reflMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-    reflMatrix.multiply(reflCam.projectionMatrix).multiply(reflCam.matrixWorldInverse);
+    uReflMatrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    uReflMatrix.value.multiply(reflCam.projectionMatrix).multiply(reflCam.matrixWorldInverse);
 
-    // Oblique near plane at the water surface (Lengyel), a little below it to hide seams at the waterline.
+    // Oblique near plane at the water surface (Lengyel).
     plane.setFromNormalAndCoplanarPoint(planeN, lookAt.set(0, waterY - 0.08, 0));
     plane.applyMatrix4(reflCam.matrixWorldInverse);
     clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
@@ -569,7 +495,6 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     pm[14] = clip.w;
     reflCam.projectionMatrixInverse.copy(reflCam.projectionMatrix).invert();
 
-    // Skip small objects (grass, walkers, props) in the reflection.
     hidden.length = 0;
     for (const o of scene.children) {
       if (!o.visible || !o.name) continue;
@@ -582,8 +507,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       }
     }
     const prevTarget = renderer.getRenderTarget();
-    const prevShadow = renderer.shadowMap.autoUpdate;
-    renderer.shadowMap.autoUpdate = false;
+    const prevShadows = renderer.shadowMap.enabled;
+    renderer.shadowMap.enabled = false;
     mesh.visible = false;
     renderer.setRenderTarget(reflRT);
     renderer.clear();
@@ -592,12 +517,12 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     for (const o of hidden) o.visible = true;
     hidden.length = 0;
     renderer.setRenderTarget(prevTarget);
-    renderer.shadowMap.autoUpdate = prevShadow;
+    renderer.shadowMap.enabled = prevShadows;
   }
 
   function applySettings(s: OceanSettings): void {
     reflections = s.reflections;
-    extra.uReflOn.value = s.reflections ? 1 : 0;
+    uReflOn.value = s.reflections ? 1 : 0;
     const scale = THREE.MathUtils.clamp(s.reflectionScale, 0.25, 1);
     if (scale !== reflScale) {
       reflScale = scale;
@@ -606,13 +531,12 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const height = THREE.MathUtils.clamp(s.waveHeight, 0, 2);
     const chop = THREE.MathUtils.clamp(s.waveChoppiness, 0, 2);
     spectrum = makeSpectrum(spectrum, windAngle, height, chop);
-    extra.uWavePeak.value = spectrum.peak;
-    extra.uWaveH.value = height;
-    extra.uChop.value = chop;
-    // Clarity 1 = very clear (long visibility), 0 = murky. Red absorbs fastest: turquoise shallows, teal deep.
+    uWavePeak.value = spectrum.peak;
+    uWaveH.value = height;
+    uChop.value = chop;
     const murk = THREE.MathUtils.lerp(2.0, 0.6, THREE.MathUtils.clamp(s.waterClarity, 0, 1));
-    extra.uAbsorb.value.set(2.2, 0.42, 0.3).multiplyScalar(murk);
-    extra.uFoamAmt.value = THREE.MathUtils.clamp(s.foam, 0, 2);
+    uAbsorb.value.set(2.2, 0.42, 0.3).multiplyScalar(murk);
+    uFoamAmt.value = THREE.MathUtils.clamp(s.foam, 0, 2);
   }
   applySettings({ reflections: true, reflectionScale: 0.5, waveHeight: 1, waveChoppiness: 1, waterClarity: 0.7, foam: 1 });
 
@@ -623,10 +547,11 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     setMapSize(size) {
       uniforms.uSize.value = size;
     },
+    updateCamera,
     renderReflection,
     setReflections(on) {
       reflections = on;
-      extra.uReflOn.value = on ? 1 : 0;
+      uReflOn.value = on ? 1 : 0;
     },
     setSize(w, h) {
       bufW = w;
@@ -641,8 +566,6 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       foamTex.dispose();
       shoreTex.dispose();
       reflRT.dispose();
-      refrTex?.dispose();
-      refrAllowed = false;
     },
   };
 }

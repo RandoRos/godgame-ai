@@ -1,19 +1,23 @@
 import * as THREE from 'three';
+import { CSMShadowNode } from 'three/examples/jsm/csm/CSMShadowNode.js';
 
 /**
- * Sun, sky bounce light and a shadow camera fitted tightly around the map every frame, so the
- * 4096 shadow map spends all its texels on the island (~45 texels per tile at 64 tiles).
+ * Sun, sky bounce light, and 3-cascade Cascaded Shadow Maps (`CSMShadowNode`) for WebGPU/TSL.
+ * Cascades automatically snap to texels and scale cleanly from 64x64 islands up to 256x256 worlds
+ * without losing near-field crispness on villagers and roofs.
  * Drifting cloud shadows live in the post pipeline (postPipeline.ts).
  */
 export interface SunRig {
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
-  /** Map bounds the shadow camera must cover. */
+  /** Map bounds the shadow cascades cover. */
   setBounds(size: number, minY: number, maxY: number): void;
-  /** Per frame: colour/intensity from elevation, refit the shadow camera. */
+  /** Call after camera aspect/FOV changes so CSM cascade frustums stay aligned. */
+  updateFrustums(): void;
+  /** Per frame: colour/intensity from elevation. */
   update(): void;
   setShadowQuality(q: 'low' | 'high'): void;
-  /** Shadow map resolution; softer filter radius at lower sizes. Rebuilds the map on change. */
+  /** Shadow map resolution; maps global setting to per-cascade map size. */
   setShadowMapSize(size: number): void;
   dispose(): void;
 }
@@ -28,6 +32,13 @@ function smooth(a: number, b: number, v: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Per-cascade shadow map size: 3 cascades at 2048px beats a single 4096px map on near detail. */
+function cascadeSizeFor(settingSize: number): number {
+  if (settingSize >= 4096) return 2048;
+  if (settingSize >= 2048) return 1024;
+  return 512;
+}
+
 export function createSunRig(scene: THREE.Scene): SunRig {
   // Sky-coloured fill from above, warm grass/earth bounce from below. Kept low: the PMREM
   // environment already provides most ambient light.
@@ -36,61 +47,44 @@ export function createSunRig(scene: THREE.Scene): SunRig {
 
   const sun = new THREE.DirectionalLight(SUN_MID, SUN_INTENSITY);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
-  sun.shadow.bias = -0.00025;
-  sun.shadow.normalBias = 0.025;
-  sun.shadow.radius = 2.5;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0002;
+  sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 2.0;
+
+  const csm = new CSMShadowNode(sun, {
+    cascades: 3,
+    maxFar: 180,
+    mode: 'practical',
+    lightMargin: 60,
+  });
+  csm.fade = true;
+  sun.shadow.shadowNode = csm;
+
   scene.add(sun);
   scene.add(sun.target);
 
-  let size = 64, minY = -4, maxY = 12;
-
-  const corner = new THREE.Vector3();
-  const lightView = new THREE.Matrix4();
   const dir = new THREE.Vector3();
   const tmpC = new THREE.Color();
-
-  function fitShadow(): void {
-    const cam = sun.shadow.camera;
-    // Same transform the renderer uses: camera at the light, looking at the target.
-    cam.position.setFromMatrixPosition(sun.matrixWorld);
-    cam.lookAt(sun.target.position);
-    cam.updateMatrixWorld();
-    lightView.copy(cam.matrixWorldInverse);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    const top = maxY + 2;
-    const m = 1; // margin in world units
-    for (let i = 0; i < 8; i++) {
-      corner.set(i & 1 ? size + m : -m, i & 2 ? top : minY - 0.5, i & 4 ? size + m : -m).applyMatrix4(lightView);
-      x0 = Math.min(x0, corner.x); x1 = Math.max(x1, corner.x);
-      y0 = Math.min(y0, corner.y); y1 = Math.max(y1, corner.y);
-      z0 = Math.min(z0, corner.z); z1 = Math.max(z1, corner.z);
-    }
-    // Snap ortho bounds to shadow-map texels so edges don't shimmer when height bounds shift.
-    const texW = (x1 - x0) / Math.max(1, sun.shadow.mapSize.x);
-    const texH = (y1 - y0) / Math.max(1, sun.shadow.mapSize.y);
-    if (texW > 0 && texH > 0) {
-      x0 = Math.floor(x0 / texW) * texW;
-      x1 = Math.ceil(x1 / texW) * texW;
-      y0 = Math.floor(y0 / texH) * texH;
-      y1 = Math.ceil(y1 / texH) * texH;
-    }
-    cam.left = x0; cam.right = x1; cam.bottom = y0; cam.top = y1;
-    cam.near = -z1 - 1; cam.far = -z0 + 1;
-    cam.updateProjectionMatrix();
-  }
 
   return {
     sun,
     hemi,
-    setBounds(s, lo, hi) {
-      size = s; minY = lo; maxY = hi;
+    setBounds(s, _lo, _hi) {
+      const targetFar = Math.max(160, s * 2.8);
+      if (Math.abs(csm.maxFar - targetFar) > 1) {
+        csm.maxFar = targetFar;
+        if (csm.mainFrustum) csm.updateFrustums();
+      }
       if (sun.target.position.x !== s / 2) {
         // Keep the caller's sun direction, recentred on the map.
         dir.copy(sun.position).sub(sun.target.position);
         sun.target.position.set(s / 2, 0, s / 2);
         sun.position.copy(sun.target.position).add(dir);
       }
+    },
+    updateFrustums() {
+      if (csm.mainFrustum) csm.updateFrustums();
     },
     update() {
       sun.updateMatrixWorld();
@@ -102,19 +96,28 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       sun.color.copy(tmpC.lerp(SUN_HIGH, smooth(0.45, 0.9, e)));
       sun.intensity = SUN_INTENSITY * smooth(-0.02, 0.18, e);
       hemi.intensity = 0.2 + 0.2 * smooth(0.0, 0.6, e);
-      fitShadow();
     },
     setShadowQuality(q) {
       this.setShadowMapSize(q === 'high' ? 4096 : 2048);
     },
     setShadowMapSize(s) {
-      if (sun.shadow.mapSize.x === s) return;
-      sun.shadow.mapSize.set(s, s);
-      sun.shadow.radius = s >= 4096 ? 2.5 : s >= 2048 ? 1.5 : 1;
+      const cs = cascadeSizeFor(s);
+      if (sun.shadow.mapSize.x === cs) return;
+      const rad = cs >= 2048 ? 2.0 : cs >= 1024 ? 1.5 : 1.0;
+      sun.shadow.mapSize.set(cs, cs);
+      sun.shadow.radius = rad;
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
+      for (const l of csm.lights) {
+        if (!l.shadow) continue;
+        l.shadow.mapSize.set(cs, cs);
+        l.shadow.radius = rad;
+        l.shadow.map?.dispose();
+        l.shadow.map = null;
+      }
     },
     dispose() {
+      csm.dispose();
       sun.shadow.map?.dispose();
     },
   };

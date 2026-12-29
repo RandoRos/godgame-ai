@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { NodeMaterial } from 'three/webgpu';
 import { makeHouseGeometries, makeHouseLodGeometries, makeWalkerGeometry } from '../src/render/models';
 import { createPropsLayer } from '../src/render/props';
 import { makeEntityMaterial } from '../src/render/propsKit';
+import { makeTerrainSurfaceMaterial } from '../src/render/terrainLook';
+import { createTerrainTextures } from '../src/render/texturesTerrain';
+import { createCloudLayer } from '../src/render/envClouds';
+import { createOcean } from '../src/render/ocean';
+import { createHeightField, HF_RES } from '../src/render/heightField';
+import { createSunRig } from '../src/render/envLight';
+import { createVegetationLayer } from '../src/render/vegetation';
 
 const triCount = (g: THREE.BufferGeometry): number =>
   (g.index ? g.index.count : g.getAttribute('position').count) / 3;
 
-describe('render geometry welding, house LODs, and BatchedMesh props', () => {
+describe('render geometry welding, house LODs, BatchedMesh props, and TSL NodeMaterials', () => {
   it('welds procedural house and walker geometries into indexed buffers', () => {
     for (const tribe of [0, 1] as const) {
       const hi = makeHouseGeometries(tribe);
@@ -43,11 +51,61 @@ describe('render geometry welding, house LODs, and BatchedMesh props', () => {
 
   it('packs all 11 static prop kinds into 3 BatchedMesh buckets without attribute mismatches', () => {
     const scene = new THREE.Scene();
-    const mat = makeEntityMaterial(false);
-    const props = createPropsLayer(scene, mat);
+    const batchMat = makeEntityMaterial('batched');
+    const instMat = makeEntityMaterial('instanced');
+    const props = createPropsLayer(scene, batchMat, instMat);
     const batches = scene.children.filter((o) => (o as THREE.BatchedMesh).isBatchedMesh);
     expect(batches.map((b) => b.name).sort()).toEqual(['props-field', 'props-small', 'props-tall']);
     props.dispose();
-    mat.dispose();
+    batchMat.dispose();
+    instMat.dispose();
+  });
+
+  it('builds every custom render layer with WebGPU-native TSL NodeMaterials and CSMShadowNode', () => {
+    const scene = new THREE.Scene();
+
+    // Entity materials (instanced, batched, walker)
+    for (const mode of ['instanced', 'batched', 'walker'] as const) {
+      const m = makeEntityMaterial(mode);
+      expect(m).toBeInstanceOf(NodeMaterial);
+      expect(m.colorNode).not.toBeNull();
+      m.dispose();
+    }
+
+    // Terrain splat material
+    const tex = createTerrainTextures();
+    const settle = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    const tMat = makeTerrainSurfaceMaterial(
+      { uSettle: { value: settle }, uSize: { value: 64 }, uWaterY: { value: 0.2 } },
+      tex,
+    );
+    expect(tMat).toBeInstanceOf(NodeMaterial);
+    expect(tMat.colorNode).not.toBeNull();
+    expect(tMat.normalNode).not.toBeNull();
+    tMat.dispose();
+    settle.dispose();
+    tex.dispose();
+
+    // Clouds & Ocean
+    const clouds = createCloudLayer();
+    expect(clouds.mesh.material).toBeInstanceOf(NodeMaterial);
+    clouds.dispose();
+
+    const hf = createHeightField(0.2);
+    const ocean = createOcean(
+      { uHeightTex: { value: hf.texture }, uHf: { value: new THREE.Vector2(HF_RES, 1) }, uWaterY: { value: 0.2 } },
+      0.2,
+    );
+    expect(ocean.mesh.material).toBeInstanceOf(NodeMaterial);
+    ocean.dispose();
+    hf.dispose();
+
+    // Vegetation & CSM SunRig
+    const veg = createVegetationLayer(scene);
+    const rig = createSunRig(scene);
+    expect(rig.sun.shadow.shadowNode).not.toBeNull();
+
+    rig.dispose();
+    veg.dispose();
   });
 });

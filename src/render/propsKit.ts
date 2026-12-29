@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
+import type { Node } from 'three/webgpu';
+import {
+  Fn, attribute, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep, min, sin, cos,
+  length, fwidth, select, If, positionLocal, normalLocal, instanceColor, batchColor, bumpMap,
+} from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
@@ -14,8 +20,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
  * - aPat    2D pattern coordinates in world-sized units (from the part's local geometry)
  * - aSwing  walkers only: [swing sign, pivot height] for the vertex-shader walk cycle
  *
- * Materials are MeshStandardMaterial with onBeforeCompile, so standard lighting, shadows, fog and
- * IBL apply. Everything is instanced per tier: one draw call per tier (plus shadow pass).
+ * Materials are TSL `MeshStandardNodeMaterial`s (WebGPU + WebGL2 fallback), so standard lighting,
+ * shadows, fog and IBL apply. Everything is instanced per tier: one draw call per tier (plus shadow pass).
  */
 
 export const MAT = {
@@ -448,234 +454,193 @@ export function timberFrame(k: Kit, cx: number, cz: number, ry: number, faceZ: n
 // Entity material
 // ---------------------------------------------------------------------------------------------
 
-const ENTITY_PARS_VERT = /* glsl */ `
-  attribute float aMat;
-  attribute float aTribe;
-  attribute vec2 aPat;
-  attribute vec2 aSwing;
-  varying float vMat;
-  varying vec2 vPat;
-  #ifdef WALKER
-    attribute vec2 aWalk; // per instance: phase, amount
-  #endif
-`;
+const eHash = Fn(([p]: [Node<'vec2'>]) => {
+  const p3 = fract(vec3(p.x, p.y, p.x).mul(0.1031)).toVar();
+  p3.addAssign(dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33)));
+  return fract(p3.x.add(p3.y).mul(p3.z));
+});
 
-const ENTITY_PARS_FRAG = /* glsl */ `
-  varying float vMat;
-  varying vec2 vPat;
-  float eHash(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-  }
-  float eNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(eHash(i), eHash(i + vec2(1.0, 0.0)), u.x),
-               mix(eHash(i + vec2(0.0, 1.0)), eHash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-  // Screen-space bump from a scalar height (same idea as three's perturbNormalArb).
-  vec3 eBump(vec3 pos, vec3 n, float h) {
-    vec3 sx = dFdx(pos), sy = dFdy(pos);
-    vec3 r1 = cross(sy, n), r2 = cross(n, sx);
-    float det = dot(sx, r1);
-    vec2 dh = vec2(dFdx(h), dFdy(h));
-    vec3 g = sign(det) * (dh.x * r1 + dh.y * r2);
-    return normalize(abs(det) * n - g);
-  }
-`;
-
-/**
- * Procedural surface detail per material id. Writes albedo multiplier, height (world units),
- * roughness, metalness and emissive. `fade` (0..1) reduces detail where it would alias.
- */
-const ENTITY_SURFACE_FRAG = /* glsl */ `
-  float eH = 0.0;
-  float eRough = 0.85;
-  float eMetal = 0.0;
-  vec3 eEmit = vec3(0.0);
-  {
-    int m = int(vMat + 0.5);
-    vec2 p = vPat;
-    float fw = length(fwidth(p));
-    float fade = 1.0 - smoothstep(0.004, 0.03, fw);
-    float shade = 1.0;
-    if (m == 2 || m == 12) {
-      // Stone courses (12 = cobbles: smaller, squarer). Irregular course heights, chipped edges,
-      // per-stone value/hue shifts and dark mortar crevices.
-      float rh = m == 2 ? 0.046 : 0.03;
-      float bw = m == 2 ? 0.075 : 0.035;
-      float row = floor(p.y / rh);
-      float bx = p.x / (bw * (0.8 + 0.4 * eHash(vec2(row, 7.7)))) + row * 0.5 + eHash(vec2(row, 3.1)) * 0.4;
-      float cell = floor(bx);
-      vec2 f = vec2(fract(bx) * bw, fract(p.y / rh) * rh);
-      float chip = (eNoise(p * 90.0) - 0.5) * 0.006;
-      float e = min(min(f.x, bw - f.x), min(f.y, rh - f.y)) + chip;
-      float mortar = 1.0 - smoothstep(0.001, 0.0055, e);
-      float rnd = eHash(vec2(cell, row));
-      float pit = eNoise(p * 160.0);
-      float dome = smoothstep(0.0, 0.014, e);
-      eH = ((1.0 - mortar) * (0.45 + 0.35 * dome + 0.2 * rnd) + pit * 0.15) * 0.0045;
-      shade = mix(0.74 + 0.42 * rnd + 0.1 * pit, 0.42, mortar);
-      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 1.0, 0.9), eHash(vec2(row, cell * 1.7)) * fade);
-      // Weathering streaks and lichen blotches.
-      float stain = eNoise(vec2(p.x * 14.0, p.y * 3.0));
-      shade *= 0.88 + 0.16 * stain;
-      eRough = 0.9;
-    } else if (m == 3 || m == 11) {
-      // Shingles / clay tiles in staggered rows; aPat.y runs down-slope (cones: up the roof).
-      float rh = m == 3 ? 0.028 : 0.034;
-      float cw = m == 3 ? 0.036 : 0.03;
-      float row = floor(p.y / rh);
-      float fy = fract(p.y / rh);
-      float cx = p.x / cw + row * 0.5;
-      float cell = floor(cx);
-      float fx = fract(cx);
-      float rnd = eHash(vec2(cell, row));
-      float edgeX = smoothstep(0.0, 0.08, fx) * smoothstep(1.0, 0.92, fx);
-      float ridge = m == 11 ? 0.6 + 0.4 * sin(fx * 3.14159) : 1.0;
-      eH = (fy * 0.7 + 0.3) * edgeX * ridge * 0.004;
-      shade = (0.7 + 0.45 * rnd) * mix(0.55, 1.0, smoothstep(0.0, 0.25, fy)) * mix(0.75, 1.0, edgeX);
-      eRough = m == 3 ? 0.75 : 0.65;
-    } else if (m == 4) {
-      // Thatch: clumped straw bundles running down the roof in layered courses, with weathered patches.
-      float clump = eNoise(vec2(p.x * 70.0, p.y * 5.0));
-      float streak = eNoise(vec2(p.x * 260.0, p.y * 14.0));
-      float course = fract(p.y / 0.06 + clump * 0.25);
-      float lip = smoothstep(0.0, 0.18, course);
-      float weather = eNoise(p * 9.0);
-      eH = (clump * 0.45 + streak * 0.35 + course * 0.5) * 0.005;
-      shade = (0.62 + 0.3 * clump + 0.25 * streak) * mix(0.55, 1.0, lip);
-      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.74, 0.7), smoothstep(0.45, 0.8, weather) * fade);
-      eRough = 0.95;
-    } else if (m == 10) {
-      // Vertical planks.
-      float px = p.x / 0.028;
-      float cell = floor(px);
-      float fx = fract(px);
-      float seam = 1.0 - smoothstep(0.0, 0.1, min(fx, 1.0 - fx));
-      float grain = eNoise(vec2(p.x * 300.0, p.y * 20.0 + cell * 7.0));
-      eH = (1.0 - seam) * 0.0025 + grain * 0.0006;
-      shade = (0.8 + 0.3 * eHash(vec2(cell, 1.7))) * mix(1.0, 0.5, seam) * (0.9 + 0.2 * grain);
-      eRough = 0.8;
-    } else if (m == 1) {
-      float grain = eNoise(vec2(p.x * 25.0, p.y * 240.0)) * 0.5 + eNoise(vec2(p.x * 240.0, p.y * 25.0)) * 0.5;
-      eH = grain * 0.0008;
-      shade = 0.85 + 0.3 * grain;
-      eRough = 0.75;
-    } else if (m == 0) {
-      // Lime plaster: soft blotches and fine trowel grain.
-      float b = eNoise(p * 18.0) * 0.6 + eNoise(p * 60.0) * 0.4;
-      eH = eNoise(p * 220.0) * 0.0006 + b * 0.0008;
-      shade = 0.9 + 0.16 * b;
-      eRough = 0.92;
-    } else if (m == 5) {
-      // Window pane: warm interior light behind leaded muntins.
-      vec2 q = fract(p / vec2(0.035, 0.042) + 0.5);
-      float bar = 1.0 - smoothstep(0.06, 0.12, min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y)));
-      float flick = 0.85 + 0.15 * eNoise(p * 30.0);
-      eEmit = vec3(1.0, 0.58, 0.22) * 1.8 * flick * (1.0 - bar * 0.85);
-      shade = mix(0.35, 0.15, bar);
-      eRough = 0.2;
-    } else if (m == 6) {
-      float weave = eNoise(p * 500.0) * 0.5 + eNoise(p * 40.0) * 0.5;
-      eH = weave * 0.0006;
-      shade = 0.88 + 0.18 * weave;
-      eRough = 0.95;
-    } else if (m == 7) {
-      eRough = 0.4;
-      eMetal = 0.75;
-    } else if (m == 13) {
-      // Wattle: horizontal woven withies between stakes.
-      float rowW = 0.018;
-      float r = p.y / rowW;
-      float fr = fract(r);
-      float weave = sin(p.x * 120.0 + floor(r) * 3.14159) * 0.5 + 0.5;
-      eH = (sin(fr * 3.14159) * 0.7 + weave * 0.3) * 0.003;
-      shade = (0.6 + 0.5 * sin(fr * 3.14159)) * (0.85 + 0.25 * eHash(vec2(floor(r), 2.0)));
-      eRough = 0.9;
-    } else if (m == 14) {
-      // Wool: soft curly bumps.
-      float b = eNoise(p * 140.0) * 0.6 + eNoise(p * 380.0) * 0.4;
-      eH = b * 0.003;
-      shade = 0.82 + 0.22 * b;
-      eRough = 1.0;
-    } else if (m == 15) {
-      // Tilled soil: clods and furrow grain.
-      float b = eNoise(p * 70.0) * 0.6 + eNoise(p * 260.0) * 0.4;
-      eH = b * 0.004;
-      shade = 0.7 + 0.4 * b;
-      eRough = 1.0;
-    } else if (m == 9) {
-      eEmit = vec3(1.0, 0.38, 0.08) * 3.0;
-      eRough = 1.0;
-    }
-    eH *= fade;
-    diffuseColor.rgb *= mix(0.92, shade, fade);
-  }
-`;
+const eNoise = Fn(([p]: [Node<'vec2'>]) => {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+  return mix(
+    mix(eHash(i), eHash(i.add(vec2(1.0, 0.0))), u.x),
+    mix(eHash(i.add(vec2(0.0, 1.0))), eHash(i.add(vec2(1.0, 1.0))), u.x),
+    u.y,
+  );
+});
 
 /** Shared uniforms for animated entity/vegetation shaders. */
 export interface AnimUniforms {
   uTime: { value: number };
 }
 
-export function makeEntityMaterial(walker: boolean): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
-  if (walker) mat.defines = { WALKER: '' };
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${ENTITY_PARS_VERT}`)
-      .replace(
-        '#include <beginnormal_vertex>',
-        `#include <beginnormal_vertex>
-        #ifdef WALKER
-          float swingA = sin(aWalk.x) * 0.75 * aWalk.y * aSwing.x;
-          float sc = cos(swingA), ss = sin(swingA);
-          objectNormal = vec3(objectNormal.x, objectNormal.y * sc - objectNormal.z * ss, objectNormal.y * ss + objectNormal.z * sc);
-        #endif`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vMat = aMat;
-        vPat = aPat;
-        #ifdef WALKER
-          if (aSwing.x != 0.0) {
-            vec3 q = transformed - vec3(0.0, aSwing.y, 0.0);
-            transformed = vec3(q.x, q.y * sc - q.z * ss, q.y * ss + q.z * sc) + vec3(0.0, aSwing.y, 0.0);
-          }
-        #endif`,
-      )
-      .replace(
-        '#include <color_vertex>',
-        `#include <color_vertex>
-        #ifdef USE_INSTANCING_COLOR
-          // Only tribe-tagged vertices take the instance colour.
-          vColor.rgb = color.rgb * mix(vec3(1.0), instanceColor.rgb, aTribe);
-        #endif
-        #ifdef USE_BATCHING_COLOR
-          vColor.rgb = color.rgb * mix(vec3(1.0), getBatchingColor(getIndirectIndex(gl_DrawID)).rgb, aTribe);
-        #endif`,
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${ENTITY_PARS_FRAG}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${ENTITY_SURFACE_FRAG}`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = eRough;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = eMetal;')
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        normal = eBump(-vViewPosition, normal, eH);`,
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        totalEmissiveRadiance += eEmit;`,
-      );
-  };
-  mat.customProgramCacheKey = () => (walker ? 'godgame-entity-walker-v3' : 'godgame-entity-v3');
+export type EntityMaterialMode = 'instanced' | 'batched' | 'walker';
+
+/**
+ * TSL `MeshStandardNodeMaterial` for houses, settlement props, animals, and animated villagers.
+ * Supports `InstancedMesh`, `BatchedMesh`, and vertex-shader limb swing (`walker`).
+ * Compiles natively to both WGSL (WebGPU) and GLSL (WebGL2 fallback).
+ */
+export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStandardNodeMaterial {
+  const resolved: EntityMaterialMode = mode === true ? 'walker' : mode === false ? 'instanced' : mode;
+  const mat = new MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.85, metalness: 0 });
+
+  const baseColor = attribute('color', 'vec3');
+  const aMat = attribute('aMat', 'float');
+  const aTribe = attribute('aTribe', 'float');
+  const aPat = attribute('aPat', 'vec2');
+
+  if (resolved === 'walker') {
+    const aSwing = attribute('aSwing', 'vec2');
+    const aWalk = attribute('aWalk', 'vec2');
+    const swingAngle = sin(aWalk.x).mul(0.75).mul(aWalk.y).mul(aSwing.x);
+    const sc = cos(swingAngle);
+    const ss = sin(swingAngle);
+
+    mat.positionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      If(aSwing.x.notEqual(0.0), () => {
+        const q = p.sub(vec3(0.0, aSwing.y, 0.0));
+        p.assign(vec3(q.x, q.y.mul(sc).sub(q.z.mul(ss)), q.y.mul(ss).add(q.z.mul(sc))).add(vec3(0.0, aSwing.y, 0.0)));
+      });
+      return p;
+    })();
+
+    mat.normalNode = Fn(() => {
+      const n = normalLocal.toVar();
+      If(aSwing.x.notEqual(0.0), () => {
+        n.assign(vec3(n.x, n.y.mul(sc).sub(n.z.mul(ss)), n.y.mul(ss).add(n.z.mul(sc))));
+      });
+      return n;
+    })();
+  }
+
+  const instTint = resolved === 'batched' ? batchColor.rgb : instanceColor;
+
+  const surfaceEval = Fn(() => {
+    const col = baseColor.mul(mix(vec3(1.0), instTint, aTribe)).toVar();
+    const m = int(aMat.add(0.5));
+    const p = aPat;
+    const fw = length(fwidth(p));
+    const fade = float(1.0).sub(smoothstep(0.004, 0.03, fw));
+    const shade = float(1.0).toVar();
+    const eH = float(0.0).toVar();
+    const eRough = float(0.85).toVar();
+    const eMetal = float(0.0).toVar();
+    const eEmit = vec3(0.0).toVar();
+
+    If(m.equal(2).or(m.equal(12)), () => {
+      const rh = select(m.equal(2), float(0.046), float(0.03));
+      const bw = select(m.equal(2), float(0.075), float(0.035));
+      const row = floor(p.y.div(rh));
+      const bx = p.x.div(bw.mul(float(0.8).add(eHash(vec2(row, 7.7)).mul(0.4)))).add(row.mul(0.5)).add(eHash(vec2(row, 3.1)).mul(0.4));
+      const cell = floor(bx);
+      const f = vec2(fract(bx).mul(bw), fract(p.y.div(rh)).mul(rh));
+      const chip = eNoise(p.mul(90.0)).sub(0.5).mul(0.006);
+      const e = min(min(f.x, bw.sub(f.x)), min(f.y, rh.sub(f.y))).add(chip);
+      const mortar = float(1.0).sub(smoothstep(0.001, 0.0055, e));
+      const rnd = eHash(vec2(cell, row));
+      const pit = eNoise(p.mul(160.0));
+      const dome = smoothstep(0.0, 0.014, e);
+      eH.assign(float(1.0).sub(mortar).mul(float(0.45).add(dome.mul(0.35)).add(rnd.mul(0.2))).add(pit.mul(0.15)).mul(0.0045));
+      shade.assign(mix(float(0.74).add(rnd.mul(0.42)).add(pit.mul(0.1)), 0.42, mortar));
+      col.mulAssign(mix(vec3(1.0), vec3(1.06, 1.0, 0.9), eHash(vec2(row, cell.mul(1.7))).mul(fade)));
+      shade.mulAssign(float(0.88).add(eNoise(vec2(p.x.mul(14.0), p.y.mul(3.0))).mul(0.16)));
+      eRough.assign(0.9);
+    }).ElseIf(m.equal(3).or(m.equal(11)), () => {
+      const rh = select(m.equal(3), float(0.028), float(0.034));
+      const cw = select(m.equal(3), float(0.036), float(0.03));
+      const row = floor(p.y.div(rh));
+      const fy = fract(p.y.div(rh));
+      const cx = p.x.div(cw).add(row.mul(0.5));
+      const cell = floor(cx);
+      const fx = fract(cx);
+      const rnd = eHash(vec2(cell, row));
+      const edgeX = smoothstep(0.0, 0.08, fx).mul(smoothstep(1.0, 0.92, fx));
+      const ridge = select(m.equal(11), float(0.6).add(sin(fx.mul(3.14159)).mul(0.4)), float(1.0));
+      eH.assign(fy.mul(0.7).add(0.3).mul(edgeX).mul(ridge).mul(0.004));
+      shade.assign(float(0.7).add(rnd.mul(0.45)).mul(mix(0.55, 1.0, smoothstep(0.0, 0.25, fy))).mul(mix(0.75, 1.0, edgeX)));
+      eRough.assign(select(m.equal(3), float(0.75), float(0.65)));
+    }).ElseIf(m.equal(4), () => {
+      const clump = eNoise(vec2(p.x.mul(70.0), p.y.mul(5.0)));
+      const streak = eNoise(vec2(p.x.mul(260.0), p.y.mul(14.0)));
+      const course = fract(p.y.div(0.06).add(clump.mul(0.25)));
+      const lip = smoothstep(0.0, 0.18, course);
+      const weather = eNoise(p.mul(9.0));
+      eH.assign(clump.mul(0.45).add(streak.mul(0.35)).add(course.mul(0.5)).mul(0.005));
+      shade.assign(float(0.62).add(clump.mul(0.3)).add(streak.mul(0.25)).mul(mix(0.55, 1.0, lip)));
+      col.mulAssign(mix(vec3(1.0), vec3(0.78, 0.74, 0.7), smoothstep(0.45, 0.8, weather).mul(fade)));
+      eRough.assign(0.95);
+    }).ElseIf(m.equal(10), () => {
+      const px = p.x.div(0.028);
+      const cell = floor(px);
+      const fx = fract(px);
+      const seam = float(1.0).sub(smoothstep(0.0, 0.1, min(fx, float(1.0).sub(fx))));
+      const grain = eNoise(vec2(p.x.mul(300.0), p.y.mul(20.0).add(cell.mul(7.0))));
+      eH.assign(float(1.0).sub(seam).mul(0.0025).add(grain.mul(0.0006)));
+      shade.assign(float(0.8).add(eHash(vec2(cell, 1.7)).mul(0.3)).mul(mix(1.0, 0.5, seam)).mul(float(0.9).add(grain.mul(0.2))));
+      eRough.assign(0.8);
+    }).ElseIf(m.equal(1), () => {
+      const grain = eNoise(vec2(p.x.mul(25.0), p.y.mul(240.0))).mul(0.5).add(eNoise(vec2(p.x.mul(240.0), p.y.mul(25.0))).mul(0.5));
+      eH.assign(grain.mul(0.0008));
+      shade.assign(float(0.85).add(grain.mul(0.3)));
+      eRough.assign(0.75);
+    }).ElseIf(m.equal(0), () => {
+      const b = eNoise(p.mul(18.0)).mul(0.6).add(eNoise(p.mul(60.0)).mul(0.4));
+      eH.assign(eNoise(p.mul(220.0)).mul(0.0006).add(b.mul(0.0008)));
+      shade.assign(float(0.9).add(b.mul(0.16)));
+      eRough.assign(0.92);
+    }).ElseIf(m.equal(5), () => {
+      const q = fract(p.div(vec2(0.035, 0.042)).add(0.5));
+      const bar = float(1.0).sub(smoothstep(0.06, 0.12, min(min(q.x, float(1.0).sub(q.x)), min(q.y, float(1.0).sub(q.y)))));
+      const flick = float(0.85).add(eNoise(p.mul(30.0)).mul(0.15));
+      eEmit.assign(vec3(1.0, 0.58, 0.22).mul(1.8).mul(flick).mul(float(1.0).sub(bar.mul(0.85))));
+      shade.assign(mix(0.35, 0.15, bar));
+      eRough.assign(0.2);
+    }).ElseIf(m.equal(6), () => {
+      const weave = eNoise(p.mul(500.0)).mul(0.5).add(eNoise(p.mul(40.0)).mul(0.5));
+      eH.assign(weave.mul(0.0006));
+      shade.assign(float(0.88).add(weave.mul(0.18)));
+      eRough.assign(0.95);
+    }).ElseIf(m.equal(7), () => {
+      eRough.assign(0.4);
+      eMetal.assign(0.75);
+    }).ElseIf(m.equal(13), () => {
+      const r = p.y.div(0.018);
+      const fr = fract(r);
+      const weave = sin(p.x.mul(120.0).add(floor(r).mul(3.14159))).mul(0.5).add(0.5);
+      eH.assign(sin(fr.mul(3.14159)).mul(0.7).add(weave.mul(0.3)).mul(0.003));
+      shade.assign(float(0.6).add(sin(fr.mul(3.14159)).mul(0.5)).mul(float(0.85).add(eHash(vec2(floor(r), 2.0)).mul(0.25))));
+      eRough.assign(0.9);
+    }).ElseIf(m.equal(14), () => {
+      const b = eNoise(p.mul(140.0)).mul(0.6).add(eNoise(p.mul(380.0)).mul(0.4));
+      eH.assign(b.mul(0.003));
+      shade.assign(float(0.82).add(b.mul(0.22)));
+      eRough.assign(1.0);
+    }).ElseIf(m.equal(15), () => {
+      const b = eNoise(p.mul(70.0)).mul(0.6).add(eNoise(p.mul(260.0)).mul(0.4));
+      eH.assign(b.mul(0.004));
+      shade.assign(float(0.7).add(b.mul(0.4)));
+      eRough.assign(1.0);
+    }).ElseIf(m.equal(9), () => {
+      eEmit.assign(vec3(1.0, 0.38, 0.08).mul(3.0));
+      eRough.assign(1.0);
+    });
+
+    col.mulAssign(mix(0.92, shade, fade));
+    return { color: col, height: eH.mul(fade), roughness: eRough, metalness: eMetal, emissive: eEmit };
+  });
+
+  const surf = surfaceEval();
+  mat.colorNode = surf.color;
+  mat.roughnessNode = surf.roughness;
+  mat.metalnessNode = surf.metalness;
+  mat.emissiveNode = surf.emissive;
+  if (resolved !== 'walker') {
+    mat.normalNode = bumpMap(surf.height, float(4.0));
+  }
   return mat;
 }
 

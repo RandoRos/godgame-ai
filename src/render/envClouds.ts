@@ -1,81 +1,59 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import type { Node, UniformNode } from 'three/webgpu';
+import {
+  Fn, uniform, vec2, vec3, vec4, float, floor, fract, dot, mix, smoothstep, clamp, length, normalize,
+  positionWorld,
+} from 'three/tsl';
 
 /**
- * [landscape] Low, soft clouds drifting over the sea around the island.
+ * [landscape] Low, soft clouds drifting over the sea around the island (TSL `MeshBasicNodeMaterial`).
  *
- * One horizontal layer at CLOUD_Y shaded in a single cheap pass: a 2D fbm density, masked to a
- * ring around the map so the playfield stays clear, lit by sampling the density again a little
- * toward the sun (self-shadowed undersides, bright sunlit tops). The post pipeline evaluates the
- * same `cloudDensity` along the sun ray from each surface point, so the shadows on the sea match
- * the visible clouds exactly.
+ * One horizontal layer at CLOUD_Y shaded with 4-octave value noise, masked to a ring around the map
+ * so the playfield stays clear, self-shadowed toward the sun. The post pipeline shares `cloudDensityTSL`
+ * so shadows on the sea match the visible clouds.
  */
 export const CLOUD_Y = 13;
 
 export interface CloudUniforms {
-  uCloudTime: { value: number };
-  uCloudCentre: { value: THREE.Vector2 };
-  uCloudSize: { value: number };
-  uCloudY: { value: number };
+  uCloudTime: UniformNode<'float'>;
+  uCloudCentre: UniformNode<'vec2'>;
+  uCloudSize: UniformNode<'float'>;
+  uCloudY: UniformNode<'float'>;
 }
 
-/** GLSL: `float cloudDensity(vec2 xz)` in 0..1. Needs the CloudUniforms declared by the includer. */
-export const CLOUD_GLSL = /* glsl */ `
-  float cldHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-  float cldNoise(vec2 p) {
-    vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(cldHash(i), cldHash(i + vec2(1.0, 0.0)), u.x), mix(cldHash(i + vec2(0.0, 1.0)), cldHash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-  float cloudDensity(vec2 xz) {
-    vec2 w = vec2(uCloudTime * 0.35, uCloudTime * 0.2);
-    vec2 p = (xz + w) * 0.045;
-    float n = cldNoise(p) * 0.5 + cldNoise(p * 2.1 + 3.7) * 0.25 + cldNoise(p * 4.3 - 1.9) * 0.15 + cldNoise(p * 9.1 + 7.3) * 0.1;
-    float r = length(xz - uCloudCentre);
-    float ring = smoothstep(uCloudSize * 0.62, uCloudSize * 0.95, r) * (1.0 - smoothstep(uCloudSize * 3.0, uCloudSize * 6.0, r));
-    return smoothstep(0.5, 0.78, n * (0.75 + 0.35 * ring)) * ring;
-  }
-`;
+const cldHash = Fn(([p]: [Node<'vec2'>]) => {
+  const p3 = fract(vec3(p.x, p.y, p.x).mul(0.1031)).toVar();
+  p3.addAssign(dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33)));
+  return fract(p3.x.add(p3.y).mul(p3.z));
+});
 
-const VERT = /* glsl */ `
-  varying vec3 vW;
-  varying float vViewDist;
-  void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vW = wp.xyz;
-    vec4 mv = viewMatrix * wp;
-    vViewDist = -mv.z;
-    gl_Position = projectionMatrix * mv;
-  }`;
+const cldNoise = Fn(([p]: [Node<'vec2'>]) => {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+  const a = cldHash(i);
+  const b = cldHash(i.add(vec2(1.0, 0.0)));
+  const c = cldHash(i.add(vec2(0.0, 1.0)));
+  const d = cldHash(i.add(vec2(1.0, 1.0)));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+});
 
-const FRAG = /* glsl */ `
-  uniform float uCloudTime;
-  uniform vec2 uCloudCentre;
-  uniform float uCloudSize;
-  uniform float uCloudY;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunCol;
-  uniform vec3 uSkyCol;
-  uniform float uFade;
-  uniform vec3 fogColor;
-  uniform float fogDensity;
-  varying vec3 vW;
-  varying float vViewDist;
-  ${CLOUD_GLSL}
-  void main() {
-    float d = cloudDensity(vW.xz);
-    if (d < 0.003) discard;
-    // Light: density a little toward the sun shadows this point.
-    vec2 toSun = normalize(uSunDir.xz + 1e-4) * 2.2;
-    float occ = cloudDensity(vW.xz + toSun);
-    float lit = clamp(1.0 - (occ - d * 0.35) * 1.3, 0.25, 1.0);
-    vec3 col = uSkyCol * 0.55 + uSunCol * 0.36 * lit;
-    col *= mix(0.78, 1.0, lit);
-    float a = smoothstep(0.0, 0.55, d) * 0.92 * uFade;
-    float fogF = 1.0 - exp(-fogDensity * fogDensity * vViewDist * vViewDist);
-    col = mix(col, fogColor, fogF);
-    gl_FragColor = vec4(col * a, a);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }`;
+/** Reusable TSL cloud density node in [0, 1] at world `xz`, shared by `envClouds` and `postPipeline`. */
+export function makeCloudDensityFn(u: CloudUniforms) {
+  return Fn(([xz]: [Node<'vec2'>]) => {
+    const w = vec2(u.uCloudTime.mul(0.35), u.uCloudTime.mul(0.2));
+    const p = xz.add(w).mul(0.045);
+    const n = cldNoise(p).mul(0.5)
+      .add(cldNoise(p.mul(2.1).add(3.7)).mul(0.25))
+      .add(cldNoise(p.mul(4.3).sub(1.9)).mul(0.15))
+      .add(cldNoise(p.mul(9.1).add(7.3)).mul(0.1));
+    const r = length(xz.sub(u.uCloudCentre));
+    const ring = smoothstep(u.uCloudSize.mul(0.62), u.uCloudSize.mul(0.95), r)
+      .mul(float(1.0).sub(smoothstep(u.uCloudSize.mul(3.0), u.uCloudSize.mul(6.0), r)));
+    return smoothstep(0.5, 0.78, n.mul(float(0.75).add(ring.mul(0.35)))).mul(ring);
+  });
+}
 
 export interface CloudLayer {
   mesh: THREE.Mesh;
@@ -88,34 +66,43 @@ export interface CloudLayer {
 
 export function createCloudLayer(): CloudLayer {
   const uniforms: CloudUniforms = {
-    uCloudTime: { value: 0 },
-    uCloudCentre: { value: new THREE.Vector2(32, 32) },
-    uCloudSize: { value: 64 },
-    uCloudY: { value: CLOUD_Y },
+    uCloudTime: uniform(0),
+    uCloudCentre: uniform(new THREE.Vector2(32, 32)),
+    uCloudSize: uniform(64),
+    uCloudY: uniform(CLOUD_Y),
   };
-  const extra = {
-    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-    uSunCol: { value: new THREE.Color(1, 1, 1) },
-    uSkyCol: { value: new THREE.Color(0.5, 0.6, 0.8) },
-    uFade: { value: 1 },
-  };
-  const mat = new THREE.ShaderMaterial({
-    transparent: true,
-    premultipliedAlpha: true,
-    depthWrite: false,
-    fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...uniforms, ...extra },
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-  });
-  Object.assign(mat.uniforms, uniforms, extra);
+  const uSunDir = uniform(new THREE.Vector3(0, 1, 0));
+  const uSunCol = uniform(new THREE.Color(1, 1, 1));
+  const uSkyCol = uniform(new THREE.Color(0.5, 0.6, 0.8));
+  const uFade = uniform(1);
+
+  const cloudDensity = makeCloudDensityFn(uniforms);
+
+  const cloudColor = Fn(() => {
+    const xz = positionWorld.xz;
+    const d = cloudDensity(xz);
+    const toSun = normalize(vec2(uSunDir.x, uSunDir.z).add(1e-4)).mul(2.2);
+    const occ = cloudDensity(xz.add(toSun));
+    const lit = clamp(float(1.0).sub(occ.sub(d.mul(0.35)).mul(1.3)), 0.25, 1.0);
+    const col = uSkyCol.mul(0.55).add(uSunCol.mul(lit.mul(0.36))).mul(mix(0.78, 1.0, lit));
+    const a = smoothstep(0.0, 0.55, d).mul(0.92).mul(uFade);
+    return vec4(col, a);
+  })();
+
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.fog = true;
+  mat.colorNode = cloudColor.rgb;
+  mat.opacityNode = cloudColor.a;
+
   const geo = new THREE.PlaneGeometry(900, 900, 1, 1).rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = CLOUD_Y;
   mesh.renderOrder = 3;
   mesh.frustumCulled = false;
   mesh.name = 'envClouds';
-  mesh.raycast = () => {}; // never pickable
+  mesh.raycast = () => {};
 
   return {
     mesh,
@@ -127,12 +114,11 @@ export function createCloudLayer(): CloudLayer {
     },
     update(t, sunDir, sunColor, sky, camY) {
       uniforms.uCloudTime.value = t;
-      extra.uSunDir.value.copy(sunDir);
-      extra.uSunCol.value.copy(sunColor);
-      extra.uSkyCol.value.copy(sky);
-      // Fade out when the camera gets close to (or below) the layer.
+      uSunDir.value.copy(sunDir);
+      uSunCol.value.copy(sunColor);
+      uSkyCol.value.copy(sky);
       const f = Math.min(1, Math.max(0, (camY - CLOUD_Y - 3) / 12));
-      extra.uFade.value = f;
+      uFade.value = f;
       mesh.visible = f > 0;
     },
     dispose() {

@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import type { UniformNode } from 'three/webgpu';
+import {
+  Fn, uniform, attribute, uv, vec4, float, abs, pow, sin, mix, smoothstep, length, max,
+  positionWorld,
+} from 'three/tsl';
 import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
 import type { PowerId } from '../sim/types';
 import type { PickResult } from './picking';
@@ -61,63 +67,82 @@ const ARROWS = 3;
 /** Arrow offsets from the tile centre (x, z) and phase. */
 const ARROW_SLOTS: [number, number, number][] = [[0, 0, 0], [-0.24, 0.2, 0.36], [0.24, -0.2, 0.68]];
 
-const RIBBON_VS = `
-attribute float edge; attribute float alpha;
-varying float vE; varying float vA;
-void main(){ vE = edge; vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
-const RIBBON_FS = `
-uniform vec3 uColor; uniform float uGain;
-varying float vE; varying float vA;
-void main(){
-  float e = abs(vE);
-  float core = smoothstep(0.28, 0.0, e);
-  float glow = pow(1.0 - e, 2.2) * 0.55;
-  gl_FragColor = vec4(uColor * (core * 2.2 + glow * 1.2) * uGain, vA);
-}`;
-const CURTAIN_VS = `
-attribute float v; varying float vV; varying vec3 vW;
-void main(){ vV = v; vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
-const CURTAIN_FS = `
-uniform vec3 uColor; uniform float uGain; uniform float uTime; uniform float uDir;
-varying float vV; varying vec3 vW;
-void main(){
-  float fade = pow(1.0 - vV, 1.6);
-  // Bands of light travelling up (raise) or down (lower) the wall.
-  float band = 0.5 + 0.5 * sin((vV * 9.0 - uTime * 3.2 * uDir) + (vW.x + vW.z) * 0.6);
-  float a = fade * (0.7 + 0.5 * band);
-  gl_FragColor = vec4(uColor * a * uGain, 1.0);
-}`;
-const GLOW_FS = `
-uniform vec3 uColor; uniform float uGain; uniform float uTime; uniform float uSquare;
-varying vec2 vUv; varying float vK;
-void main(){
-  vec2 p = vUv * 2.0 - 1.0;
-  float d = mix(length(p), max(abs(p.x), abs(p.y)), uSquare);
-  // vK 0: soft halo fading out from the centre. vK 1: tile fill, brighter toward the rim.
-  float halo = smoothstep(1.0, 0.0, d);
-  float fill = 0.32 + 0.68 * pow(d, 4.0);
-  float a = mix(halo, fill, vK);
-  a = a * (0.75 + 0.1 * sin(uTime * 4.0));
-  gl_FragColor = vec4(uColor * a * uGain, 1.0);
-}`;
-const GLOW_VS = `
-attribute float kind; varying vec2 vUv; varying float vK;
-void main(){ vUv = uv; vK = kind; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+interface AdditiveBrushMat {
+  mat: MeshBasicNodeMaterial;
+  uniforms: {
+    uColor: UniformNode<'color'>;
+    uGain: UniformNode<'float'>;
+    uTime: UniformNode<'float'>;
+    uDir?: UniformNode<'float'>;
+    uSquare?: UniformNode<'float'>;
+  };
+}
 
-function additive(vs: string, fs: string, extra: Record<string, THREE.IUniform> = {}): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    vertexShader: vs,
-    fragmentShader: fs,
-    uniforms: { uColor: { value: GOLD.clone() }, uGain: { value: 1 }, uTime: { value: 0 }, ...extra },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -4,
-  });
+function makeAdditiveMat(): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = THREE.AdditiveBlending;
+  mat.side = THREE.DoubleSide;
+  mat.toneMapped = false;
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -2;
+  mat.polygonOffsetUnits = -4;
+  return mat;
+}
+
+function makeRibbonMat(): AdditiveBrushMat {
+  const uColor = uniform(GOLD.clone());
+  const uGain = uniform(1);
+  const uTime = uniform(0);
+  const edge = attribute('edge', 'float');
+  const alpha = attribute('alpha', 'float');
+  const out = Fn(() => {
+    const e = abs(edge);
+    const core = smoothstep(0.28, 0.0, e);
+    const glow = pow(float(1.0).sub(e), 2.2).mul(0.55);
+    return vec4(uColor.mul(core.mul(2.2).add(glow.mul(1.2))).mul(uGain), alpha);
+  })();
+  const mat = makeAdditiveMat();
+  mat.colorNode = out.rgb;
+  mat.opacityNode = out.a;
+  return { mat, uniforms: { uColor, uGain, uTime } };
+}
+
+function makeCurtainMat(): AdditiveBrushMat {
+  const uColor = uniform(GOLD.clone());
+  const uGain = uniform(1);
+  const uTime = uniform(0);
+  const uDir = uniform(1);
+  const vAttr = attribute('v', 'float');
+  const out = Fn(() => {
+    const fade = pow(float(1.0).sub(vAttr), 1.6);
+    const band = float(0.5).add(sin(vAttr.mul(9.0).sub(uTime.mul(3.2).mul(uDir)).add(positionWorld.x.add(positionWorld.z).mul(0.6))).mul(0.5));
+    const a = fade.mul(float(0.7).add(band.mul(0.5)));
+    return uColor.mul(a).mul(uGain);
+  })();
+  const mat = makeAdditiveMat();
+  mat.colorNode = out;
+  return { mat, uniforms: { uColor, uGain, uTime, uDir } };
+}
+
+function makeGlowMat(): AdditiveBrushMat {
+  const uColor = uniform(GOLD.clone());
+  const uGain = uniform(1);
+  const uTime = uniform(0);
+  const uSquare = uniform(0);
+  const kind = attribute('kind', 'float');
+  const out = Fn(() => {
+    const p = uv().mul(2.0).sub(1.0);
+    const d = mix(length(p), max(abs(p.x), abs(p.y)), uSquare);
+    const halo = smoothstep(1.0, 0.0, d);
+    const fill = float(0.32).add(pow(d, 4.0).mul(0.68));
+    const a = mix(halo, fill, kind).mul(float(0.75).add(sin(uTime.mul(4.0)).mul(0.1)));
+    return uColor.mul(a).mul(uGain);
+  })();
+  const mat = makeAdditiveMat();
+  mat.colorNode = out;
+  return { mat, uniforms: { uColor, uGain, uTime, uSquare } };
 }
 
 /** Growable vertex/index buffers for a mesh rebuilt each frame. */
@@ -194,9 +219,12 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   group.renderOrder = 20;
   scene.add(group);
 
-  const ribbonMat = additive(RIBBON_VS, RIBBON_FS);
-  const curtainMat = additive(CURTAIN_VS, CURTAIN_FS, { uDir: { value: 1 } });
-  const glowMat = additive(GLOW_VS, GLOW_FS, { uSquare: { value: 1 } });
+  const ribbonB = makeRibbonMat();
+  const curtainB = makeCurtainMat();
+  const glowB = makeGlowMat();
+  const ribbonMat = ribbonB.mat;
+  const curtainMat = curtainB.mat;
+  const glowMat = glowB.mat;
   const ribbonGeo = new THREE.BufferGeometry();
   const curtainGeo = new THREE.BufferGeometry();
   const glowGeo = new THREE.BufferGeometry();
@@ -356,11 +384,11 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
         addRibbon(circle(cx, cz, r * (0.15 + 0.85 * f)), 0.22, true, (1 - f) * 0.8);
       }
       addGlow(cx - r * 1.08, cz - r * 1.08, cx + r * 1.08, cz + r * 1.08);
-      ribbonMat.uniforms.uColor!.value.copy(color);
-      glowMat.uniforms.uColor!.value.copy(color).multiplyScalar(0.55);
-      glowMat.uniforms.uSquare!.value = 0;
-      ribbonMat.uniforms.uGain!.value = (m.affordable === false ? 0.7 : 1) * pulse;
-      glowMat.uniforms.uGain!.value = (m.affordable === false ? 0.5 : 1) * pulse;
+      ribbonB.uniforms.uColor.value.copy(color);
+      glowB.uniforms.uColor.value.copy(color).multiplyScalar(0.55);
+      glowB.uniforms.uSquare!.value = 0;
+      ribbonB.uniforms.uGain.value = (m.affordable === false ? 0.7 : 1) * pulse;
+      glowB.uniforms.uGain.value = (m.affordable === false ? 0.5 : 1) * pulse;
       curtain.visible = false;
       for (const a of arrows) a.visible = false;
     } else {
@@ -405,15 +433,15 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       addGlow(x0, z0, x1, z1, 1, LIFT * 0.8);
       addGlow(x0 - 0.6, z0 - 0.6, x1 + 0.6, z1 + 0.6, 0, LIFT * 0.4);
       const col = lower ? LOWER : COLUMN;
-      ribbonMat.uniforms.uColor!.value.copy(col);
-      curtainMat.uniforms.uColor!.value.copy(col).multiplyScalar(0.7);
-      glowMat.uniforms.uColor!.value.copy(col).multiplyScalar(0.85);
-      glowMat.uniforms.uSquare!.value = 1;
-      curtainMat.uniforms.uDir!.value = lower ? -1 : 1;
+      ribbonB.uniforms.uColor.value.copy(col);
+      curtainB.uniforms.uColor.value.copy(col).multiplyScalar(0.7);
+      glowB.uniforms.uColor.value.copy(col).multiplyScalar(0.85);
+      glowB.uniforms.uSquare!.value = 1;
+      curtainB.uniforms.uDir!.value = lower ? -1 : 1;
       // Below 1 so the beam cores stay gold instead of clipping to white under AgX.
-      ribbonMat.uniforms.uGain!.value = 0.8 * pulse;
-      glowMat.uniforms.uGain!.value = 1.3 * pulse;
-      curtainMat.uniforms.uGain!.value = pulse;
+      ribbonB.uniforms.uGain.value = 0.8 * pulse;
+      glowB.uniforms.uGain.value = 1.3 * pulse;
+      curtainB.uniforms.uGain.value = pulse;
       curtain.visible = true;
       // Arrows rise through the column (raise) or sink into the tile (lower).
       const cx = x0 + 0.5;
@@ -465,7 +493,7 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     update(dt) {
       time += Math.max(0, dt);
       flash = Math.max(0, flash - dt * 3);
-      for (const mat of [ribbonMat, curtainMat, glowMat]) mat.uniforms.uTime!.value = time;
+      for (const b of [ribbonB, curtainB, glowB]) b.uniforms.uTime.value = time;
       rebuild();
     },
     dispose() {

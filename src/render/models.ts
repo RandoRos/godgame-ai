@@ -613,8 +613,9 @@ const WALKER_MAX_DISTANCE = 160;
 const HOUSE_LOD_DISTANCE = 40;
 
 export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalkers: number): EntityLayer {
-  const houseMat = makeEntityMaterial(false);
-  const walkerMat = makeEntityMaterial(true);
+  const houseMat = makeEntityMaterial('instanced');
+  const propBatchMat = makeEntityMaterial('batched');
+  const walkerMat = makeEntityMaterial('walker');
   // houseLayers[tribe][level - 1]; static (re-filled only when houses or terrain change).
   // 32-tile chunks: ten house meshes would otherwise cost many small draws.
   const houseGeos = ([0, 1] as const).map((tribe) => makeHouseGeometries(tribe));
@@ -637,7 +638,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     name: `walkers-${v}`, geometry: hi, lodGeometry: lo, lodDistance: WALKER_LOD_DISTANCE, maxDistance: WALKER_MAX_DISTANCE,
     material: walkerMat, chunk: 16, castShadow: false, dynamic: true, extras: { aWalk: 2 },
   }));
-  const props = createPropsLayer(scene, houseMat);
+  const props = createPropsLayer(scene, propBatchMat, houseMat);
   const allHouseLayers = [...houseLayers[0], ...houseLayers[1]];
   const allLayers = [...allHouseLayers, ...walkerLayers];
 
@@ -820,6 +821,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     for (const l of allLayers) l.dispose();
     for (const g of [...houseGeos[0], ...houseGeos[1], ...houseLodGeos[0], ...houseLodGeos[1], ...walkerGeos.flat()]) g.dispose();
     houseMat.dispose();
+    propBatchMat.dispose();
     walkerMat.dispose();
   }
 

@@ -209,8 +209,8 @@ export function startPreview(container: HTMLElement): () => void {
     },
   });
   // perf=1: expose the perf harness as window.__perf.run(frames, warmup) -> Promise<PerfReport>.
-  const probe = PERF ? createPerfProbe(view.renderer, view.scene, view.camera) : null;
-  if (probe) Object.assign(window as object, { __perf: probe });
+  let probe: ReturnType<typeof createPerfProbe> | null = null;
+  let disposed = false;
   // q=low|medium|high|ultra applies a settings preset.
   const qual = q.get('q');
   if (qual && qual in PRESETS) view.applySettings(PRESETS[qual as QualityPreset]);
@@ -218,6 +218,7 @@ export function startPreview(container: HTMLElement): () => void {
   const sunT = q.has('sunT') ? Number(q.get('sunT')) : undefined;
   const t0 = performance.now();
   const loop = (): void => {
+    if (disposed) return;
     const t = (performance.now() - t0) / 1000;
     const ts = sunT ?? t;
     // slow sun arc
@@ -252,8 +253,16 @@ export function startPreview(container: HTMLElement): () => void {
     }
     raf = requestAnimationFrame(loop);
   };
-  loop();
+  void view.ready.then(() => {
+    if (disposed) return;
+    if (PERF) {
+      probe = createPerfProbe(view.renderer, view.scene, view.camera);
+      Object.assign(window as object, { __perf: probe });
+    }
+    loop();
+  });
   return () => {
+    disposed = true;
     cancelAnimationFrame(raf);
     probe?.dispose();
     window.removeEventListener('keydown', onKey);

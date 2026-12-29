@@ -548,7 +548,11 @@ function makePropBatch(
   return { mesh, geoIds, active: [], cap };
 }
 
-export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): PropsLayer {
+export function createPropsLayer(
+  scene: THREE.Scene,
+  batchMaterial: THREE.Material,
+  instancedMaterial: THREE.Material = batchMaterial,
+): PropsLayer {
   const builders: Record<StaticKind, () => THREE.BufferGeometry> = {
     fieldGreen: () => field(false), fieldGold: () => field(true), haystack, woodpile: woodpileProp, barrels, well, cart, pen,
     watchtower, windmill, bannerPole,
@@ -556,12 +560,12 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
   const geos: THREE.BufferGeometry[] = [];
   const chunked = (name: string, geo: THREE.BufferGeometry, castShadow: boolean, dynamic: boolean): ChunkedInstances => {
     geos.push(geo);
-    return new ChunkedInstances(scene, { name, geometry: geo, material, chunk: 32, castShadow, dynamic, maxDistance: dynamic ? 120 : Infinity });
+    return new ChunkedInstances(scene, { name, geometry: geo, material: instancedMaterial, chunk: 32, castShadow, dynamic, maxDistance: dynamic ? 120 : Infinity });
   };
   // Static props packed into 3 BatchedMesh buckets (WEBGL_multi_draw): collapses 44+ chunk draws into 3.
-  const fieldBatch = makePropBatch(scene, 'props-field', FIELD_KINDS, builders, material, CAP_FIELDS, false);
-  const smallBatch = makePropBatch(scene, 'props-small', SMALL_KINDS, builders, material, CAP_SMALL, true);
-  const tallBatch = makePropBatch(scene, 'props-tall', TALL_KINDS, builders, material, CAP_TALL, true);
+  const fieldBatch = makePropBatch(scene, 'props-field', FIELD_KINDS, builders, batchMaterial, CAP_FIELDS, false);
+  const smallBatch = makePropBatch(scene, 'props-small', SMALL_KINDS, builders, batchMaterial, CAP_SMALL, true);
+  const tallBatch = makePropBatch(scene, 'props-tall', TALL_KINDS, builders, batchMaterial, CAP_TALL, true);
   const batches = [fieldBatch, smallBatch, tallBatch];
   const batchOf = {} as Record<StaticKind, PropBatch>;
   for (const k of FIELD_KINDS) batchOf[k] = fieldBatch;
@@ -572,7 +576,7 @@ export function createPropsLayer(scene: THREE.Scene, material: THREE.Material): 
   const sheepLayer = chunked('props-sheep', sheep(), false, true);
   const cowLayer = chunked('props-cow', cow(), false, true);
   const sailGeo = sails();
-  const sailMesh = new THREE.InstancedMesh(sailGeo, material, CAP_SAILS);
+  const sailMesh = new THREE.InstancedMesh(sailGeo, instancedMaterial, CAP_SAILS);
   sailMesh.name = 'props-sails';
   sailMesh.castShadow = false;
   sailMesh.receiveShadow = true;

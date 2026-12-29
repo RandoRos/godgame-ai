@@ -1,29 +1,34 @@
-import type * as THREE from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
 
 export interface GpuCapabilities {
-  backend: 'webgl2' | 'webgl1';
+  backend: 'webgpu' | 'webgl2';
   webgpuSupported: boolean;
-  multiDraw: boolean;
   maxTextureSize: number;
-  maxVertexUniforms: number;
-  maxSamples: number;
 }
 
 /**
- * Inspects active WebGL2 capabilities and browser WebGPU availability (`navigator.gpu`).
- * Used by `WorldView.renderStats()` and prepares the clean branch point for `WebGPURenderer` + TSL.
+ * Inspects the active `WebGPURenderer` backend (native WebGPU or automatic WebGL2 fallback)
+ * and browser WebGPU availability (`navigator.gpu`). Used by `WorldView.renderStats()`.
  */
-export function detectGpuCapabilities(renderer: THREE.WebGLRenderer): GpuCapabilities {
-  const gl = renderer.getContext();
-  const isWebGL2 = renderer.capabilities.isWebGL2;
-  const multiDraw = Boolean(gl.getExtension('WEBGL_multi_draw'));
+export function detectGpuCapabilities(renderer: WebGPURenderer): GpuCapabilities {
+  const backendObj = renderer.backend as unknown as {
+    isWebGPUBackend?: boolean;
+    device?: { limits?: { maxTextureDimension2D?: number } };
+    gl?: WebGL2RenderingContext;
+  } | null;
+  const isWebGPU = Boolean(backendObj?.isWebGPUBackend);
   const webgpuSupported = typeof navigator !== 'undefined' && 'gpu' in navigator;
+
+  let maxTextureSize = 0;
+  if (isWebGPU) {
+    maxTextureSize = backendObj?.device?.limits?.maxTextureDimension2D ?? 8192;
+  } else if (backendObj?.gl) {
+    maxTextureSize = Number(backendObj.gl.getParameter(backendObj.gl.MAX_TEXTURE_SIZE)) || 4096;
+  }
+
   return {
-    backend: isWebGL2 ? 'webgl2' : 'webgl1',
+    backend: isWebGPU ? 'webgpu' : 'webgl2',
     webgpuSupported,
-    multiDraw,
-    maxTextureSize: renderer.capabilities.maxTextureSize,
-    maxVertexUniforms: renderer.capabilities.maxVertexUniforms,
-    maxSamples: renderer.capabilities.maxSamples,
+    maxTextureSize,
   };
 }

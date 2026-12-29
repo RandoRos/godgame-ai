@@ -98,38 +98,44 @@ const onResize = () => view.resize();
 addEventListener('resize', onResize);
 
 let last = performance.now();
+let disposed = false;
 const housesByLevel = [0, 0, 0, 0, 0];
-view.renderer.setAnimationLoop((now: number) => {
-  const dt = Math.max(0, Math.min(now - last, 250));
-  last = now;
-  fps += (1000 / Math.max(dt, 1) - fps) * 0.1;
-  const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
-  for (let i = 0; i < steps; i++) tickWorld(world, rng);
-  const events = drainEvents(world);
-  alerts.pushEvents(events, now);
-  alerts.update(now);
-  housesByLevel.fill(0);
-  for (const h of world.houses) housesByLevel[h.level - 1]++;
-  debug.update({
-    tick: world.tick, fps, walkers: world.walkers.length, houses: world.houses.length,
-    housesByLevel, mana: [world.mana[0], world.mana[1]],
+void view.ready.then(() => {
+  if (disposed) return;
+  last = performance.now();
+  view.renderer.setAnimationLoop((now: number) => {
+    const dt = Math.max(0, Math.min(now - last, 250));
+    last = now;
+    fps += (1000 / Math.max(dt, 1) - fps) * 0.1;
+    const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
+    for (let i = 0; i < steps; i++) tickWorld(world, rng);
+    const events = drainEvents(world);
+    alerts.pushEvents(events, now);
+    alerts.update(now);
+    housesByLevel.fill(0);
+    for (const h of world.houses) housesByLevel[h.level - 1]++;
+    debug.update({
+      tick: world.tick, fps, walkers: world.walkers.length, houses: world.houses.length,
+      housesByLevel, mana: [world.mana[0], world.mana[1]],
+    });
+    camCtl.update(dt / 1000);
+    view.update(world, events);
+    const mode = brushModeOf(powerBar);
+    brush.setMode(mode);
+    cursor.set(commandBar.orderTarget() !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
+    brush.update(dt / 1000);
+    minimap.update(world, camCtl, now);
+    powerBar.update(world);
+    commandBar.update(world);
+    hud.update(world);
+    gameOver.update(world);
+    view.render();
   });
-  camCtl.update(dt / 1000);
-  view.update(world, events);
-  const mode = brushModeOf(powerBar);
-  brush.setMode(mode);
-  cursor.set(commandBar.orderTarget() !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
-  brush.update(dt / 1000);
-  minimap.update(world, camCtl, now);
-  powerBar.update(world);
-  commandBar.update(world);
-  hud.update(world);
-  gameOver.update(world);
-  view.render();
 });
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    disposed = true;
     view.renderer.setAnimationLoop(null);
     removeEventListener('resize', onResize);
     input.dispose(); settings.dispose(); debug.dispose(); powerBar.dispose(); commandBar.dispose(); alerts.dispose(); gameOver.dispose(); brush.dispose(); minimap.dispose(); cursor.dispose(); hud.dispose(); camCtl.dispose();

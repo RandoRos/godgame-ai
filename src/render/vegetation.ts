@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
+import type { UniformNode } from 'three/webgpu';
+import {
+  Fn, uniform, attribute, vec2, vec3, vec4, float, sin, cos, positionLocal, modelWorldMatrix,
+} from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
@@ -335,36 +340,27 @@ function tuft(flowers: boolean): THREE.BufferGeometry {
 // Material with wind sway
 // ---------------------------------------------------------------------------------------------
 
-function windMaterial(time: { value: number }, amp: number, flutter: number, opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, ...opts });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = time;
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uTime;
-        attribute float aWind;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        {
-          #ifdef USE_INSTANCING
-            vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-          #else
-            vec3 ip = vec3(0.0);
-          #endif
-          float ph = ip.x * 0.37 + ip.z * 0.61;
-          float gust = 0.55 + 0.45 * sin(uTime * 0.4 + ip.x * 0.07 + ip.z * 0.05);
-          float w = aWind * aWind;
-          vec2 sway = vec2(sin(uTime * 1.3 + ph), cos(uTime * 1.05 + ph * 1.3)) * ${amp.toFixed(4)} * gust * w;
-          sway += vec2(sin(uTime * 5.3 + ph * 3.0 + position.y * 23.0), cos(uTime * 4.7 + ph * 2.0 + position.x * 19.0)) * ${flutter.toFixed(4)} * aWind;
-          transformed.xz += sway;
-        }`,
-      );
-  };
-  mat.customProgramCacheKey = () => `godgame-wind-${amp}-${flutter}-${opts.side ?? 0}-${opts.flatShading ? 1 : 0}`;
+function windMaterial(
+  uTime: UniformNode<'float'>,
+  amp: number,
+  flutter: number,
+  opts: { side?: THREE.Side; flatShading?: boolean } = {},
+): MeshStandardNodeMaterial {
+  const mat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, ...opts });
+  const aWind = attribute('aWind', 'float');
+  mat.positionNode = Fn(() => {
+    const ip = modelWorldMatrix.mul(vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    const ph = ip.x.mul(0.37).add(ip.z.mul(0.61));
+    const gust = float(0.55).add(sin(uTime.mul(0.4).add(ip.x.mul(0.07)).add(ip.z.mul(0.05))).mul(0.45));
+    const w = aWind.mul(aWind);
+    const sway1 = vec2(sin(uTime.mul(1.3).add(ph)), cos(uTime.mul(1.05).add(ph.mul(1.3)))).mul(amp).mul(gust).mul(w);
+    const sway2 = vec2(
+      sin(uTime.mul(5.3).add(ph.mul(3.0)).add(positionLocal.y.mul(23.0))),
+      cos(uTime.mul(4.7).add(ph.mul(2.0)).add(positionLocal.x.mul(19.0))),
+    ).mul(flutter).mul(aWind);
+    const sway = sway1.add(sway2);
+    return positionLocal.add(vec3(sway.x, 0.0, sway.y));
+  })();
   return mat;
 }
 
@@ -527,10 +523,10 @@ const VEG_LOD_DISTANCE = 26;
 const GRASS_RADIUS = 34;
 
 export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
-  const time = { value: 0 };
+  const time = uniform(0);
   const treeMat = windMaterial(time, 0.03, 0.004, {});
   const tuftMat = windMaterial(time, 0.022, 0.003, { side: THREE.DoubleSide });
-  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, flatShading: true });
+  const rockMat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, flatShading: true });
   const geos: Record<Kind, THREE.BufferGeometry> = {
     conifer: conifer(),
     oak: oak(),
