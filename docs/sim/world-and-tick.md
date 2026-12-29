@@ -1,30 +1,35 @@
 # World and tick (`src/sim/world.ts`)
 
 **Purpose.** Creates a `WorldState` and advances it by one fixed step. Everything the sim does
-happens inside [`tickWorld`](../../src/sim/world.ts#L62).
+happens inside [`tickWorld`](../../src/sim/world.ts#L88).
 
 ## Exports
 
 | Symbol | Kind | Value / signature | Notes |
 |---|---|---|---|
-| [`createWorld`](../../src/sim/world.ts#L19) | function | `(terrain, seed = 1) => WorldState` | Spawns walkers and initialises ecology. |
-| [`tickWorld`](../../src/sim/world.ts#L62) | function | `(world, rng) => void` | One fixed tick. |
-| [`START_WALKERS`](../../src/sim/world.ts#L10) | const | `PACING.startWalkers` (4) | Walkers per tribe at start. |
-| [`MANA_PER_POP`](../../src/sim/world.ts#L12) | const | `PACING.manaPerPop` (0.0012) | Mana per tick per housed person. |
-| [`MANA_PER_WALKER`](../../src/sim/world.ts#L14) | const | `PACING.manaPerWalker` (0.0002) | Mana per tick per point of walker strength. |
-| [`MAX_MANA`](../../src/sim/world.ts#L16) | const | `PACING.maxMana` (500) | Cap per tribe. |
+| [`createWorld`](../../src/sim/world.ts#L28) | function | `(terrain, seed = 1) => WorldState` | Spawns walkers and initialises ecology. |
+| [`tickWorld`](../../src/sim/world.ts#L88) | function | `(world, rng) => void` | One fixed tick. |
+| [`START_WALKERS`](../../src/sim/world.ts#L11) | const | `PACING.startWalkers` (4) | Walkers per tribe at start. |
+| [`START_SITE_RADIUS`](../../src/sim/world.ts#L20) | const | 4 | Chebyshev radius of the window checked around a start site. |
+| [`START_MIN_FLAT`](../../src/sim/world.ts#L25) | const | 35 | Flat, river-free tiles (of 81) a start site needs in that window. |
+| [`MANA_PER_POP`](../../src/sim/world.ts#L13) | const | `PACING.manaPerPop` (0.0012) | Mana per tick per housed person. |
+| [`MANA_PER_WALKER`](../../src/sim/world.ts#L15) | const | `PACING.manaPerWalker` (0.0002) | Mana per tick per point of walker strength. |
+| [`MAX_MANA`](../../src/sim/world.ts#L17) | const | `PACING.maxMana` (500) | Cap per tribe. |
 
-The [`WorldState`](../../src/sim/types.ts#L141) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
+The [`WorldState`](../../src/sim/types.ts#L152) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
 `mana: [player, rival]`, `actions` (FIFO), `swamps`, `events` (FIFO), `stances`, `banners`, `winner`,
 optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` sets it to `false`).
 
 ## `createWorld(terrain, seed)`
 
 1. Builds an empty world: tick 0, mana `[0, 0]`, both stances `'settle'`, no banners, `winner: null`, `bothTribesActive: false`.
-2. Collects every flat tile (`terrain.isFlat`). If there is none it returns the empty world (no walkers, no ecology).
-3. With `mulberry32(seed)`: picks a random flat tile for tribe 0, then samples 40 more and keeps the one
-   farthest from tribe 0 for tribe 1.
-4. For each tribe, spawns `START_WALKERS` walkers of strength 1 on random flat tiles within 3 tiles
+2. Collects every flat tile (`terrain.isFlat`) that is not covered by a great river or lake from map generation
+   ([`featureWaterMask`](../../src/sim/hydrology.ts#L106), no rng). If there is none it returns the empty world (no walkers, no ecology).
+3. Start sites are the flat tiles with at least [`START_MIN_FLAT`](../../src/sim/world.ts#L25) (35) such tiles within
+   [`START_SITE_RADIUS`](../../src/sim/world.ts#L20) (4, a 9×9 window); if no tile qualifies, every flat tile is a site.
+   With `mulberry32(seed)`: tribe 0 gets a random site. Tribe 1 gets the site farthest from it (all roomy sites are
+   checked; in the fallback case 40 random samples, as before).
+4. For each tribe, spawns `START_WALKERS` walkers of strength 1 on random flat, river-free tiles within 3 tiles
    (Chebyshev) of its start.
 5. Calls [`initEcology`](../../src/sim/ecology.ts#L70)`(world, rng, seed * 31 + 17)`: springs, rivers, moisture and forest.
 

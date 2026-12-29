@@ -4,14 +4,14 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 
 | Folder | Owns | Imports | Key entry points |
 |---|---|---|---|
-| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L19), [`tickWorld`](../../src/sim/world.ts#L62), [`queueAction`](../../src/sim/actions.ts#L12), [`drainEvents`](../../src/sim/events.ts#L19) |
+| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L28), [`tickWorld`](../../src/sim/world.ts#L88), [`queueAction`](../../src/sim/actions.ts#L12), [`drainEvents`](../../src/sim/events.ts#L19) |
 | `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L85), [`RenderSettings`](../../src/render/settings.ts#L7) |
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L58), [`attachInput`](../../src/ui/brush.ts#L171) |
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L14), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L15) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
 
-The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L141),
-[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L120).
+The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L152),
+[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L131).
 AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
 
 ## Data flow in one frame
@@ -24,7 +24,7 @@ resolves (the `WebGPURenderer.init()` promise). Each frame it does the following
    to an accumulator and returns how many whole ticks of `TICK_MS` (100 ms) are due. At most
    `MAX_STEPS_PER_FRAME` (8) run; any extra backlog is dropped, so at high speed the game slows
    down instead of stalling a frame. While paused the accumulator is cleared.
-3. [`tickWorld`](../../src/sim/world.ts#L62)`(world, rng)` runs that many times. It drains the action queue, steps people,
+3. [`tickWorld`](../../src/sim/world.ts#L88)`(world, rng)` runs that many times. It drains the action queue, steps people,
    ecology, mana, the win check and the AI (see [world and tick](../sim/world-and-tick.md)).
 4. [`drainEvents`](../../src/sim/events.ts#L19)`(world)` takes every event emitted during those ticks (and by any direct sim call).
 5. The events go to the alert feed (`alerts.pushEvents`), then the debug panel gets fresh stats.

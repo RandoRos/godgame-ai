@@ -1,6 +1,7 @@
 import { applyQueuedActions } from './actions';
 import { AI_PERIOD, AI_TRIBE, aiMayCastEarthquake, aiMayCastPower, stepAI } from './ai';
 import { ECO_PERIOD, initEcology, stepEcology } from './ecology';
+import { featureWaterMask } from './hydrology';
 import { emitEvent } from './events';
 import { PACING } from './pacing';
 import { addWalker, housePopulation, stepPeople } from './people';
@@ -15,24 +16,49 @@ export const MANA_PER_WALKER = PACING.manaPerWalker;
 /** Hard cap on stored mana per tribe. */
 export const MAX_MANA = PACING.maxMana;
 
-/** Create a world and spawn a few walkers per tribe on flat land (tribes far apart when possible). */
+/** Chebyshev radius (tiles) of the area checked around a candidate start site. */
+export const START_SITE_RADIUS = 4;
+/**
+ * Flat, river-free tiles a start site needs within START_SITE_RADIUS (of 81) to be picked; when no site qualifies
+ * any flat tile is used. Keeps tribes off thin terrace strips and out of narrow valley floors.
+ */
+export const START_MIN_FLAT = 35;
+
+/** Create a world and spawn a few walkers per tribe on roomy flat land outside rivers (tribes far apart). */
 export function createWorld(terrain: Terrain, seed = 1): WorldState {
   const world: WorldState = {
     tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
     stances: ['settle', 'settle'], banners: [null, null], winner: null, bothTribesActive: false,
   };
   const rng = mulberry32(seed);
+  // Start sites: flat land outside the great rivers and lakes carved by map generation (computed without rng).
+  const water = featureWaterMask(terrain);
   const flat: Array<[number, number]> = [];
   for (let z = 0; z < terrain.size; z++)
-    for (let x = 0; x < terrain.size; x++) if (terrain.isFlat(x, z)) flat.push([x, z]);
+    for (let x = 0; x < terrain.size; x++) if (terrain.isFlat(x, z) && !water?.[z * terrain.size + x]) flat.push([x, z]);
   if (flat.length === 0) return world;
+  // Prefer start sites with room to grow: at least START_MIN_FLAT such tiles within START_SITE_RADIUS.
+  const free = new Uint8Array(terrain.size * terrain.size);
+  for (const [x, z] of flat) free[z * terrain.size + x] = 1;
+  const roomy = flat.filter(([cx, cz]) => {
+    let c = 0;
+    for (let z = Math.max(0, cz - START_SITE_RADIUS); z <= Math.min(terrain.size - 1, cz + START_SITE_RADIUS); z++)
+      for (let x = Math.max(0, cx - START_SITE_RADIUS); x <= Math.min(terrain.size - 1, cx + START_SITE_RADIUS); x++) c += free[z * terrain.size + x]!;
+    return c >= START_MIN_FLAT;
+  });
+  const sites = roomy.length > 0 ? roomy : flat;
 
-  const pick = () => flat[Math.floor(rng() * flat.length)]!;
+  const pick = () => sites[Math.floor(rng() * sites.length)]!;
   const a = pick();
   let b = pick();
-  for (let i = 0; i < 40; i++) { // best of several samples: farthest from tribe 0
-    const c = pick();
-    if ((c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2 > (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) b = c;
+  if (roomy.length > 0) {
+    // Roomy sites can be few and clustered: take the farthest one from tribe 0 so the tribes start well apart.
+    for (const c of roomy) if ((c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2 > (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) b = c;
+  } else {
+    for (let i = 0; i < 40; i++) { // best of several samples: farthest from tribe 0
+      const c = pick();
+      if ((c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2 > (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) b = c;
+    }
   }
   ([[0, a], [1, b]] as Array<[TribeId, [number, number]]>).forEach(([tribe, [cx, cz]]) => {
     const near = flat.filter(([x, z]) => Math.abs(x - cx) <= 3 && Math.abs(z - cz) <= 3);

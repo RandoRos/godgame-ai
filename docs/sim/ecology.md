@@ -17,7 +17,7 @@
 - `roads: Uint8Array` 0..255 per tile.
 - `forest: Uint8Array` 0..255 per tile.
 - `ecoVersion`: renderers compare it to decide when to re-read `roads`/`forest` (vegetation re-scatter, ground splat road
-  channel). It bumps only for **visible** changes, as the [`WorldEcology`](../../src/sim/types.ts#L77) contract says:
+  channel). It bumps only for **visible** changes, as the [`WorldEcology`](../../src/sim/types.ts#L82) contract says:
   - a forest change is visible when [`forestBandChanged`](../../src/sim/ecology.ts#L39)`(prev, next)`: the band `forest >> 5`
     changes (steps of 32), or the tile goes from 0 to non-zero or back;
   - a road change is visible when [`roadBandChanged`](../../src/sim/ecology.ts#L47)`(prev, next)`: the band `roads >> 5`
@@ -45,7 +45,7 @@ recompute ([hydrology](hydrology.md)).
 
 | Symbol | Signature | What it does |
 |---|---|---|
-| [`initEcology`](../../src/sim/ecology.ts#L70) | `(world, rng, forestSeed = 17) => WorldEcology` | Allocates ecology, seeds springs, computes hydrology, seeds forest. Called by `createWorld` with `seed × 31 + 17`. |
+| [`initEcology`](../../src/sim/ecology.ts#L70) | `(world, rng, forestSeed = 17) => WorldEcology` | Allocates ecology, seeds springs (great rivers, lakes, streams), computes hydrology, seeds forest (never on river, bank or lake tiles). Called by `createWorld` with `seed × 31 + 17`. |
 | [`seedForest`](../../src/sim/ecology.ts#L81) | `(world, seed = 17)` | Noise groves on land with average height 0.7..7.8 and slope ≤ 1, not on rivers; moister tiles get more. Density 90..255. Clears radius 2 around starting walkers. |
 | [`stepEcology`](../../src/sim/ecology.ts#L205) | `(world, rng)` | One ecology step (below). |
 | [`forestBandChanged`](../../src/sim/ecology.ts#L39), [`roadBandChanged`](../../src/sim/ecology.ts#L47) | `(prev, next) => boolean` | Visibility tests for a forest or road value change (above). |

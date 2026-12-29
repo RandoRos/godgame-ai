@@ -82,7 +82,7 @@ They are added lazily, so a hand-built house starts with one person.
 ## How it connects
 
 - Reads [`PACING`](../../src/sim/pacing.ts#L6), the [spatial index](spatial-index.md), [`isWaterTile`](../../src/sim/terrain.ts#L68),
-  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L277)/[`isRiverTile`](../../src/sim/hydrology.ts#L288), and
+  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L526)/[`isRiverTile`](../../src/sim/hydrology.ts#L537), and
   [`timberMultiplier`](../../src/sim/ecology.ts#L178)/[`isRoadTile`](../../src/sim/ecology.ts#L168)/[`recordRoadStep`](../../src/sim/ecology.ts#L138).
 - Emits house and walker events ([events](events.md)) that render uses to rebuild houses and spawn effects.
 

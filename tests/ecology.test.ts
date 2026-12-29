@@ -192,7 +192,9 @@ describe('ecoVersion bumps only on visible changes', () => {
     // plus immediate bumps when a terrain edit clears a tree.
     expect(bumps).toBeLessThanOrEqual(6000 / ECO_PUBLISH_PERIOD + edits);
     expect(bumps).toBeLessThan(442 / 3);
-    // Hash of forest + roads after 6000 ticks, computed with the pre-change code (9f45868).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('260ebf9d');
+    // Hash of forest + roads after 6000 ticks: a lock on the default game's ecology. First computed with the
+    // pre-publish-cadence code (9f45868, '260ebf9d'); re-recorded when map generation gained great rivers, lakes and
+    // roomy start sites (the default island and its start positions changed).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('813a5dcb');
   }, 60000);
 });

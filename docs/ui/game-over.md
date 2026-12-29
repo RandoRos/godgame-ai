@@ -9,4 +9,4 @@
 - **Play Again** calls `onRestart`; `main.ts` passes `location.reload()`.
 - **Keep Watching** dismisses the modal; the sim keeps running (`tickWorld` keeps ticking with a winner set, but the AI stops).
 
-The winner is decided in [`tickWorld`](../../src/sim/world.ts#L62) ([world and tick](../sim/world-and-tick.md)).
+The winner is decided in [`tickWorld`](../../src/sim/world.ts#L88) ([world and tick](../sim/world-and-tick.md)).

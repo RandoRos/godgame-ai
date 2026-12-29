@@ -11,7 +11,7 @@ without diffing the whole world every frame.
 | [`drainEvents`](../../src/sim/events.ts#L19) | `(world) => SimEvent[]` | Returns all pending events and empties the buffer. |
 | [`MAX_PENDING_EVENTS`](../../src/sim/events.ts#L9) | 4096 | When the buffer reaches this size, the oldest half is dropped (bounds memory in headless runs that never drain). |
 
-## Event kinds ([`SimEvent`](../../src/sim/types.ts#L120))
+## Event kinds ([`SimEvent`](../../src/sim/types.ts#L131))
 
 Tile edits, banners and swamps use integer tile coordinates; houses, walkers and powers use world coordinates.
 Every event has `tick`.
