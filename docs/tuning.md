@@ -87,7 +87,7 @@ Tests: `tests/ecology.test.ts`.
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L76) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L78) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L641), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L643), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L645) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
-| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L37) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
+| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L43) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
 | Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L614), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L610), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L612), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L638), [`GRASS_RADIUS`](../src/render/vegetation.ts#L639) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
@@ -99,7 +99,7 @@ Tests: `tests/ecology.test.ts`.
 | Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L109)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
 | What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L59) | small props, grass, walkers, VFX excluded |
 | Water height | [`WATER_Y`](../src/render/worldView.ts#L73) | `WATER_LEVEL + 0.2` |
-| River colours | `riverShade` in [`createRiverLayer`](../src/render/rivers.ts#L201) | |
+| River colours | `riverShade` in [`createRiverLayer`](../src/render/rivers.ts#L261) | |
 
 ## Lighting and time of day
 
@@ -153,7 +153,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L95) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L193) |
-| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L123) |
+| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L124) |
 
 Drag repeat: [`createInputController`](../src/ui/brush.ts#L87) `intervalMs` default 90 ms.
 

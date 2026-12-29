@@ -6,7 +6,7 @@ Pure and deterministic.
 
 ## Data
 
-Stored in `world.ecology` ([`WorldEcology`](../../src/sim/types.ts#L77)), arrays of `size × size` tiles, index `z * size + x`:
+Stored in `world.ecology` ([`WorldEcology`](../../src/sim/types.ts#L82)), arrays of `size × size` tiles, index `z * size + x`:
 
 | Field | Type | Meaning |
 |---|---|---|
