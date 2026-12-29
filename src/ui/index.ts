@@ -21,3 +21,5 @@ export * from './commandBar';
 export * from './gameOver';
 export * from './alerts';
 export * from './loadingScreen';
+export * from './inspectLogic';
+export * from './inspectTooltip';

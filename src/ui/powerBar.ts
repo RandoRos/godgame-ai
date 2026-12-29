@@ -1,5 +1,5 @@
 import type { PowerId, WorldState } from '../sim/types';
-import { PLAYER_TRIBE, canAfford, matchHotkey, toggleSelection, type TerrainMode } from './inputLogic';
+import { PLAYER_TRIBE, canAfford, matchHotkey, toggleSelection, toggleTerrainMode, type TerrainMode } from './inputLogic';
 import { manaRing } from './hudLogic';
 import { ICONS, PLATES, iconSvg } from './icons';
 import { acquireTheme, createPanel, injectCss, releaseTheme } from './theme';
@@ -25,7 +25,9 @@ export interface TerrainToolOptions {
   /** Hotkey for Raise. No key means no badge and no shortcut. */
   raiseKey?: string;
   lowerKey?: string;
-  /** Fired when the left-click terrain mode changes. */
+  /** Optional mana cost per raise/lower edit shown as a pill on each button. */
+  cost?: number;
+  /** Fired when the left-click terrain mode changes (including deselection back to null). */
   onMode?(mode: TerrainMode): void;
 }
 
@@ -48,10 +50,16 @@ export interface PowerBar {
   select(id: PowerId | null): void;
   /** Affordability as of the last update(). */
   affordable(id: PowerId): boolean;
-  /** Left-click terrain tool used while no power is selected. */
+  /** Left-click terrain tool used while no power is selected (null = neutral inspect cursor). */
   terrainMode(): TerrainMode;
-  /** Switch terrain tool; also deselects any power (fires onSelect(null) if one was selected). */
+  /** Switch terrain tool (null returns to neutral cursor); selecting a tool deselects any power. */
   setTerrainMode(mode: TerrainMode): void;
+  /** True when the player has enough mana for terrain sculpting (always true if no cost configured). */
+  affordableTerrain(): boolean;
+  /** True when either a power or a Raise/Lower terrain tool is armed. */
+  hasActiveTool(): boolean;
+  /** Deselect any armed power and terrain tool, returning to the neutral cursor. */
+  clearAll(): void;
   /** Root element (for layout tweaks or tests). */
   readonly element: HTMLElement;
   dispose(): void;
@@ -138,8 +146,10 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
   root.setAttribute('aria-label', 'Powers');
 
   let current: PowerId | null = null;
-  let mode: TerrainMode = 'raise';
+  let mode: TerrainMode = null;
   let lastMana = -1;
+  const terrainCost = opts.terrain?.cost ?? 0;
+  let terrainAffordable = terrainCost <= 0;
   const afford = new Map<PowerId, boolean>();
 
   const tip = document.createElement('div');
@@ -194,17 +204,29 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
   };
   const kbdTip = (key?: string): string => (key ? `<span>Key <span class="gg-kbd">${key.toUpperCase()}</span></span>` : '');
 
-  // Terrain tools.
-  const terrainBtns: { m: TerrainMode; el: HTMLButtonElement }[] = [];
+  // Terrain tools (unselected by default; clicking again or pressing Esc returns to the neutral cursor).
+  const terrainBtns: { m: 'raise' | 'lower'; el: HTMLButtonElement }[] = [];
   if (opts.terrain) {
     const t = opts.terrain;
     for (const [m, label, key] of [['raise', 'Raise', t.raiseKey], ['lower', 'Lower', t.lowerKey]] as const) {
       const b = makeButton(label, m, key);
+      if (terrainCost > 0) {
+        b.classList.add('gg-poor');
+        const cost = document.createElement('span');
+        cost.className = 'gg-pcost';
+        cost.innerHTML = `${ICONS.drop}<span>${terrainCost}</span>`;
+        b.append(cost);
+      }
       b.setAttribute('aria-pressed', 'false');
-      b.setAttribute('aria-label', `${label} terrain${key ? ` (${key})` : ''}`);
-      b.addEventListener('click', () => setTerrainMode(m));
-      b.addEventListener('pointerenter', () => showTip(b,
-        `<b>${label} terrain</b>${DEFAULT_DESC[m]}<div class="gg-tip-meta">${kbdTip(key)}<span>Shift: ${m === 'raise' ? 'lower' : 'raise'}</span></div>`));
+      b.setAttribute('aria-label', `${label} terrain${key ? ` (${key})` : ''}${terrainCost > 0 ? `, ${terrainCost} mana` : ''}`);
+      b.addEventListener('click', () => setTerrainMode(toggleTerrainMode(current === null ? mode : null, m)));
+      b.addEventListener('pointerenter', () => {
+        const costMeta = terrainCost > 0
+          ? `<span class="${terrainAffordable ? '' : 'poor'}">${terrainCost} mana${terrainAffordable ? '' : ' · not enough'}</span>`
+          : '';
+        showTip(b,
+          `<b>${label} terrain</b>${DEFAULT_DESC[m]}<div class="gg-tip-meta">${kbdTip(key)}${costMeta}<span>Shift/Ctrl: ${m === 'raise' ? 'lower' : 'raise'}</span></div>`);
+      });
       body.append(b);
       terrainBtns.push({ m, el: b });
     }
@@ -289,6 +311,10 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
   function select(id: PowerId | null): void {
     if (id === current) return;
     current = id;
+    if (id !== null && mode !== null) {
+      mode = null;
+      opts.terrain?.onMode?.(null);
+    }
     render();
     opts.onSelect(id);
   }
@@ -299,6 +325,19 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
     else render();
     if (changed) opts.terrain?.onMode?.(m);
   }
+  function clearAll(): void {
+    const hadMode = mode !== null;
+    const hadPower = current !== null;
+    mode = null;
+    if (hadPower) {
+      current = null;
+      render();
+      opts.onSelect(null);
+    } else if (hadMode) {
+      render();
+    }
+    if (hadMode) opts.terrain?.onMode?.(null);
+  }
   render();
 
   const onKey = (e: KeyboardEvent): void => {
@@ -306,15 +345,15 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (opts.terrain && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      const m: TerrainMode | null = k === opts.terrain.raiseKey?.toLowerCase() ? 'raise'
+      const m: 'raise' | 'lower' | null = k === opts.terrain.raiseKey?.toLowerCase() ? 'raise'
         : k === opts.terrain.lowerKey?.toLowerCase() ? 'lower' : null;
-      if (m) { setTerrainMode(m); e.preventDefault(); return; }
+      if (m) { setTerrainMode(toggleTerrainMode(current === null ? mode : null, m)); e.preventDefault(); return; }
     }
     const r = matchHotkey(e, opts.powers);
     if (!r) return;
     if (r.kind === 'clear') {
-      if (current === null) return;
-      select(null);
+      if (current === null && mode === null) return;
+      clearAll();
     } else {
       select(toggleSelection(current, r.id));
     }
@@ -325,6 +364,13 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
   return {
     update(world: WorldState): void {
       const mana = world.mana[PLAYER_TRIBE];
+      if (terrainCost > 0) {
+        const ok = canAfford(mana, terrainCost);
+        if (ok !== terrainAffordable) {
+          terrainAffordable = ok;
+          for (const { el } of terrainBtns) el.classList.toggle('gg-poor', !ok);
+        }
+      }
       for (const { def, el } of buttons) {
         const ok = canAfford(mana, def.cost);
         if (afford.get(def.id) === ok) continue;
@@ -346,6 +392,9 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
     affordable: (id) => afford.get(id) ?? false,
     terrainMode: () => mode,
     setTerrainMode,
+    affordableTerrain: () => terrainAffordable,
+    hasActiveTool: () => current !== null || mode !== null,
+    clearAll,
     element: root,
     dispose(): void {
       window.removeEventListener('keydown', onKey);

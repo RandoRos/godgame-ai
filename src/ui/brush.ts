@@ -36,12 +36,16 @@ export interface PowerSource {
   selected(): PowerId | null;
   /** False blocks the cast (e.g. not enough mana). Missing means always allowed. */
   affordable?(id: PowerId): boolean;
-  /** Left-click terrain tool when no power is selected. Missing means 'raise'. */
+  /** Left-click terrain tool when no power is selected, or null for the neutral inspect cursor. */
   terrainMode?(): TerrainMode;
+  /** False blocks raise/lower on tile (x, z) (e.g. enemy territory or not enough mana). Missing means allowed. */
+  canEdit?(x: number, z: number): boolean;
   /** Non-null while the player is aiming an RTS Gather or Attack target click. */
   orderTarget?(): OrderTargetMode | null;
   /** Called after an RTS order click is emitted so the UI can disarm targeting. */
   onOrderIssued?(stance: OrderTargetMode): void;
+  /** Called on a quick right-click (no drag) to deselect active tools back to the neutral cursor. */
+  onRightCancel?(): void;
 }
 
 export interface RepeatTimers {
@@ -55,7 +59,7 @@ export interface InputControllerDeps {
   pick(pos: ScreenPos): PickResult | null;
   emit(action: PlayerAction): void;
   powers?: PowerSource | null;
-  onHover?: (pick: PickResult | null) => void;
+  onHover?: (pick: PickResult | null, screen?: ScreenPos | null) => void;
   /** Milliseconds between repeated raise/lower while held. Default 90. */
   intervalMs?: number;
   now?: () => number;
@@ -96,13 +100,16 @@ export function createInputController(deps: InputControllerDeps): InputControlle
 
   const pickAt = (p: ScreenPos): PickResult | null => {
     const r = deps.pick(p);
-    deps.onHover?.(r);
+    deps.onHover?.(r, p);
     return r;
   };
   const apply = (): void => {
     if (!active || !pos) return;
     const r = pickAt(pos);
     if (!r || !throttle.tryFire(now())) return;
+    if ((active.mode.kind === 'raise' || active.mode.kind === 'lower') && deps.powers?.canEdit && !deps.powers.canEdit(r.tile.x, r.tile.z)) {
+      return;
+    }
     deps.emit(actionFor(active.mode, r));
   };
   const cancel = (): void => {
@@ -115,7 +122,7 @@ export function createInputController(deps: InputControllerDeps): InputControlle
     down(e) {
       cancel(); // a second pointerdown must never leave an old repeat timer running
       const mode = decideInputMode(
-        e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? 'raise', deps.powers?.orderTarget?.() ?? null,
+        e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? null, deps.powers?.orderTarget?.() ?? null,
       );
       if (!mode) return false;
       pos = { clientX: e.clientX, clientY: e.clientY };
@@ -148,7 +155,7 @@ export function createInputController(deps: InputControllerDeps): InputControlle
     leave() {
       if (active) return; // captured gesture: keep the last position for repeats
       pos = null;
-      deps.onHover?.(null);
+      deps.onHover?.(null, null);
     },
     cancel,
     isActive: () => active !== null,
@@ -156,7 +163,7 @@ export function createInputController(deps: InputControllerDeps): InputControlle
 }
 
 export interface InputOptions {
-  onHover?: (pick: PickResult | null) => void;
+  onHover?: (pick: PickResult | null, screen?: ScreenPos | null) => void;
   intervalMs?: number;
 }
 
@@ -183,15 +190,28 @@ export function attachInput(
     intervalMs: opts.intervalMs,
   });
 
+  let rightDown: ScreenPos | null = null;
   const onDown = (e: PointerEvent): void => {
+    if (e.button === 2) {
+      rightDown = { clientX: e.clientX, clientY: e.clientY };
+      return;
+    }
     if (ctl.down(e)) {
       try { dom.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     }
   };
   const onMove = (e: PointerEvent): void => ctl.move(e);
-  const onEnd = (e: PointerEvent): void => ctl.end(e.pointerId);
+  const onEnd = (e: PointerEvent): void => {
+    if (e.button === 2 && rightDown) {
+      const dist = Math.hypot(e.clientX - rightDown.clientX, e.clientY - rightDown.clientY);
+      rightDown = null;
+      if (dist < 5) powers?.onRightCancel?.();
+      return;
+    }
+    ctl.end(e.pointerId);
+  };
   const onLeave = (): void => ctl.leave();
-  const onBlur = (): void => ctl.cancel();
+  const onBlur = (): void => { rightDown = null; ctl.cancel(); };
 
   dom.addEventListener('pointerdown', onDown);
   dom.addEventListener('pointermove', onMove);
