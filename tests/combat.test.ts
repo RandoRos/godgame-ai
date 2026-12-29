@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AI_MANA_SPARE_FACTOR, MAX_MANA, PACING, POWER_COST, addWalker, aiMayCastEarthquake, applyAction,
-  combatPower, createTerrain, drainEvents, mulberry32, queueAction, stepAI, tickWorld,
+  combatPower, createTerrain, drainEvents, isRaider, mulberry32, queueAction, stepAI, tickWorld,
 } from '../src/sim';
 import type { Terrain, WorldState } from '../src/sim';
 import { actionFor, actionsFor, decideInputMode } from '../src/ui/inputLogic';
@@ -187,7 +187,11 @@ describe('stances, banners & input', () => {
     tickWorld(w, rng);
     expect(w.banners[1]).not.toBeNull();
     expect(w.stances[1]).toBe('attack');
+    // Raiders are mustered from the rival's walkers; once the wave is two AI steps old and has at most
+    // aiRetreatWalkers raiders left, it ends.
+    expect(w.walkers.filter((k) => k.tribe === 1 && isRaider(k)).length).toBeGreaterThan(0);
     w.walkers = w.walkers.filter((k) => k.tribe !== 1).slice(0, 1);
+    w.tick += 2 * PACING.aiPeriod;
     stepAI(w, 1, rng, false, false);
     expect(w.actions.some((a) => a.kind === 'clearBanner' && a.tribe === 1)).toBe(true);
     expect(w.actions.some((a) => a.kind === 'setStance' && a.tribe === 1 && a.stance === 'settle')).toBe(true);

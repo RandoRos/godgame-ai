@@ -192,7 +192,9 @@ describe('ecoVersion bumps only on visible changes', () => {
     // plus immediate bumps when a terrain edit clears a tree.
     expect(bumps).toBeLessThanOrEqual(6000 / ECO_PUBLISH_PERIOD + edits);
     expect(bumps).toBeLessThan(442 / 3);
-    // Hash of forest + roads after 6000 ticks, computed with the pre-change code (9f45868).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('260ebf9d');
+    // Hash of forest + roads after 6000 ticks. First computed with the pre-change code (9f45868); recomputed
+    // when the rival AI pacing changed (branch ai-pacing: no attack wave in the first 20 min), which changes
+    // where people walk and settle in this game. The ecology code itself was not changed then.
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('d78d43cb');
   }, 60000);
 });
