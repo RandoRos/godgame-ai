@@ -2,10 +2,11 @@ import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_C
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import { groundY } from './render/worldView';
+import { DEFAULT_SETTINGS, PRESETS } from './render/settings';
 import {
   createCameraController, createPicker, attachInput, createHud,
   createPowerBar, createDebugPanel, advanceClock,
-  createMinimap, createBrushFeedback, brushModeOf, applyGodCursor,
+  createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
 } from './ui';
 
 const TICK_MS = 100; // fixed simulation step, independent of frame rate
@@ -52,11 +53,17 @@ let speed = 1;
 let paused = false;
 let fps = 60;
 const clock = { acc: 0 };
+const settings = createSettingsPanel(container, {
+  initial: DEFAULT_SETTINGS,
+  presets: PRESETS,
+  onChange: (patch) => view.applySettings(patch),
+  getFps: () => fps,
+});
 const debug = createDebugPanel(container, {
   onSpeed: (m) => { speed = m; },
   onPause: (p) => { paused = p; },
   onStep: () => tickWorld(world, rng),
-  onQuality: (q) => view.setQuality(q),
+  onOpenSettings: () => settings.toggle(),
 });
 const onResize = () => view.resize();
 addEventListener('resize', onResize);
@@ -91,7 +98,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     view.renderer.setAnimationLoop(null);
     removeEventListener('resize', onResize);
-    input.dispose(); debug.dispose(); powerBar.dispose(); brush.dispose(); minimap.dispose(); cursor.dispose(); hud.dispose(); camCtl.dispose();
+    input.dispose(); settings.dispose(); debug.dispose(); powerBar.dispose(); brush.dispose(); minimap.dispose(); cursor.dispose(); hud.dispose(); camCtl.dispose();
     view.dispose();
     container.replaceChildren();
   });
