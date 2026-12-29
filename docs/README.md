@@ -119,6 +119,8 @@ Pages served by the dev server:
 | `sunT` | Freeze the animated sun at time `t` seconds. |
 | `tier=1..5` | Frame the blue house of that tier up close. Add `red=1` for the red one. |
 | `view=village` / `view=red` | High three-quarter view over the blue / red village. |
+| `view=river` | The freshwater fixture map ([rivers](render/rivers.md#fixture-and-preview)) instead of the village world. |
+| `shot=wide\|falls\|lake\|meander\|delta` | With `view=river`: framed camera on the whole map, the tiered cascade, the lake, the meander or the braided delta. Camera params override it. |
 | `walkers=N` | Number of preview walkers (default 80, 240 with `perf=1`). |
 | `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). The sun is frozen at `t = 0` unless `sunT` is given. |
 | `q=low\|medium\|high\|ultra` | Apply a render preset. |

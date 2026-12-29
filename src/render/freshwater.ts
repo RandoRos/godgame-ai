@@ -36,6 +36,12 @@ export interface Freshwater {
   uTime: { value: number };
   /** Rebinds the height texture after the world view replaced it (map size change). */
   syncHeightTexture(): void;
+  /**
+   * Estuary mask (freshwaterField `estuaryMask` as an RG texture, one texel per tile over a `size` map):
+   * freshwater fades out by its G (sea share) channel, so mouths cross-fade into the sea. Without it the
+   * surface fades out by height just above sea level.
+   */
+  setEstuaryMask(tex: THREE.Texture, size: number): void;
   applySettings(s: { waterClarity: number; foam: number }): void;
   dispose(): void;
 }
@@ -68,6 +74,11 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
   const uAbsorb = uniform(new THREE.Vector3(2.6, 0.85, 0.7));
   const uFoamAmt = uniform(1);
   const uUseHf = uniform(hasHf ? 1 : 0);
+  const uUseMask = uniform(0);
+  const uMaskSize = uniform(1);
+  const emptyMask = new THREE.DataTexture(new Uint16Array([0, 0]), 1, 1, THREE.RGFormat, THREE.HalfFloatType);
+  emptyMask.needsUpdate = true;
+  const maskNode = texture(emptyMask);
 
   const heightTexNode = texture(hf0.uHeightTex.value);
   const normalNode = texture(normalMap);
@@ -212,7 +223,11 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     // Chutes: sloped reaches below waterfall steepness break into flow-aligned white streaks
     // instead of reading as smooth glass ramps.
     const chute = smoothstep(0.06, 0.25, steep).mul(float(1.0).sub(face)).mul(0.6);
-    const cov = clamp(max(max(foamAttr, max(rapid, chute).mul(brk.add(0.3))), shoreLine), 0.0, 1.0).mul(uFoamAmt);
+    // Estuary: a ragged churn band where river water meets the sea (mid sea share of the estuary mask).
+    const estShare = maskNode.sample(P.xz.div(uMaskSize)).g;
+    const estuaryFoam = estShare.mul(float(1.0).sub(estShare)).mul(4.0).mul(uUseMask)
+      .mul(smoothstep(0.35, 0.75, brk.add(lace.mul(0.35)))).mul(smoothstep(uSeaY.add(0.55), uSeaY.add(0.2), P.y)).mul(0.85);
+    const cov = clamp(max(max(max(foamAttr.mul(float(1.0).sub(face.mul(0.75))), max(rapid, chute).mul(brk.add(0.3))), shoreLine), estuaryFoam), 0.0, 1.0).mul(uFoamAmt);
     const patFoam = smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.3), pat).mul(smoothstep(0.0, 0.1, cov));
     const foam = clamp(max(patFoam, fallFoam), 0.0, 1.0);
     const foamCol = vec3(0.93, 0.97, 0.98).mul(sunIrr.mul(float(0.6).add(NdL.mul(0.4))).add(ambient));
@@ -227,7 +242,12 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     // Soft shoreline (real depth) and ribbon end / bank fades.
     // Deep carved channels (large depth floor) meet walls, not beaches: no contact fade there.
     const shore = mix(float(1.0), smoothstep(0.0, 0.045, depthTex), uUseHf.mul(float(1.0).sub(smoothstep(0.25, 0.4, depthBias))).mul(float(1.0).sub(isVeil)));
-    const sea = float(1.0).sub(smoothstep(uSeaY.add(0.25), uSeaY.add(0.03), P.y).mul(float(1.0).sub(isVeil)));
+    // Sea: the estuary mask's sea share (ragged by the break noise so mouths don't end on a straight seam),
+    // else a fade just above sea level.
+    const seaShare = estShare;
+    const seaMask = smoothstep(0.15, 0.85, seaShare.add(brk.sub(0.5).mul(0.5)));
+    const seaH = smoothstep(uSeaY.add(0.25), uSeaY.add(0.03), P.y);
+    const sea = float(1.0).sub(mix(seaH, seaMask, uUseMask).mul(float(1.0).sub(isVeil)));
     // Sharpened so draped ribbons get a crisp bank edge instead of a wide milky fringe over grass.
     const k = clamp(smoothstep(0.1, 0.75, fade).mul(shore).mul(sea), 0.0, 1.0);
     // `col` is premultiplied (emitted light; the bed shows through with 1 - alpha). three multiplies
@@ -250,6 +270,11 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     syncHeightTexture() {
       if (hasHf && heightTexNode.value !== hf0.uHeightTex.value) heightTexNode.value = hf0.uHeightTex.value;
     },
+    setEstuaryMask(tex, size) {
+      maskNode.value = tex;
+      uMaskSize.value = size;
+      uUseMask.value = 1;
+    },
     applySettings(s) {
       const murk = THREE.MathUtils.lerp(1.8, 0.6, THREE.MathUtils.clamp(s.waterClarity, 0, 1));
       uAbsorb.value.set(2.6, 0.85, 0.7).multiplyScalar(murk);
@@ -259,6 +284,7 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
       material.dispose();
       normalMap.dispose();
       foamTex.dispose();
+      emptyMask.dispose();
     },
   };
 }

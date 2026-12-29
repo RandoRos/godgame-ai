@@ -11,9 +11,10 @@ import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { createFreshwater } from './freshwater';
 import type { FreshwaterLightUniforms } from './freshwater';
-import { buildFreshField, buildSurfaceGrid, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
+import { buildFreshField, buildSurfaceGrid, estuaryMask, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
 import { createRiverPropsLayer } from './riverProps';
-import type { RiverPropPlacement, WaterwheelSlot } from './riverProps';
+import type { BankRock, RiverPropPlacement, WaterwheelSlot } from './riverProps';
+import { MAX_BANK_ROCKS } from './riverProps';
 import type { TerrainUniforms } from './terrainLook';
 import { groundY } from './terrainMesh';
 
@@ -248,6 +249,8 @@ export interface RiverLayerOptions {
   hf?: TerrainUniforms;
   /** Sun and sky uniforms (the ocean's), so fresh and sea water are lit alike. */
   light?: FreshwaterLightUniforms;
+  /** The ocean's estuary mask slot: rivers.ts writes the mask, the ocean fades out over fresh water. */
+  estuary?: { value: THREE.Texture };
 }
 
 /**
@@ -318,6 +321,27 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
 
   const propsLayer = createRiverPropsLayer(scene);
 
+  // Estuary mask (see freshwaterField `estuaryMask`): shared by this layer and the ocean.
+  let maskTex: THREE.DataTexture | null = null;
+  let maskData = new Uint16Array(2);
+  const writeEstuary = (t: WorldState['terrain'], field: ReturnType<typeof buildFreshField>): void => {
+    const s = field.size;
+    const m = estuaryMask(t, field);
+    if (!maskTex || maskTex.image.width !== s) {
+      maskTex?.dispose();
+      maskData = new Uint16Array(s * s * 2);
+      maskTex = new THREE.DataTexture(maskData, s, s, THREE.RGFormat, THREE.HalfFloatType);
+      maskTex.magFilter = THREE.LinearFilter;
+      maskTex.minFilter = THREE.LinearFilter;
+      maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
+      maskTex.generateMipmaps = false;
+    }
+    for (let i = 0; i < m.length; i++) maskData[i] = THREE.DataUtils.toHalfFloat(m[i]!);
+    maskTex.needsUpdate = true;
+    fresh.setEstuaryMask(maskTex, s);
+    if (opts.estuary) opts.estuary.value = maskTex;
+  };
+
   let builtHydroVer = -1;
   let builtDetailKey = -1;
   let builtSize = -1;
@@ -338,6 +362,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const size = eco.size;
     const { flow, flowDir, roads } = eco;
     const field = buildFreshField(t, eco);
+    writeEstuary(t, field);
     const { surf: fSurf, pool: fPool, measured } = field;
     // One continuous surface over all wet tiles and a shore ring (rivers, lakes, junctions).
     const grid = measured ? buildSurfaceGrid(field, flow, flowDir, (x, z) => groundY(t, x, z), (x, z) => tileGround(t, x, z), 2) : null;
@@ -373,6 +398,19 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       for (const [ox, oz] of occupied) if ((ox - x) * (ox - x) + (oz - z) * (oz - z) < d2) return false;
       return true;
     };
+    const rocks: BankRock[] = [];
+    const rockCells = new Set<number>();
+    /** Bank rock on the ground at (x, z); one per 0.3-tile cell, never inside a landmark's footprint. */
+    const addRock = (x: number, z: number, scale: number, seed: number): void => {
+      if (rocks.length >= MAX_BANK_ROCKS) return;
+      const key = Math.round(x / 0.3) * 4096 + Math.round(z / 0.3);
+      if (rockCells.has(key) || !farFromProps(x, z, 0.28)) return;
+      const g = groundY(t, x, z);
+      if (g < SEA_Y - 0.02) return;
+      rockCells.add(key);
+      rocks.push({ x, y: g - 0.025 * scale, z, rotY: hash1(x, z, seed) * 6.28, scale, squash: 0.7 + hash1(x, z, seed + 1) * 0.6 });
+    };
+
     const addProp = (p: RiverPropPlacement, spacing: number): boolean => {
       if (props.length >= 500 || !farFromProps(p.x, p.z, spacing)) return false;
       props.push(p);
@@ -545,13 +583,32 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
           emitVeils(samples, yc, steepA, dist, fallStart, i, halfW);
           fallStart = -1;
         }
-        if (prevSteep > 0.45 && steep <= 0.32 && dist[i]! - (lastPlunge >= 0 ? dist[lastPlunge]! : -10) > 1.2 && yc[i]! > SEA_Y + 0.1) {
+        if (prevSteep > 0.45 && steep <= 0.32 && dist[i]! - (lastPlunge >= 0 ? dist[lastPlunge]! : -10) > 1.2 && yc[i]! > SEA_Y - 0.1) {
           lastPlunge = i;
           addMistCluster(p.x + tx * 0.15, yc[i]!, p.z + tz * 0.15, 0.6 + Math.min(0.6, halfW * 0.35), hash1(p.x, p.z, 7));
+          emitPlungeRing(p.x + tx * 0.25, yc[i]!, p.z + tz * 0.25, 0.3 + halfW * 0.5, tx, tz);
+          // Tumbled rocks round the pool rim: on the shore or just breaking the surface, never mid-pool.
+          for (let r = 0; r < 9; r++) {
+            const ang = (r / 9) * Math.PI * 2 + hash1(p.x, p.z, 41) * 0.7;
+            const rr = (halfW + 0.2) * (1 + hash1(p.x, p.z, 43 + r) * 0.4);
+            const rx = p.x + tx * 0.25 + Math.cos(ang) * rr, rz = p.z + tz * 0.25 + Math.sin(ang) * rr;
+            if (groundY(t, rx, rz) > yc[i]! - 0.1) addRock(rx, rz, 0.85 + hash1(rx, rz, 47) * 0.8, 49);
+          }
           for (const s of [-1, 1]) {
             const bx = p.x + px * halfW * 1.05 * s, bz = p.z + pz * halfW * 1.05 * s;
             const by = groundY(t, bx, bz);
             if (by > SEA_Y) addProp({ kind: 'boulder', x: bx, y: Math.max(by, yc[i]! - 0.12) - 0.04, z: bz, rotY: hash1(bx, bz, 11 + s) * 6.28, scale: 0.9 + hash1(bx, bz, 13 + s) * 0.7 }, 0.35);
+          }
+        }
+        // Bank rocks along steep reaches, beside fall faces and just below falls.
+        const nearFall = steep > 0.06 || (lastPlunge >= 0 && dist[i]! - dist[lastPlunge]! < 1.6);
+        if (nearFall) {
+          for (const s of [-1, 1]) {
+            const h = hash1(p.x, p.z, 61 + s);
+            if (h > 0.6) continue;
+            const off = halfW * (0.95 + h * 0.5) + 0.06;
+            const rx = p.x + px * off * s, rz = p.z + pz * off * s;
+            addRock(rx, rz, 0.7 + hash1(rx, rz, 65) * 0.9 + Math.min(0.4, steep * 0.6), 67);
           }
         }
         // Rocks breaking the surface in rapids and below falls.
@@ -590,6 +647,41 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
         for (let a = 0; a < ACROSS - 1; a++) {
           const v00 = base + i * ACROSS + a, v10 = v00 + 1, v01 = v00 + ACROSS, v11 = v01 + 1;
           RW.idx.push(v00, v01, v11, v00, v11, v10);
+        }
+      }
+    };
+
+    /**
+     * Plunge-pool churn: a flat veil-kind annulus at the base of a fall. Its veil streaks run outward
+     * (v grows with radius) so the white water boils away from the impact; the outer edge fades out.
+     */
+    const emitPlungeRing = (cx: number, cy: number, cz: number, r: number, dx: number, dz: number): void => {
+      const SEG = 18;
+      const base = veil.count;
+      const radii = [0, 0.5, 1] as const;
+      for (let k = 0; k <= SEG; k++) {
+        const ang = (k / SEG) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        // Slightly longer downstream: the churn is carried away from the face.
+        const stretch = 1 + 0.35 * Math.max(0, ca * dx + sa * dz);
+        for (const q of radii) {
+          const rr = r * q * stretch;
+          const wy = cy;
+          const wx = cx + ca * rr, wz = cz + sa * rr;
+          let fade = q === 1 ? 0 : q === 0.5 ? 0.7 : 0.55;
+          // Stay flat at pool level: drop the ring where it would cut into the fall face or a dry bank.
+          if (grid) {
+            const gy = gridAt(grid.y, wx, wz);
+            if (!Number.isFinite(gy) || gy > cy + 0.08) fade = 0;
+          }
+          if (groundY(t, wx, wz) > cy - 0.02) fade = 0;
+          veil.vert(wx, wy + 0.025, wz, 0.45 * Math.sin(ang * 2), q * r * 2.2, 0, 0, 0, fade, 1.5, 2, ca, sa);
+        }
+      }
+      for (let k = 0; k < SEG; k++) {
+        for (let a = 0; a < radii.length - 1; a++) {
+          const v00 = base + k * radii.length + a, v01 = v00 + 1, v10 = v00 + radii.length, v11 = v10 + 1;
+          veil.idx.push(v00, v10, v11, v00, v11, v01);
         }
       }
     };
@@ -654,7 +746,8 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       starts.push({ x: sp.x, z: sp.z, spring: true });
     }
     for (let i = 0; i < size * size; i++) {
-      if (!(flow[i]! > 0) || flowDir[i]! < 0 || hasUp[i]) continue;
+      // Wetted bank tiles are part of their channel (drawn by the surface grid), not sideways streams.
+      if (!(flow[i]! > 0) || flowDir[i]! < 0 || hasUp[i] || field.bank[i]) continue;
       const x = i % size, z = (i - x) / size;
       if (!eco.springs.some((s) => s.x === x && s.z === z)) starts.push({ x, z, spring: false });
     }
@@ -897,7 +990,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     mistMesh.geometry = mGeo;
     mistMesh.visible = mIdx.length > 0;
 
-    propsLayer.setPlacements(props, wheels);
+    propsLayer.setPlacements(props, wheels, rocks);
   }
 
   const hide = (): void => {
@@ -947,6 +1040,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       scene.remove(veilMesh);
       veilMesh.geometry.dispose();
       fresh.dispose();
+      maskTex?.dispose();
       scene.remove(mistMesh);
       mistMesh.geometry.dispose();
       mistMat.dispose();
