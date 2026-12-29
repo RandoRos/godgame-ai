@@ -83,6 +83,14 @@ export const PACING = {
   growthTicks: [0, 600, 500, 400, 320, 250] as const,
 
   // ------------------------------------------------------------------- mana
+  /** Starting mana per tribe so the player can sculpt right away without breaking slow power pacing. */
+  startMana: 6,
+  /** Mana cost per tile raise/lower edit that changes terrain height. */
+  sculptCost: 1,
+  /** Chebyshev radius around any enemy house that is unconditionally protected from terrain edits (its 5x5 yard). */
+  enemyHouseProtectRadius: 2,
+  /** Chebyshev radius around an enemy house claimed as enemy territory (unless a friendly house is strictly closer). */
+  territoryRadius: 4,
   /**
    * Mana per tick per person living in a house (~3x slower than prototype): 10 people give 0.12 mana/s,
    * so an early village affords Swamp (25) after ~4-5 min, Earthquake (60) after ~8-10 min, and Flood (300)

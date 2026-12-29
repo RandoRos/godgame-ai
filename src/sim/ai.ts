@@ -1,5 +1,5 @@
 // Rival AI: simple, deterministic. Queues actions only; they apply at the start of the next tick.
-import { queueAction } from './actions';
+import { isEnemyTerritory, queueAction, SCULPT_COST } from './actions';
 import { aiMemory, isProvoked } from './aiState';
 import { PACING } from './pacing';
 import { isRaider, tribePopulation } from './people';
@@ -169,6 +169,7 @@ function nearestLandTile(world: WorldState, tx: number, tz: number, maxR: number
 }
 
 function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void {
+  if (world.mana[tribe] < SCULPT_COST) return;
   const t = world.terrain;
   const n = t.size + 1;
   let houseCount = 0, walkerCount = 0;
@@ -207,11 +208,12 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
       let touchesHouse = false;
       for (let k = 0; k < 4 && !touchesHouse; k++)
         if (c[k] === moved && houseCorner(x + (k & 1), z + (k >> 1))) touchesHouse = true;
-      if (touchesHouse) continue;
+      if (touchesHouse || isEnemyTerritory(world, tribe, x, z)) continue;
       edits.push({ kind, x, z, dev: Math.abs(moved - target) });
     }
   edits.sort((a, b) => b.dev - a.dev); // stable
-  for (let k = 0; k < Math.min(AI_EDITS_PER_STEP, edits.length); k++) {
+  const budget = Math.min(AI_EDITS_PER_STEP, edits.length, Math.floor(world.mana[tribe] / SCULPT_COST));
+  for (let k = 0; k < budget; k++) {
     const e = edits[k]!;
     queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
   }

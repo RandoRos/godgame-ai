@@ -3,11 +3,58 @@ import { noteProvocation, powerProvokes } from './aiState';
 import { bumpEcoVersion, clearForestAround } from './ecology';
 import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
+import { PACING } from './pacing';
 import { castPower } from './powers';
 import { isWaterTile, lowerTile, raiseTile } from './terrain';
-import type { PlayerAction, TribeStance, WorldState } from './types';
+import type { PlayerAction, TribeId, TribeStance, WorldState } from './types';
 
 const VALID_STANCES: ReadonlySet<TribeStance> = new Set(['settle', 'gather', 'attack']);
+
+/** Mana cost of a single terrain raise or lower edit that modifies height. */
+export const SCULPT_COST = PACING.sculptCost;
+/** Hard-protected Chebyshev radius around every enemy house (its 5x5 yard). */
+export const ENEMY_HOUSE_PROTECT_RADIUS = PACING.enemyHouseProtectRadius;
+/** Territory Chebyshev radius around enemy houses (blocked unless a friendly house is strictly closer). */
+export const TERRITORY_RADIUS = PACING.territoryRadius;
+
+export type EditBlockReason = 'bounds' | 'mana' | 'territory';
+export type TileEditCheck = { ok: true } | { ok: false; reason: EditBlockReason };
+
+/**
+ * True when tile (tx, tz) belongs to the opposing tribe's settled area:
+ * - Always true within ENEMY_HOUSE_PROTECT_RADIUS (2 tiles = enemy house's 5x5 yard).
+ * - True within TERRITORY_RADIUS (4 tiles) of an enemy house unless `tribe` owns a strictly closer house.
+ */
+export function isEnemyTerritory(world: WorldState, tribe: TribeId, tx: number, tz: number): boolean {
+  const enemy: TribeId = tribe === 0 ? 1 : 0;
+  let nearestEnemy = Infinity;
+  let nearestOwn = Infinity;
+  for (const h of world.houses) {
+    const d = Math.max(Math.abs(Math.floor(h.x) - tx), Math.abs(Math.floor(h.z) - tz));
+    if (h.tribe === enemy) {
+      if (d < nearestEnemy) nearestEnemy = d;
+    } else if (h.tribe === tribe) {
+      if (d < nearestOwn) nearestOwn = d;
+    }
+  }
+  if (nearestEnemy <= ENEMY_HOUSE_PROTECT_RADIUS) return true;
+  return nearestEnemy <= TERRITORY_RADIUS && nearestEnemy <= nearestOwn;
+}
+
+/**
+ * Check whether `tribe` is allowed to raise or lower tile (x, z). Shared by sim action execution and
+ * UI brush feedback so both enforce the exact same bounds, territory, and mana rules.
+ */
+export function canEditTile(world: WorldState, tribe: TribeId, x: number, z: number): TileEditCheck {
+  if (tribe !== 0 && tribe !== 1) return { ok: false, reason: 'bounds' };
+  const size = world.terrain.size;
+  if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= size || z >= size) {
+    return { ok: false, reason: 'bounds' };
+  }
+  if (isEnemyTerritory(world, tribe, x, z)) return { ok: false, reason: 'territory' };
+  if (world.mana[tribe] < SCULPT_COST) return { ok: false, reason: 'mana' };
+  return { ok: true };
+}
 
 /** Append an action to the world's FIFO queue. It takes effect at the start of the next tickWorld. */
 export function queueAction(world: WorldState, action: PlayerAction): void {
@@ -41,24 +88,24 @@ function applyActionInternal(world: WorldState, action: PlayerAction, rng: () =>
   switch (action.kind) {
     case 'raise':
     case 'lower': {
-      const { x, z } = action;
+      const { x, z, tribe } = action;
+      const check = canEditTile(world, tribe, x, z);
+      if (!check.ok) return { ok: false, hydroDirty: false };
       const t = world.terrain;
-      if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= t.size || z >= t.size) {
-        return { ok: false, hydroDirty: false };
-      }
       const n = t.size + 1;
       const i = z * n + x;
       const c0 = t.heights[i]!, c1 = t.heights[i + 1]!, c2 = t.heights[i + n]!, c3 = t.heights[i + n + 1]!;
       const ok = action.kind === 'raise' ? raiseTile(t, x, z) : lowerTile(t, x, z);
       const changed = ok && (t.heights[i] !== c0 || t.heights[i + 1] !== c1 || t.heights[i + n] !== c2 || t.heights[i + n + 1] !== c3);
       if (changed) {
-        emitEvent(world, { kind: 'tileEdited', tick: world.tick, tribe: action.tribe, op: action.kind, x, z });
+        world.mana[tribe] = Math.max(0, world.mana[tribe] - SCULPT_COST);
+        emitEvent(world, { kind: 'tileEdited', tick: world.tick, tribe, op: action.kind, x, z });
         if (world.ecology) {
           if (clearForestAround(world.ecology, x, z, 0)) bumpEcoVersion(world.ecology);
           if (!deferHydro) recomputeHydrology(world, true);
         }
       }
-      return { ok, hydroDirty: changed };
+      return { ok: changed, hydroDirty: changed };
     }
     case 'power': {
       const provokes = powerProvokes(world, action.tribe, action.power, action.x, action.z);
