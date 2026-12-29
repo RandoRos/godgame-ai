@@ -3,9 +3,9 @@
 **Purpose.** Draw the sim's rivers ([hydrology](../sim/hydrology.md)) as flowing water ribbons with waterfalls, plunge
 pools and mist, plus riverside landmarks built from the prop kit.
 
-## `createRiverLayer(scene)` → [`RiverLayer`](../../src/render/rivers.ts#L16)
+## `createRiverLayer(scene)` → [`RiverLayer`](../../src/render/rivers.ts#L20)
 
-[`createRiverLayer`](../../src/render/rivers.ts#L201) creates:
+[`createRiverLayer`](../../src/render/rivers.ts#L261) creates:
 
 - `rivers` mesh: ribbons with a TSL shader. Per-vertex attributes `aSteep` (waterfall-ness), `aFlow` (discharge) and
   `aPool` (1 on spring and plunge pools). Flow speed is `1.1 + 2.8 × aSteep + clamp(0.22 × aFlow, 0, 0.7)`.
@@ -17,11 +17,11 @@ pools and mist, plus riverside landmarks built from the prop kit.
 `update(world, time)` rebuilds in two cases:
 
 - **Hydrology**: `ecology.hydroVersion` or the map size changed. Rebuilds at once and recomputes
-  [`riverReach`](../../src/render/rivers.ts#L45) (tiles within [`BRIDGE_REACH`](../../src/render/rivers.ts#L32) = 2,
-  [`BLOCK_REACH`](../../src/render/rivers.ts#L30) = 3 and [`MILL_REACH`](../../src/render/rivers.ts#L28) = 5 of a flowing tile).
-- **Detail**: [`riverDetailKey`](../../src/render/rivers.ts#L75) changed. It hashes road wear bands (≥ 40, ≥ 50) on tiles near rivers
+  [`riverReach`](../../src/render/rivers.ts#L51) (tiles within [`BRIDGE_REACH`](../../src/render/rivers.ts#L38) = 2,
+  [`BLOCK_REACH`](../../src/render/rivers.ts#L36) = 3 and [`MILL_REACH`](../../src/render/rivers.ts#L34) = 5 of a flowing tile).
+- **Detail**: [`riverDetailKey`](../../src/render/rivers.ts#L81) changed. It hashes road wear bands (≥ 40, ≥ 50) on tiles near rivers
   (bridges), level 2+ houses within `MILL_REACH` (position, tribe; watermills) and any house within `BLOCK_REACH` (blocks a mill
-  spot). These rebuilds are rate-limited to one per [`RIVER_DETAIL_INTERVAL`](../../src/render/rivers.ts#L37) = 1 s.
+  spot). These rebuilds are rate-limited to one per [`RIVER_DETAIL_INTERVAL`](../../src/render/rivers.ts#L43) = 1 s.
 
 Forest growth, roads away from water and house upgrades beyond level 2 no longer rebuild rivers. The key reads `ecology.roads`
 directly every frame, so it does not wait for `ecoVersion`. `version` bumps on every rebuild (river props cast shadows, so the

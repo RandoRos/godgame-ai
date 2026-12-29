@@ -2,10 +2,10 @@
 
 ## Render preview: `preview.ts`
 
-[`startPreview`](../../src/render/preview.ts#L123)`(container)` runs the renderer on a fake world, without the sim:
+[`startPreview`](../../src/render/preview.ts#L124)`(container)` runs the renderer on a fake world, without the sim:
 
-- `FakeTerrain`: a fixed 64×64 ([`SIZE`](../../src/render/preview.ts#L9)) island with flat village plateaus and a raised castle terrace.
-- [`PREVIEW_HOUSES`](../../src/render/preview.ts#L48): the `VILLAGE` template (one castle, two manors, cottages, huts, tents) placed for blue
+- `FakeTerrain`: a fixed 64×64 ([`SIZE`](../../src/render/preview.ts#L10)) island with flat village plateaus and a raised castle terrace.
+- [`PREVIEW_HOUSES`](../../src/render/preview.ts#L49): the `VILLAGE` template (one castle, two manors, cottages, huts, tents) placed for blue
   (north-west) and red (south-east, mirrored). With `perf=1` two more villages are added (60 houses total).
 - Walkers commute between houses of their village in 100 ms steps; a 3×3 swamp patch sits at tile (27, 54).
 - The sun follows a slow arc unless `sunT` is given. With `perf=1` and no `sunT` the sun is frozen at `t = 0`, so runs are

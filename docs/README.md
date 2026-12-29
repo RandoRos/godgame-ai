@@ -107,11 +107,11 @@ Pages served by the dev server:
 | Page | Entry | Purpose |
 |---|---|---|
 | `/` (`index.html`) | [`src/main.ts`](../src/main.ts) | The game. |
-| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L123) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
+| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L124) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
 | `/ui-preview.html` | [`src/ui/previewMain.ts`](../src/ui/previewMain.ts) | Real sim world with every HUD widget, for screenshots. |
 | `/docs.html` | [`src/docs/main.ts`](../src/docs/main.ts) | Interactive live reference (no three.js, no game). |
 
-`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L123):
+`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L124):
 
 | Param | Effect |
 |---|---|

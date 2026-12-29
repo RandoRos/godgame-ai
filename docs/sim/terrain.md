@@ -27,7 +27,7 @@
 The returned [`Terrain`](../../src/sim/types.ts#L7) has:
 
 - `heightAt(x, z)`: rounds to the nearest vertex and clamps to the grid. For a smooth rendered height use
-  [`groundY`](../../src/render/terrainMesh.ts#L217) in render.
+  [`groundY`](../../src/render/terrainMesh.ts#L218) in render.
 - `raise(x, z)` / `lower(x, z)`: change one vertex by ±1 (rounded, ignored off-grid or at the height limit),
   then propagate the step rule outward.
 - `isFlat(x, z)`: all four corners equal and above `WATER_LEVEL`. This is the "buildable" test.

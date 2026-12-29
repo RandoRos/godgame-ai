@@ -185,7 +185,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   // Entities [render-builder wiring]: one instanced mesh per house tier + animated walkers (models.ts).
   const entities = createEntityLayer(scene, MAX_HOUSES, MAX_WALKERS);
   const vegetation = createVegetationLayer(scene);
-  const rivers = createRiverLayer(scene);
+  const rivers = createRiverLayer(scene, { hf: hfUniforms, light: waterUniforms }); // freshwater shares sea lighting and the height field
   const warned = { swamps: false };
   function warnCap(kind: keyof typeof warned, count: number, cap: number): void {
     if (count <= cap || warned[kind]) return;
@@ -565,6 +565,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     for (const k of OCEAN_KEYS) (part as Record<string, unknown>)[k] = s[k];
     if (o.applySettings) o.applySettings(part);
     else o.setReflections?.(s.reflections);
+    rivers.applySettings(s);
   }
 
   function applySettings(patch: Partial<RenderSettings>): void {
