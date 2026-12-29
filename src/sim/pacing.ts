@@ -7,8 +7,10 @@ export const PACING = {
   // ---------------------------------------------------------------- walkers
   /** Walkers spawned per tribe by createWorld. */
   startWalkers: 4,
-  /** A walker steps one tile every N ticks (15 = 1.5 s per tile). */
+  /** A walker steps one tile every N ticks while settling (15 = 1.5 s per tile). */
   walkerMoveTicks: 15,
+  /** Faster march cadence while executing a Gather or Attack order (10 = 1.0 s per tile). */
+  marchMoveTicks: 10,
   /** Per-tick chance that a walker standing on a free building site settles there (0.05 = ~2 s wait). */
   settleChance: 0.05,
   /** Per-tick chance that two same-tribe walkers on one tile merge while settling/attacking. */
@@ -27,6 +29,12 @@ export const PACING = {
   raidPeriodTicks: 10,
   /** Combat power multiplier bonus per elevation level above the opponent (clamped [-0.25, +0.5]). */
   highGroundBonus: 0.25,
+  /** Attacking walkers peel off to fight enemies within this Manhattan distance along their march. */
+  attackAggroRadius: 3,
+  /** Under Gather/Attack orders, houses with pop >= 2 muster a fighter every N ticks (35 = 3.5 s). */
+  musterPeriodTicks: 35,
+  /** Max walkers out per tribe before muster pauses (keeps villages from draining endlessly). */
+  musterMaxWalkers: 24,
 
   // ----------------------------------------------------------------- houses
   /** Houses must be at least this Chebyshev distance apart (2 = no two houses on touching tiles). */

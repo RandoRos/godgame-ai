@@ -15,6 +15,7 @@ import { createTerrainRenderer, groundY, TERRAIN_SUB } from './terrainMesh';
 import { createTerrainTextures } from './texturesTerrain';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
+import { createEffectsLayer } from './effects';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
 import type { RenderSettings } from './settings';
 
@@ -204,16 +205,23 @@ export function createWorldView(container: HTMLElement): WorldView {
   swampMesh.frustumCulled = false;
   scene.add(swampMesh);
 
-  // Tribe rally banners: tall gilded pole + waving pennant + ground ring, hidden when no banner is placed.
-  const bannerPoleGeo = new THREE.CylinderGeometry(0.035, 0.045, 2.2, 8);
-  bannerPoleGeo.translate(0, 1.1, 0);
-  const bannerOrbGeo = new THREE.SphereGeometry(0.09, 10, 8);
-  bannerOrbGeo.translate(0, 2.25, 0);
-  const bannerClothGeo = new THREE.PlaneGeometry(0.85, 0.55, 6, 1);
-  bannerClothGeo.translate(0.425, 1.85, 0);
-  const bannerRingGeo = new THREE.RingGeometry(0.35, 0.5, 24);
+  // Tribe rally banners: compact gilded pole + tapered war pennant + subtle ground ring.
+  const bannerPoleGeo = new THREE.CylinderGeometry(0.018, 0.024, 1.1, 8);
+  bannerPoleGeo.translate(0, 0.55, 0);
+  const bannerOrbGeo = new THREE.SphereGeometry(0.045, 10, 8);
+  bannerOrbGeo.translate(0, 1.13, 0);
+  const pennantShape = new THREE.Shape();
+  pennantShape.moveTo(0, 0.13);
+  pennantShape.lineTo(0.42, 0.07);
+  pennantShape.lineTo(0.32, 0);
+  pennantShape.lineTo(0.42, -0.07);
+  pennantShape.lineTo(0, -0.13);
+  pennantShape.closePath();
+  const bannerClothGeo = new THREE.ShapeGeometry(pennantShape);
+  bannerClothGeo.translate(0.015, 0.93, 0);
+  const bannerRingGeo = new THREE.RingGeometry(0.22, 0.3, 24);
   bannerRingGeo.rotateX(-Math.PI / 2);
-  bannerRingGeo.translate(0, 0.06, 0);
+  bannerRingGeo.translate(0, 0.05, 0);
   const bannerPoleMat = new THREE.MeshStandardMaterial({ color: '#6b4527', roughness: 0.75, metalness: 0.1 });
   const bannerGoldMat = new THREE.MeshStandardMaterial({ color: '#f0c050', roughness: 0.3, metalness: 0.75, emissive: '#6a4508', emissiveIntensity: 0.5 });
   const makeCloth = (tribe: 0 | 1): THREE.Mesh => new THREE.Mesh(
@@ -235,6 +243,9 @@ export function createWorldView(container: HTMLElement): WorldView {
     depthWrite: false,
   });
   const bannerRingMats: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] = [makeRingMat(0), makeRingMat(1)];
+  const bannerBaseY: [number, number] = [0, 0];
+  const bannerBounce: [number, number] = [0, 0];
+  const bannerAttack: [boolean, boolean] = [false, false];
   const makeBannerGroup = (tribe: 0 | 1): THREE.Group => {
     const g = new THREE.Group();
     g.name = `banner-${tribe}`;
@@ -250,6 +261,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     return g;
   };
   const bannerGroups: [THREE.Group, THREE.Group] = [makeBannerGroup(0), makeBannerGroup(1)];
+  const effects = createEffectsLayer(scene);
 
   function updateBanners(world: WorldState): void {
     for (const tribe of [0, 1] as const) {
@@ -260,7 +272,13 @@ export function createWorldView(container: HTMLElement): WorldView {
       } else {
         const bx = b.x + 0.5;
         const bz = b.z + 0.5;
-        g.position.set(bx, groundY(world.terrain, bx, bz), bz);
+        const by = groundY(world.terrain, bx, bz);
+        bannerBaseY[tribe] = by;
+        bannerAttack[tribe] = world.stances[tribe] === 'attack';
+        bannerRingMats[tribe].color.set(
+          tribe === 1 ? '#ff4a3a' : bannerAttack[tribe] ? '#ff9b3d' : '#66c2ff',
+        );
+        g.position.set(bx, by, bz);
         g.visible = true;
       }
     }
@@ -428,7 +446,11 @@ export function createWorldView(container: HTMLElement): WorldView {
           swampsDirty = true;
           break;
         case 'bannerPlaced':
+          bannersDirty = true;
+          bannerBounce[e.tribe] = 1;
+          break;
         case 'bannerCleared':
+        case 'stanceChanged':
           bannersDirty = true;
           break;
       }
@@ -446,6 +468,16 @@ export function createWorldView(container: HTMLElement): WorldView {
     }
     if (bannersDirty || terrainChanged) {
       updateBanners(world);
+    }
+    if (events.length > 0) {
+      effects.onEvents(events, world, (x, z) => groundY(world.terrain, x, z));
+    }
+    effects.update(dt);
+    for (let t = 0; t < 2; t++) {
+      if (bannerBounce[t]! > 0) {
+        bannerBounce[t] = Math.max(0, bannerBounce[t]! - dt * 3.5);
+        bannerGroups[t]!.position.y = bannerBaseY[t]! + bannerBounce[t]! * bannerBounce[t]! * 0.55;
+      }
     }
     if (housesDirty || terrainChanged) {
       terrainR.setHouses(world.houses, world.terrain.size);
@@ -476,7 +508,14 @@ export function createWorldView(container: HTMLElement): WorldView {
     clouds.update(time, dirTmp, waterUniforms.uSunColor.value, env.horizon, camera.position.y); // [landscape]
     if (!settings.clouds) clouds.mesh.visible = false;
     for (let t = 0; t < 2; t++) {
-      if (bannerGroups[t]!.visible) bannerCloths[t]!.rotation.y = Math.sin(time * 2.6 + t * 1.7) * 0.22;
+      if (bannerGroups[t]!.visible) {
+        bannerCloths[t]!.rotation.y = Math.sin(time * 3.2 + t * 1.7) * 0.24;
+        if (bannerAttack[t]) {
+          bannerRingMats[t]!.opacity = 0.55 + 0.35 * Math.sin(time * 5.5 + t);
+        } else {
+          bannerRingMats[t]!.opacity = 0.7;
+        }
+      }
     }
     // The ocean skips this itself when reflections are off.
     ocean.renderReflection(renderer, scene, camera);
@@ -562,6 +601,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     bannerGoldMat.dispose();
     for (const c of bannerCloths) (c.material as THREE.Material).dispose();
     for (const m of bannerRingMats) m.dispose();
+    effects.dispose();
     // [render-builder wiring]
     entities.dispose();
     vegetation.dispose();

@@ -1,5 +1,7 @@
 import type { PlayerAction, PowerId } from '../sim/types';
-import { actionFor, decideInputMode, type ButtonState, type InputMode, type TerrainMode } from './inputLogic';
+import {
+  actionFor, actionsFor, decideInputMode, type ButtonState, type InputMode, type OrderTargetMode, type TerrainMode,
+} from './inputLogic';
 import type { PickResult, Picker, ScreenPos, Tile } from './picking';
 
 export interface BrushActions {
@@ -36,10 +38,10 @@ export interface PowerSource {
   affordable?(id: PowerId): boolean;
   /** Left-click terrain tool when no power is selected. Missing means 'raise'. */
   terrainMode?(): TerrainMode;
-  /** True while the player is placing their tribe rally banner. */
-  bannerArmed?(): boolean;
-  /** Called after a banner click is emitted so the UI can disarm banner placement. */
-  onBannerPlaced?(): void;
+  /** Non-null while the player is aiming an RTS Gather or Attack target click. */
+  orderTarget?(): OrderTargetMode | null;
+  /** Called after an RTS order click is emitted so the UI can disarm targeting. */
+  onOrderIssued?(stance: OrderTargetMode): void;
 }
 
 export interface RepeatTimers {
@@ -113,15 +115,15 @@ export function createInputController(deps: InputControllerDeps): InputControlle
     down(e) {
       cancel(); // a second pointerdown must never leave an old repeat timer running
       const mode = decideInputMode(
-        e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? 'raise', deps.powers?.bannerArmed?.() ?? false,
+        e, deps.powers?.selected() ?? null, deps.powers?.terrainMode?.() ?? 'raise', deps.powers?.orderTarget?.() ?? null,
       );
       if (!mode) return false;
       pos = { clientX: e.clientX, clientY: e.clientY };
-      if (mode.kind === 'banner') {
+      if (mode.kind === 'order') {
         const r = pickAt(pos);
         if (r) {
-          deps.emit(actionFor(mode, r));
-          deps.powers?.onBannerPlaced?.();
+          for (const act of actionsFor(mode, r)) deps.emit(act);
+          deps.powers?.onOrderIssued?.(mode.stance);
         }
         return false;
       }

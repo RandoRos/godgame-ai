@@ -19,3 +19,4 @@ export * from './settingsPanelLogic';
 export * from './settingsPanel';
 export * from './commandBar';
 export * from './gameOver';
+export * from './alerts';

@@ -148,6 +148,25 @@ export function createMinimap(container: HTMLElement, opts: MinimapOptions = {})
       ctx.stroke();
     }
 
+    // Active rally / attack banners (diamond ping markers).
+    for (const tribe of [0, 1] as const) {
+      const b = world.banners[tribe];
+      if (!b) continue;
+      const p = worldToMap(b.x + 0.5, b.z + 0.5, t);
+      const r = 4.2 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - r);
+      ctx.lineTo(p.x + r, p.y);
+      ctx.lineTo(p.x, p.y + r);
+      ctx.lineTo(p.x - r, p.y);
+      ctx.closePath();
+      ctx.fillStyle = tribe === 1 ? '#ff4a3a' : world.stances[0] === 'attack' ? '#ffaa38' : '#66d0ff';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.2, 1.3 * dpr);
+      ctx.strokeStyle = '#fff5cc';
+      ctx.stroke();
+    }
+
     // Camera footprint.
     if (cam) {
       const corners = cam.getFrustumCorners();

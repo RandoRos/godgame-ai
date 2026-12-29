@@ -4,11 +4,14 @@ import type { PickResult } from './picking';
 
 export const PLAYER_TRIBE: TribeId = 0;
 
+/** RTS target-click order modes (select order, then click map to place banner + set stance). */
+export type OrderTargetMode = 'gather' | 'attack';
+
 export type InputMode =
   | { kind: 'raise' }
   | { kind: 'lower' }
   | { kind: 'power'; power: PowerId }
-  | { kind: 'banner' };
+  | { kind: 'order'; stance: OrderTargetMode };
 
 export interface ButtonState { button: number; shiftKey: boolean; ctrlKey: boolean }
 
@@ -17,25 +20,37 @@ export type TerrainMode = 'raise' | 'lower';
 
 /**
  * What a pointerdown does. Left button only (middle/right belong to the camera).
- * A selected power wins over terrain editing. Otherwise plain left applies `terrain`
+ * An armed RTS order wins first, then a selected power, otherwise plain left applies `terrain`
  * (default 'raise') and Shift/Ctrl+left applies the opposite.
  */
 export function decideInputMode(
-  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = 'raise', bannerArmed = false,
+  e: ButtonState, selected: PowerId | null, terrain: TerrainMode = 'raise', orderTarget: OrderTargetMode | null = null,
 ): InputMode | null {
   if (e.button !== 0) return null;
-  if (bannerArmed) return { kind: 'banner' };
+  if (orderTarget) return { kind: 'order', stance: orderTarget };
   if (selected) return { kind: 'power', power: selected };
   const invert = e.shiftKey || e.ctrlKey;
   return { kind: (terrain === 'lower') !== invert ? 'lower' : 'raise' };
 }
 
-/** Raise/lower, banners and powers all target the tile under the cursor (integer tile coords). */
+/** Single primary action for raise/lower, powers, or banner placement (tile coords). */
 export function actionFor(mode: InputMode, pick: PickResult, tribe: TribeId = PLAYER_TRIBE): PlayerAction {
   const { x, z } = pick.tile;
-  if (mode.kind === 'banner') return { kind: 'placeBanner', tribe, x, z };
+  if (mode.kind === 'order') return { kind: 'placeBanner', tribe, x, z };
   if (mode.kind === 'power') return { kind: 'power', tribe, power: mode.power, x, z };
   return { kind: mode.kind, tribe, x, z };
+}
+
+/** Full list of queued sim actions for a click in `mode` (RTS orders emit both placeBanner + setStance). */
+export function actionsFor(mode: InputMode, pick: PickResult, tribe: TribeId = PLAYER_TRIBE): PlayerAction[] {
+  if (mode.kind === 'order') {
+    const { x, z } = pick.tile;
+    return [
+      { kind: 'placeBanner', tribe, x, z },
+      { kind: 'setStance', tribe, stance: mode.stance },
+    ];
+  }
+  return [actionFor(mode, pick, tribe)];
 }
 
 export function canAfford(mana: number, cost: number): boolean {

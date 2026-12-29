@@ -7,7 +7,7 @@ import {
   createCameraController, createPicker, attachInput, createHud,
   createPowerBar, createDebugPanel, advanceClock,
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
-  createCommandBar, createGameOverOverlay,
+  createCommandBar, createGameOverOverlay, createAlertFeed,
   type PowerSource,
 } from './ui';
 
@@ -27,27 +27,39 @@ const gy = (x: number, z: number) => groundY(terrain, x, z);
 const camCtl = createCameraController(view.camera, dom, { size: terrain.size, groundY: gy });
 camCtl.focus(terrain.size / 2, terrain.size / 2);
 const picker = createPicker(view.camera, dom, () => view.terrainMesh, terrain.size);
-let disarmBanner = () => {};
+let disarmOrder = () => {};
 const powerBar = createPowerBar(container, {
   powers: [
     { id: 'swamp', label: 'Swamp', cost: POWER_COST.swamp, key: '3' },
     { id: 'earthquake', label: 'Earthquake', cost: POWER_COST.earthquake, key: '4' },
     { id: 'flood', label: 'Flood', cost: POWER_COST.flood, key: '5' },
   ],
-  terrain: { raiseKey: '1', lowerKey: '2', onMode: () => disarmBanner() },
+  terrain: { raiseKey: '1', lowerKey: '2', onMode: () => disarmOrder() },
   locked: [
     { id: 'volcano', label: 'Volcano' },
     { id: 'knight', label: 'Knight' },
     { id: 'armageddon', label: 'Armageddon' },
   ],
-  onSelect: (id) => { if (id !== null) disarmBanner(); },
+  onSelect: (id) => { if (id !== null) disarmOrder(); },
 });
 const commandBar = createCommandBar(container, {
-  onStance: (stance) => queueAction(world, { kind: 'setStance', tribe: 0, stance }),
-  onBannerArm: (armed) => { if (armed) powerBar.select(null); },
-  onClearBanner: () => queueAction(world, { kind: 'clearBanner', tribe: 0 }),
+  onSettle: () => {
+    queueAction(world, { kind: 'clearBanner', tribe: 0 });
+    queueAction(world, { kind: 'setStance', tribe: 0, stance: 'settle' });
+  },
+  onOrderArm: (mode) => { if (mode !== null) powerBar.select(null); },
+  onCancel: () => {
+    if (powerBar.selected() !== null) {
+      powerBar.select(null);
+      return;
+    }
+    queueAction(world, { kind: 'clearBanner', tribe: 0 });
+    queueAction(world, { kind: 'setStance', tribe: 0, stance: 'settle' });
+  },
+  hasArmedPower: () => powerBar.selected() !== null,
 });
-disarmBanner = () => commandBar.setBannerArmed(false);
+disarmOrder = () => commandBar.setOrderTarget(null);
+const alerts = createAlertFeed(container, { onFocus: (x, z) => camCtl.focus(x, z) });
 const gameOver = createGameOverOverlay(container, { onRestart: () => location.reload() });
 const brush = createBrushFeedback(view.scene, { groundY: gy, size: terrain.size });
 const cursor = applyGodCursor(container);
@@ -60,8 +72,8 @@ const powerSource: PowerSource = {
   selected: () => powerBar.selected(),
   affordable: (id) => powerBar.affordable(id),
   terrainMode: () => powerBar.terrainMode(),
-  bannerArmed: () => commandBar.isBannerArmed(),
-  onBannerPlaced: () => commandBar.setBannerArmed(false),
+  orderTarget: () => commandBar.orderTarget(),
+  onOrderIssued: () => commandBar.setOrderTarget(null),
 };
 const input = attachInput(dom, picker, powerSource, emit, { onHover: (p) => brush.setPick(p) });
 const minimap = createMinimap(container, { onNavigate: (x, z) => camCtl.focus(x, z) });
@@ -94,6 +106,8 @@ view.renderer.setAnimationLoop((now: number) => {
   const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
   for (let i = 0; i < steps; i++) tickWorld(world, rng);
   const events = drainEvents(world);
+  alerts.pushEvents(events, now);
+  alerts.update(now);
   housesByLevel.fill(0);
   for (const h of world.houses) housesByLevel[h.level - 1]++;
   debug.update({
@@ -104,7 +118,7 @@ view.renderer.setAnimationLoop((now: number) => {
   view.update(world, events);
   const mode = brushModeOf(powerBar);
   brush.setMode(mode);
-  cursor.set(commandBar.isBannerArmed() || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
+  cursor.set(commandBar.orderTarget() !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
   brush.update(dt / 1000);
   minimap.update(world, camCtl, now);
   powerBar.update(world);
@@ -118,7 +132,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     view.renderer.setAnimationLoop(null);
     removeEventListener('resize', onResize);
-    input.dispose(); settings.dispose(); debug.dispose(); powerBar.dispose(); commandBar.dispose(); gameOver.dispose(); brush.dispose(); minimap.dispose(); cursor.dispose(); hud.dispose(); camCtl.dispose();
+    input.dispose(); settings.dispose(); debug.dispose(); powerBar.dispose(); commandBar.dispose(); alerts.dispose(); gameOver.dispose(); brush.dispose(); minimap.dispose(); cursor.dispose(); hud.dispose(); camCtl.dispose();
     view.dispose();
     container.replaceChildren();
   });

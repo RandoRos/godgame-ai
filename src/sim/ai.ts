@@ -64,9 +64,19 @@ function stanceStep(world: WorldState, tribe: TribeId): void {
   for (const w of world.walkers) if (w.tribe === tribe) myWalkers++;
   const cur = world.stances[tribe];
   if (cur !== 'attack' && myWalkers >= PACING.aiAttackMinWalkers && tribePopulation(world, tribe) >= tribePopulation(world, opponent) * 0.85) {
+    const target = densestSpot(world, opponent);
+    if (target) {
+      queueAction(world, { kind: 'placeBanner', tribe, x: Math.floor(target[0]), z: Math.floor(target[1]) });
+    }
     queueAction(world, { kind: 'setStance', tribe, stance: 'attack' });
   } else if (cur === 'attack' && myWalkers <= PACING.aiRetreatWalkers) {
+    queueAction(world, { kind: 'clearBanner', tribe });
     queueAction(world, { kind: 'setStance', tribe, stance: 'settle' });
+  } else if (cur === 'attack' && world.banners[tribe] === null) {
+    const target = densestSpot(world, opponent);
+    if (target) {
+      queueAction(world, { kind: 'placeBanner', tribe, x: Math.floor(target[0]), z: Math.floor(target[1]) });
+    }
   }
 }
 

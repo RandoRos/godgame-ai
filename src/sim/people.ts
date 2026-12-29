@@ -281,29 +281,40 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
     if (gx < 0) return 0;
     if (Math.abs(gx - tx) + Math.abs(gz - tz) <= 1) return -1; // arrived at rally point
     targetScratch[0] = gx; targetScratch[1] = gz;
-    return 2.4;
+    return 3.2;
   }
-  // stance === 'attack': march toward nearest enemy walker or enemy house; hold if already engaged.
-  let bestDist = Infinity, gx = -1, gz = -1;
+  // stance === 'attack': engage nearby enemies within aggro radius; otherwise march decisively to the
+  // tribe's Attack Banner (if placed), or seek the nearest enemy on the map once near the banner.
+  let bestDist = Infinity, ex = -1, ez = -1;
   for (const o of world.walkers) {
     if (o.tribe === w.tribe) continue;
     const ox = Math.floor(o.x), oz = Math.floor(o.z);
     const d = Math.abs(ox - tx) + Math.abs(oz - tz);
-    if (d < bestDist) { bestDist = d; gx = ox; gz = oz; }
+    if (d < bestDist) { bestDist = d; ex = ox; ez = oz; }
   }
   for (const h of world.houses) {
     if (h.tribe === w.tribe) continue;
     const hx = Math.floor(h.x), hz = Math.floor(h.z);
     const d = Math.abs(hx - tx) + Math.abs(hz - tz);
-    if (d < bestDist) { bestDist = d; gx = hx; gz = hz; }
+    if (d < bestDist) { bestDist = d; ex = hx; ez = hz; }
   }
   if (bestDist <= 1) return -1; // already adjacent/on top of enemy: hold and fight
-  if (gx >= 0) { targetScratch[0] = gx; targetScratch[1] = gz; return 2.8; }
-  if (banner) {
-    if (Math.abs(banner.x - tx) + Math.abs(banner.z - tz) <= 1) return -1;
-    targetScratch[0] = banner.x; targetScratch[1] = banner.z;
-    return 2.0;
+  if (bestDist <= PACING.attackAggroRadius && ex >= 0) {
+    targetScratch[0] = ex; targetScratch[1] = ez;
+    return 3.4;
   }
+  if (banner) {
+    const bd = Math.abs(banner.x - tx) + Math.abs(banner.z - tz);
+    if (bd > 2) {
+      targetScratch[0] = banner.x; targetScratch[1] = banner.z;
+      return 3.4;
+    }
+    if (ex >= 0) { targetScratch[0] = ex; targetScratch[1] = ez; return 3.2; }
+    if (bd <= 1) return -1;
+    targetScratch[0] = banner.x; targetScratch[1] = banner.z;
+    return 2.4;
+  }
+  if (ex >= 0) { targetScratch[0] = ex; targetScratch[1] = ez; return 3.2; }
   return 0;
 }
 
@@ -316,6 +327,7 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
   const pull = stanceGoal(world, w, tx, tz);
   if (pull < 0) return -1;
   const stance = world.stances[w.tribe];
+  const noiseScale = stance === 'settle' ? 1.5 : 0.45;
   const curDist = pull > 0 ? Math.abs(targetScratch[0]! - tx) + Math.abs(targetScratch[1]! - tz) : 0;
   const curH = stance === 'attack' ? world.terrain.heightAt(tx, tz) : 0;
   let best = -1;
@@ -323,7 +335,7 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
   for (let d = 0; d < DIRS.length; d++) {
     const [dx, dz] = DIRS[d]!;
     const nx = tx + dx, nz = tz + dz;
-    let score = rng() * 1.5; // always consume rng once per candidate => deterministic
+    let score = rng() * noiseScale; // always consume rng once per candidate => deterministic
     if (!inBounds(world, nx, nz) || hasHouse(ix, nx, nz) || isWater(world, nx, nz)) continue;
     if (swampAtIx(world, ix, nx, nz)?.tribe === w.tribe) continue;
     if (stance === 'settle') {
@@ -338,7 +350,7 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
     if (pull > 0) {
       const nd = Math.abs(targetScratch[0]! - nx) + Math.abs(targetScratch[1]! - nz);
       if (nd < curDist) score += pull;
-      else if (nd > curDist) score -= pull * 0.5;
+      else if (nd > curDist) score -= pull * 0.55;
     }
     if (score > bestScore) { bestScore = score; best = d; }
   }
@@ -385,7 +397,8 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
-    if ((world.tick + w.id) % PACING.walkerMoveTicks !== 0) continue;
+    const movePeriod = world.stances[w.tribe] === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    if ((world.tick + w.id) % movePeriod !== 0) continue;
     const d = chooseStep(world, ix, w, tx, tz, rng);
     if (d >= 0) {
       tx += DIRS[d]![0]; tz += DIRS[d]![1]; w.x = tx + 0.5; w.z = tz + 0.5;
@@ -460,9 +473,19 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       walkersOut[h.tribe]++;
     }
     if (h.pop < cap) h.pop = Math.min(cap, h.pop + 1 / PACING.growthTicks[h.level]!);
-    // Populous rule: only a full house sends out a walker, carrying half its people.
+    // Populous rule: a full house sends out a walker carrying half its people.
     if (h.pop >= cap && walkersOut[h.tribe] < PACING.maxWalkersPerTribe) {
       release(world, h, Math.min(MAX_STRENGTH, Math.max(1, Math.floor(cap / 2))));
+      walkersOut[h.tribe]++;
+    } else if (
+      world.stances[h.tribe] !== 'settle' &&
+      Math.floor(h.pop) >= 2 &&
+      walkersOut[h.tribe] < PACING.musterMaxWalkers &&
+      (world.tick + h.id) % PACING.musterPeriodTicks === 0
+    ) {
+      // Under Gather/Attack orders, populated houses muster fighters while keeping >= 1 caretaker at home.
+      const send = Math.min(MAX_STRENGTH, Math.max(1, Math.floor((Math.floor(h.pop) - 1) / 2)));
+      release(world, h, send);
       walkersOut[h.tribe]++;
     }
   }

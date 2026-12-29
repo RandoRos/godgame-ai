@@ -4,7 +4,7 @@ import {
   combatPower, createTerrain, drainEvents, mulberry32, queueAction, stepAI, tickWorld,
 } from '../src/sim';
 import type { Terrain, WorldState } from '../src/sim';
-import { actionFor, decideInputMode } from '../src/ui/inputLogic';
+import { actionFor, actionsFor, decideInputMode } from '../src/ui/inputLogic';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 
 const mkWorld = (terrain: Terrain): WorldState => ({
@@ -112,11 +112,50 @@ describe('stances, banners & input', () => {
     expect(applyAction(w, { kind: 'placeBanner', tribe: 0, x: 8, z: 8 }, rng)).toBe(false);
   });
 
-  it('decideInputMode and actionFor handle banner placement mode', () => {
-    const mode = decideInputMode({ button: 0, shiftKey: false, ctrlKey: false }, null, 'raise', true);
-    expect(mode).toEqual({ kind: 'banner' });
-    const act = actionFor(mode!, { vertex: { x: 5, z: 6 }, tile: { x: 5, z: 6 }, point: { x: 5.4, z: 6.2 } });
-    expect(act).toEqual({ kind: 'placeBanner', tribe: 0, x: 5, z: 6 });
+  it('decideInputMode and actionsFor emit both placeBanner and setStance for RTS click orders', () => {
+    const mode = decideInputMode({ button: 0, shiftKey: false, ctrlKey: false }, null, 'raise', 'attack');
+    expect(mode).toEqual({ kind: 'order', stance: 'attack' });
+    const pick = { vertex: { x: 5, z: 6 }, tile: { x: 5, z: 6 }, point: { x: 5.4, z: 6.2 } };
+    expect(actionFor(mode!, pick)).toEqual({ kind: 'placeBanner', tribe: 0, x: 5, z: 6 });
+    expect(actionsFor(mode!, pick)).toEqual([
+      { kind: 'placeBanner', tribe: 0, x: 5, z: 6 },
+      { kind: 'setStance', tribe: 0, stance: 'attack' },
+    ]);
+  });
+
+  it('attack banner guides walkers to the clicked area and populated houses muster fighters', () => {
+    const w = mkWorld(flat(32));
+    // Give tribe 0 a populated cottage (pop 5) and place an enemy far away so banner guides initial march.
+    const h = { id: 1, tribe: 0 as const, x: 6.5, z: 6.5, level: 3, pop: 5, build: 0, decay: 0 };
+    w.houses.push(h);
+    w.houses.push({ id: 2, tribe: 1, x: 26.5, z: 26.5, level: 1 });
+    queueAction(w, { kind: 'placeBanner', tribe: 0, x: 16, z: 6 });
+    queueAction(w, { kind: 'setStance', tribe: 0, stance: 'attack' });
+    const rng = mulberry32(9);
+    for (let i = 0; i < 220; i++) tickWorld(w, rng);
+    // House mustered fighters (while keeping >= 1 caretaker at home) and they marched toward banner at x=16.
+    expect(w.walkers.some((k) => k.tribe === 0 && k.x > 11)).toBe(true);
+    expect((w.houses[0] as typeof h).pop).toBeGreaterThanOrEqual(1);
+  });
+
+  it('rival AI plants a visible red war banner when launching an attack wave and clears it on retreat', () => {
+    const w = mkWorld(flat(32));
+    w.tick = PACING.aiAttackGraceTicks;
+    w.houses.push({ id: 1, tribe: 0, x: 8.5, z: 8.5, level: 2 });
+    w.houses.push({ id: 2, tribe: 1, x: 24.5, z: 24.5, level: 2 });
+    for (let i = 0; i < PACING.aiAttackMinWalkers; i++) addWalker(w, 1, 22, 22, 1);
+    const rng = mulberry32(3);
+    stepAI(w, 1, rng, false, false);
+    expect(w.actions.some((a) => a.kind === 'placeBanner' && a.tribe === 1)).toBe(true);
+    expect(w.actions.some((a) => a.kind === 'setStance' && a.tribe === 1 && a.stance === 'attack')).toBe(true);
+    // Apply actions, then reduce AI walkers below retreat threshold -> AI clears banner and returns to settle.
+    tickWorld(w, rng);
+    expect(w.banners[1]).not.toBeNull();
+    expect(w.stances[1]).toBe('attack');
+    w.walkers = w.walkers.filter((k) => k.tribe !== 1).slice(0, 1);
+    stepAI(w, 1, rng, false, false);
+    expect(w.actions.some((a) => a.kind === 'clearBanner' && a.tribe === 1)).toBe(true);
+    expect(w.actions.some((a) => a.kind === 'setStance' && a.tribe === 1 && a.stance === 'settle')).toBe(true);
   });
 });
 
