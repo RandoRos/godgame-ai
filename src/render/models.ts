@@ -95,7 +95,8 @@ function tent(_tribe: Tribe): THREE.BufferGeometry {
     const geo = new THREE.BoxGeometry(len, 0.008, sl);
     geo.rotateX(pitch);
     if (side < 0) geo.rotateY(Math.PI);
-    k.add(geo, C.canvas, [-0.04, h / 2 - 0.004, side * half / 2 - 0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH });
+    // Ridge runs along Z (rotated PI/2 around Y), so left/right roof slopes offset along X.
+    k.add(geo, C.canvas, [-0.04 + side * half / 2, h / 2 - 0.004, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH });
   }
   // Tribe-coloured stripe along the hem of both canvas sides.
   for (const side of [1, -1]) {
@@ -103,7 +104,7 @@ function tent(_tribe: Tribe): THREE.BufferGeometry {
     geo.rotateX(pitch);
     if (side < 0) geo.rotateY(Math.PI);
     const t = 0.88;
-    k.add(geo, C.white, [-0.04, h * (1 - t) + 0.003, side * (half * t + 0.004) - 0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH, tribe: true });
+    k.add(geo, C.white, [-0.04 + side * (half * t + 0.004), h * (1 - t) + 0.003, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH, tribe: true });
   }
   // Back wall and a dark open entrance at the front.
   k.prism(w - 0.01, h - 0.01, 0.006, -0.04, 0, -0.06 - len / 2 + 0.006, 0, C.canvasDark, { mat: MAT.CLOTH });
@@ -456,8 +457,8 @@ export function makeHouseLodGeometries(tribe: Tribe = 0): THREE.BufferGeometry[]
 
   // Tier 1: tent
   const t1 = new Kit();
-  t1.prism(0.36, 0.3, 0.44, 0, 0, 0, 0, C.canvas, { mat: MAT.CLOTH });
-  t1.box(0.06, 0.32, 0.45, 0, 0, 0, C.white, { mat: MAT.CLOTH, tribe: true });
+  t1.prism(0.36, 0.3, 0.44, -0.04, 0, -0.06, 0, C.canvas, { mat: MAT.CLOTH });
+  t1.box(0.37, 0.04, 0.45, -0.04, 0.005, -0.06, C.white, { mat: MAT.CLOTH, tribe: true });
   const g1 = t1.build(TIER_SCALE[0]);
 
   // Tier 2: hut
