@@ -108,6 +108,7 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   // Sun, sky bounce, shadow fitting, cloud shadows.
   const rig = createSunRig(scene);
+  rig.setCamera(camera);
   const sun = rig.sun;
   function setSunAngles(azimuth: number, elevation: number): void {
     const c = Math.cos(elevation);
@@ -167,6 +168,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     }
     // [render-builder wiring] incremental rebuild of the changed region only.
     terrainChanged = terrainR.update(world.terrain) || terrainChanged;
+    if (terrainChanged) shadowCastersDirty = true;
 
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i < heights.length; i++) {
@@ -191,6 +193,12 @@ export function createWorldView(container: HTMLElement): WorldView {
     console.warn(`[render] ${count} ${kind} exceeds render cap ${cap}; extra ${kind} are not drawn.`);
   }
   let lastUpdate = -1;
+  /** Static shadow casters changed outside the versioned layers (terrain, banners). */
+  let shadowCastersDirty = true;
+  let casterVegVer = -1;
+  let casterEntVer = -1;
+  let casterRiverVer = -1;
+  let bannerKey = '';
 
   function updateEntities(world: WorldState, dt: number): void {
     const t = world.terrain;
@@ -402,6 +410,11 @@ export function createWorldView(container: HTMLElement): WorldView {
       updateEntities(world, dt);
       updateSwamps(world);
       updateBanners(world);
+      const bk = world.banners.map((b) => (b ? `${b.x},${b.z}` : '-')).join('|');
+      if (bk !== bannerKey) {
+        bannerKey = bk;
+        shadowCastersDirty = true;
+      }
       // [render-builder wiring] vegetation + trampled ground + hydrology/ecology.
       terrainR.setHouses(world.houses, world.terrain.size);
       terrainR.setEcology(world.ecology);
@@ -459,6 +472,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     }
     if (bannersDirty || terrainChanged) {
       updateBanners(world);
+      shadowCastersDirty = true;
     }
     if (events.length > 0) {
       effects.onEvents(events, world, (x, z) => groundY(world.terrain, x, z));
@@ -489,8 +503,17 @@ export function createWorldView(container: HTMLElement): WorldView {
     camPos.setFromMatrixPosition(camera.matrixWorld);
     renderer.getDrawingBufferSize(bufSize);
     terrainR.updateLod(camera, bufSize.y, TERRAIN_PIXEL_ERROR);
-    vegetation.updateView(camPos);
-    entities.updateView(camPos);
+    const vegView = vegetation.updateView(camPos);
+    const entView = entities.updateView(camPos);
+    // Shadow cache: cascades re-render only when casters, the sun or the view (past a margin) change.
+    if (vegView || entView || shadowCastersDirty || vegetation.version !== casterVegVer
+      || entities.version !== casterEntVer || rivers.version !== casterRiverVer) {
+      shadowCastersDirty = false;
+      casterVegVer = vegetation.version;
+      casterEntVer = entities.version;
+      casterRiverVer = rivers.version;
+      rig.invalidateShadows();
+    }
     env.update(dirTmp, camera, time);
     waterUniforms.uTime.value = time;
     waterUniforms.uSunDir.value.copy(dirTmp);
@@ -589,6 +612,8 @@ export function createWorldView(container: HTMLElement): WorldView {
       entities: entities.stats(),
       post: passes,
       shadowMapSize: sun.shadow.mapSize.x,
+      shadows: rig.shadowStats(),
+      riverRebuilds: rivers.version,
     };
   }
 
