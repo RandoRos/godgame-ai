@@ -227,7 +227,7 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     const estShare = maskNode.sample(P.xz.div(uMaskSize)).g;
     const estuaryFoam = estShare.mul(float(1.0).sub(estShare)).mul(4.0).mul(uUseMask)
       .mul(smoothstep(0.35, 0.75, brk.add(lace.mul(0.35)))).mul(smoothstep(uSeaY.add(0.55), uSeaY.add(0.2), P.y)).mul(0.85);
-    const cov = clamp(max(max(max(foamAttr, max(rapid, chute).mul(brk.add(0.3))), shoreLine), estuaryFoam), 0.0, 1.0).mul(uFoamAmt);
+    const cov = clamp(max(max(max(foamAttr.mul(float(1.0).sub(face.mul(0.75))), max(rapid, chute).mul(brk.add(0.3))), shoreLine), estuaryFoam), 0.0, 1.0).mul(uFoamAmt);
     const patFoam = smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.3), pat).mul(smoothstep(0.0, 0.1, cov));
     const foam = clamp(max(patFoam, fallFoam), 0.0, 1.0);
     const foamCol = vec3(0.93, 0.97, 0.98).mul(sunIrr.mul(float(0.6).add(NdL.mul(0.4))).add(ambient));

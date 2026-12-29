@@ -569,9 +569,10 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
           emitVeils(samples, yc, steepA, dist, fallStart, i, halfW);
           fallStart = -1;
         }
-        if (prevSteep > 0.45 && steep <= 0.32 && dist[i]! - (lastPlunge >= 0 ? dist[lastPlunge]! : -10) > 1.2 && yc[i]! > SEA_Y + 0.1) {
+        if (prevSteep > 0.45 && steep <= 0.32 && dist[i]! - (lastPlunge >= 0 ? dist[lastPlunge]! : -10) > 1.2 && yc[i]! > SEA_Y - 0.1) {
           lastPlunge = i;
           addMistCluster(p.x + tx * 0.15, yc[i]!, p.z + tz * 0.15, 0.6 + Math.min(0.6, halfW * 0.35), hash1(p.x, p.z, 7));
+          emitPlungeRing(p.x + tx * 0.25, yc[i]!, p.z + tz * 0.25, 0.3 + halfW * 0.5, tx, tz);
           for (const s of [-1, 1]) {
             const bx = p.x + px * halfW * 1.05 * s, bz = p.z + pz * halfW * 1.05 * s;
             const by = groundY(t, bx, bz);
@@ -614,6 +615,41 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
         for (let a = 0; a < ACROSS - 1; a++) {
           const v00 = base + i * ACROSS + a, v10 = v00 + 1, v01 = v00 + ACROSS, v11 = v01 + 1;
           RW.idx.push(v00, v01, v11, v00, v11, v10);
+        }
+      }
+    };
+
+    /**
+     * Plunge-pool churn: a flat veil-kind annulus at the base of a fall. Its veil streaks run outward
+     * (v grows with radius) so the white water boils away from the impact; the outer edge fades out.
+     */
+    const emitPlungeRing = (cx: number, cy: number, cz: number, r: number, dx: number, dz: number): void => {
+      const SEG = 18;
+      const base = veil.count;
+      const radii = [0, 0.5, 1] as const;
+      for (let k = 0; k <= SEG; k++) {
+        const ang = (k / SEG) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        // Slightly longer downstream: the churn is carried away from the face.
+        const stretch = 1 + 0.35 * Math.max(0, ca * dx + sa * dz);
+        for (const q of radii) {
+          const rr = r * q * stretch;
+          const wy = cy;
+          const wx = cx + ca * rr, wz = cz + sa * rr;
+          let fade = q === 1 ? 0 : q === 0.5 ? 0.7 : 0.55;
+          // Stay flat at pool level: drop the ring where it would cut into the fall face or a dry bank.
+          if (grid) {
+            const gy = gridAt(grid.y, wx, wz);
+            if (!Number.isFinite(gy) || gy > cy + 0.08) fade = 0;
+          }
+          if (groundY(t, wx, wz) > cy - 0.02) fade = 0;
+          veil.vert(wx, wy + 0.025, wz, 0.45 * Math.sin(ang * 2), q * r * 2.2, 0, 0, 0, fade, 1.5, 2, ca, sa);
+        }
+      }
+      for (let k = 0; k < SEG; k++) {
+        for (let a = 0; a < radii.length - 1; a++) {
+          const v00 = base + k * radii.length + a, v01 = v00 + 1, v10 = v00 + radii.length, v11 = v10 + 1;
+          veil.idx.push(v00, v10, v11, v00, v11, v01);
         }
       }
     };
