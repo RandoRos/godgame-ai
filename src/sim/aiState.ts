@@ -26,6 +26,8 @@ export interface AiMemory {
   draftCount: [number, number];
   /** Per tribe: tick until which distant walkers in 'settle' (no banner) march back to their home village. */
   recallUntil: [number, number];
+  /** Per tribe: tick of its last queued AI Earthquake, or -1 when none (spaces quakes, `aiEarthquakeCooldownTicks`). */
+  lastQuakeAt: [number, number];
   /** Per tribe: active village alarms (see `raiseAlarm`), at most MAX_ALARMS each, oldest first. */
   alarms: [Alarm[], Alarm[]];
 }
@@ -52,7 +54,7 @@ export function aiMemory(world: WorldState): AiMemory {
   if (!m) {
     m = {
       provokedAt: [-1, -1], waveStart: [-1, -1], cooldownUntil: [0, 0], waveDominance: [-1, -1],
-      draftBudget: [-1, -1], draftStrength: [0, 0], draftCount: [0, 0], recallUntil: [0, 0], alarms: [[], []],
+      draftBudget: [-1, -1], draftStrength: [0, 0], draftCount: [0, 0], recallUntil: [0, 0], lastQuakeAt: [-1, -1], alarms: [[], []],
     };
     memories.set(world, m);
   }

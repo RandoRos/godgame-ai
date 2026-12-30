@@ -5,9 +5,10 @@ import { wouldFloodTiles } from './hydrology';
 import { PACING } from './pacing';
 import { isRaider, tribePopulation } from './people';
 import { POWER_COST } from './powers';
+import { repairJobsOf } from './repair';
 import { hasHouse, syncIndex } from './spatial';
 import { isWaterTile, tileEditFootprint } from './terrain';
-import { WATER_LEVEL, type House, type PowerId, type TribeId, type WorldState } from './types';
+import { WATER_LEVEL, type House, type PowerId, type RepairTile, type TribeId, type WorldState } from './types';
 
 /** tickWorld runs the AI for AI_TRIBE every AI_PERIOD ticks. */
 export const AI_PERIOD = PACING.aiPeriod;
@@ -26,7 +27,8 @@ const AI_POWERS: readonly PowerId[] = ['earthquake', 'swamp'];
 
 /**
  * One AI decision step for `tribe`:
- * 1. Flatten: pick one of its houses/walkers (rng) and queue up to AI_EDITS_PER_STEP tile raise/lower edits.
+ * 1. Flatten: repair terrain-power damage first (#98, `repairEdits`), else pick one of its houses/walkers (rng) and
+ *    queue up to AI_EDITS_PER_STEP tile raise/lower edits.
  * 2. Stance: launch and end attack waves (see `stanceStep`): no wave during the grace period unless provoked,
  *    only when clearly stronger, sized by `PACING.musterShare`, with a cooldown between waves.
  * 3. Power (only when `allowPower`): with AI_POWER_CHANCE, if mana >= AI_MANA_SPARE_FACTOR * cost, queue the
@@ -43,12 +45,17 @@ export function stepAI(
   flattenStep(world, tribe, rng);
   stanceStep(world, tribe);
   if (!allowPower || rng() >= AI_POWER_CHANCE) return;
+  const mem = aiMemory(world);
+  const quakeReady = allowEarthquake &&
+    (mem.lastQuakeAt[tribe] < 0 || world.tick - mem.lastQuakeAt[tribe] >= PACING.aiEarthquakeCooldownTicks);
   const power = AI_POWERS.find((p) =>
-    (allowEarthquake || p !== 'earthquake') && world.mana[tribe] >= POWER_COST[p] * AI_MANA_SPARE_FACTOR,
+    (quakeReady || p !== 'earthquake') && world.mana[tribe] >= POWER_COST[p] * AI_MANA_SPARE_FACTOR,
   );
   if (!power) return;
   const target = densestSpot(world, tribe === 0 ? 1 : 0);
-  if (target) queueAction(world, { kind: 'power', tribe, power, x: target[0], z: target[1] });
+  if (!target) return;
+  queueAction(world, { kind: 'power', tribe, power, x: target[0], z: target[1] });
+  if (power === 'earthquake') mem.lastQuakeAt[tribe] = world.tick;
 }
 
 /** True on the ticks where tickWorld lets the AI consider a power: after the grace period, once per period. */
@@ -169,10 +176,28 @@ function nearestLandTile(world: WorldState, tx: number, tz: number, maxR: number
   return null;
 }
 
+/** A candidate tile edit; `tile` is set for repair edits (#98). */
+type Edit = { kind: 'raise' | 'lower'; x: number; z: number; dev: number; tile?: RepairTile };
+type HouseCornerFn = (vx: number, vz: number) => boolean;
+
+/**
+ * Terrain step of the AI. Repair first (#98): while one of the tribe's repair jobs has a safe edit, queue up to
+ * `PACING.aiRepairEditsPerStep` of them (see `repairEdits`) and skip the mana-saving gate. Otherwise the normal
+ * flattening: pick one of its houses or walkers (rng) and move the tiles around it toward a target height.
+ */
 function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void {
   if (world.mana[tribe] < SCULPT_COST) return;
   const t = world.terrain;
   const n = t.size + 1;
+  const ix = syncIndex(world);
+  /** A vertex is a house corner when any of the four tiles sharing it holds a house. */
+  const houseCorner = (vx: number, vz: number) =>
+    hasHouse(ix, vx - 1, vz - 1) || hasHouse(ix, vx, vz - 1) || hasHouse(ix, vx - 1, vz) || hasHouse(ix, vx, vz);
+  if (world.repairs && world.repairs.length > 0) {
+    const fixes = repairEdits(world, tribe, houseCorner);
+    if (fixes.length > 0) { queueEdits(world, tribe, fixes, PACING.aiRepairEditsPerStep); return; }
+  }
+
   let houseCount = 0, walkerCount = 0;
   for (const h of world.houses) if (h.tribe === tribe) houseCount++;
   for (const w of world.walkers) if (w.tribe === tribe) walkerCount++;
@@ -186,10 +211,6 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
   const isHouse = i < houseCount;
   const site = isHouse ? nthOfTribe(world.houses, tribe, i)! : nthOfTribe(world.walkers, tribe, i - houseCount)!;
   const tx = Math.floor(site.x), tz = Math.floor(site.z);
-  const ix = syncIndex(world);
-  /** A vertex is a house corner when any of the four tiles sharing it holds a house. */
-  const houseCorner = (vx: number, vz: number) =>
-    hasHouse(ix, vx - 1, vz - 1) || hasHouse(ix, vx, vz - 1) || hasHouse(ix, vx - 1, vz) || hasHouse(ix, vx, vz);
 
   const r = isHouse && (site as House).level >= 3 && world.tick >= PACING.aiBigYardAfterTick ? 2 : 1;
   let sum = 0, count = 0;
@@ -200,64 +221,180 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
     ? t.heights[tz * n + tx]!
     : Math.max(WATER_LEVEL + 1, Math.round(sum / count));
 
-  // Candidate tile edits: lower a tile whose highest corners are above target, else raise one whose lowest
-  // corners are below. Ranked by how far the moved corners are from target; ties keep row-major order.
-  const edits: Array<{ kind: 'raise' | 'lower'; x: number; z: number; dev: number }> = [];
+  const edits: Edit[] = [];
   for (let z = Math.max(0, tz - r); z <= Math.min(t.size - 1, tz + r); z++)
     for (let x = Math.max(0, tx - r); x <= Math.min(t.size - 1, tx + r); x++) {
-      const c = [t.heights[z * n + x]!, t.heights[z * n + x + 1]!, t.heights[(z + 1) * n + x]!, t.heights[(z + 1) * n + x + 1]!];
-      const hi = Math.max(...c), lo = Math.min(...c);
-      const kind = hi > target && hi - target >= target - lo ? 'lower' : lo < target ? 'raise' : null;
-      if (!kind) continue;
-      const moved = kind === 'lower' ? hi : lo;
-      let touchesHouse = false;
-      for (let k = 0; k < 4 && !touchesHouse; k++)
-        if (c[k] === moved && houseCorner(x + (k & 1), z + (k >> 1))) touchesHouse = true;
-      // #57: the same territory rule as player edits, including corners moved by propagation.
-      if (touchesHouse || isEnemyTerritory(world, tribe, x, z) || editTouchesEnemyTerritory(world, tribe, x, z, kind)) continue;
-      if (riskyEdit(world, tribe, x, z, kind, houseCorner)) continue;
-      edits.push({ kind, x, z, dev: Math.abs(moved - target) });
+      const e = safeEditToward(world, tribe, x, z, target, houseCorner);
+      if (e) edits.push(e);
     }
   edits.sort((a, b) => b.dev - a.dev); // stable
-  const budget = Math.min(AI_EDITS_PER_STEP, edits.length, Math.floor(world.mana[tribe] / SCULPT_COST));
-  if (budget <= 0) return;
+  queueEdits(world, tribe, edits, AI_EDITS_PER_STEP);
+}
 
-  // Trial-hydrology guard (#86): test candidates in rank order with `wouldFloodTiles` so no AI terrain edit can
-  // reroute a river or lake onto any of its own houses, even far downstream. Cap trials per step to bound spike cost.
+/**
+ * The tile edit that moves tile (x, z) toward `target`: lower when its highest corners are above target (and at
+ * least as far off as the lowest), else raise when its lowest corners are below; null when there is none or it is
+ * unsafe. `dev` = how far the moved corners are from target. Unsafe: a moved corner of the tile is a house corner,
+ * the tile or a corner moved by propagation is enemy territory (#57), or `riskyEdit` (its river part only when
+ * `riverGuard`).
+ */
+function safeEditToward(
+  world: WorldState, tribe: TribeId, x: number, z: number, target: number, houseCorner: HouseCornerFn,
+  riverGuard = true,
+): Edit | null {
+  const t = world.terrain;
+  const n = t.size + 1;
+  const c = [t.heights[z * n + x]!, t.heights[z * n + x + 1]!, t.heights[(z + 1) * n + x]!, t.heights[(z + 1) * n + x + 1]!];
+  const hi = Math.max(...c), lo = Math.min(...c);
+  const kind = hi > target && hi - target >= target - lo ? 'lower' : lo < target ? 'raise' : null;
+  if (!kind) return null;
+  const moved = kind === 'lower' ? hi : lo;
+  for (let k = 0; k < 4; k++)
+    if (c[k] === moved && houseCorner(x + (k & 1), z + (k >> 1))) return null;
+  // #57: the same territory rule as player edits, including corners moved by propagation.
+  if (isEnemyTerritory(world, tribe, x, z) || editTouchesEnemyTerritory(world, tribe, x, z, kind)) return null;
+  if (riskyEdit(world, tribe, x, z, kind, houseCorner, riverGuard)) return null;
+  return { kind, x, z, dev: Math.abs(moved - target) };
+}
+
+/**
+ * Safe edits for the tribe's open repair jobs (#98), best first. Each damaged tile that is not flat moves toward
+ * `repairTarget`: the height of a neighbouring house it touches, else `plateauLevel` (the ground around it now, so a
+ * raised spike is lowered back, a crack filled, and a town that already resettled on sunken ground is not fought),
+ * and at least WATER_LEVEL + 1 (land sunk into the sea is raised back). Order: the tribe's old house plots, then tiles
+ * next to a plot (the yard), then the rest; by deviation within each group. A tile listed in several jobs is
+ * considered once. Tiles waiting for a retry (`retryAt`) or with AI_REPAIR_MAX_TRIES edits are skipped.
+ * Repair edits keep every guard of `safeEditToward` except the local river guard of `riskyEdit` (#61): a quake often
+ * reroutes water through the town, and the trial in `queueEdits` (`wouldFloodTiles`) still rejects any edit that
+ * would send water onto one of the tribe's houses.
+ */
+function repairEdits(world: WorldState, tribe: TribeId, houseCorner: HouseCornerFn): Edit[] {
+  const jobs = repairJobsOf(world, tribe);
+  if (jobs.length === 0) return [];
+  const size = world.terrain.size;
+  const seen = new Set<number>();
+  const plots: Array<[number, number]> = [];
+  for (const j of jobs) for (const c of j.tiles) if (c.plot) plots.push([c.x, c.z]);
+  const out: Array<Edit & { rank: number }> = [];
+  for (const j of jobs)
+    for (const c of j.tiles) {
+      const key = c.z * size + c.x;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if ((c.retryAt ?? 0) > world.tick || (c.tries ?? 0) >= AI_REPAIR_MAX_TRIES || world.terrain.isFlat(c.x, c.z)) continue;
+      const target = repairTarget(world, c.x, c.z, c.h, houseCorner);
+      if (target === null) continue;
+      // Land the quake sank into the sea is raised back to the shore level.
+      const e = safeEditToward(world, tribe, c.x, c.z, Math.max(WATER_LEVEL + 1, target), houseCorner, false);
+      if (!e) continue;
+      const rank = c.plot ? 0 : plots.some(([px, pz]) => Math.max(Math.abs(px - c.x), Math.abs(pz - c.z)) <= 1) ? 1 : 2;
+      out.push({ ...e, tile: c, rank });
+    }
+  out.sort((a, b) => a.rank - b.rank || b.dev - a.dev); // stable
+  return out;
+}
+
+/**
+ * Height a damaged tile is repaired to: the height of its corners that are house corners (a neighbouring house
+ * can't move, so the tile is flattened to it; null when those corners differ), else `plateauLevel`.
+ */
+function repairTarget(world: WorldState, tx: number, tz: number, prefer: number, houseCorner: HouseCornerFn): number | null {
+  const t = world.terrain;
+  const n = t.size + 1;
+  let fixed: number | null = null;
+  for (let k = 0; k < 4; k++) {
+    const vx = tx + (k & 1), vz = tz + (k >> 1);
+    if (!houseCorner(vx, vz)) continue;
+    const h = t.heights[vz * n + vx]!;
+    if (fixed !== null && fixed !== h) return null;
+    fixed = h;
+  }
+  return fixed ?? plateauLevel(world, tx, tz, prefer);
+}
+
+/**
+ * The level of the ground around tile (tx, tz): the median of the 12 vertices in the ring just outside its corners
+ * (fewer at the map edge). Of the two middle values, the one closer to `prefer` (the tile's height before the damage)
+ * wins, then the lower one.
+ */
+function plateauLevel(world: WorldState, tx: number, tz: number, prefer: number): number {
+  const t = world.terrain;
+  const n = t.size + 1;
+  const ring: number[] = [];
+  for (let vz = tz - 1; vz <= tz + 2; vz++)
+    for (let vx = tx - 1; vx <= tx + 2; vx++) {
+      if (vx < 0 || vz < 0 || vx > t.size || vz > t.size) continue;
+      if (vx >= tx && vx <= tx + 1 && vz >= tz && vz <= tz + 1) continue; // the tile's own corners
+      ring.push(t.heights[vz * n + vx]!);
+    }
+  if (ring.length === 0) return prefer;
+  ring.sort((a, b) => a - b);
+  const lo = ring[(ring.length - 1) >> 1]!, hi = ring[ring.length >> 1]!;
+  return Math.abs(hi - prefer) < Math.abs(lo - prefer) ? hi : lo;
+}
+
+/**
+ * Queue up to `maxEdits` of `edits` (in order), within the tribe's mana. Several edits in one step must be at least 2
+ * vertices apart (Chebyshev, between their `tileEditFootprint`s), so each footprint and safety check stays exact when
+ * they apply one after another. Trial-hydrology guard (#86): when the tribe has houses and the map has springs, each
+ * edit is tested with `wouldFloodTiles` so no AI edit reroutes a river or lake onto any of its houses, even far
+ * downstream; at most AI_MAX_HYDRO_TRIALS trials per step bound the tick cost.
+ */
+function queueEdits(world: WorldState, tribe: TribeId, edits: readonly Edit[], maxEdits: number): void {
+  const t = world.terrain;
+  const n = t.size + 1;
+  const budget = Math.min(maxEdits, edits.length, Math.floor(world.mana[tribe] / SCULPT_COST));
+  if (budget <= 0) return;
   const ownHouseTiles: number[] = [];
   if (world.ecology && world.ecology.springs.length > 0) {
     for (const h of world.houses) {
       if (h.tribe === tribe) ownHouseTiles.push(Math.floor(h.z) * t.size + Math.floor(h.x));
     }
   }
+  const taken: number[] = []; // vertices moved by the edits queued so far
   let queued = 0;
   let trials = 0;
   for (let k = 0; k < edits.length && queued < budget; k++) {
     const e = edits[k]!;
+    tileEditFootprint(t, e.x, e.z, e.kind === 'raise' ? 1 : -1, fpScratch, fpNewHScratch);
+    if (fpScratch.length === 0) continue;
+    if (taken.length > 0 && fpScratch.some((v) => taken.some((u) =>
+      Math.abs((v % n) - (u % n)) <= 1 && Math.abs(Math.floor(v / n) - Math.floor(u / n)) <= 1))) continue;
     if (ownHouseTiles.length > 0) {
       if (trials >= AI_MAX_HYDRO_TRIALS) break;
       trials++;
-      tileEditFootprint(t, e.x, e.z, e.kind === 'raise' ? 1 : -1, fpScratch, fpNewHScratch);
-      if (fpScratch.length === 0 || wouldFloodTiles(world, fpScratch, fpNewHScratch, ownHouseTiles)) continue;
+      if (wouldFloodTiles(world, fpScratch, fpNewHScratch, ownHouseTiles)) {
+        if (e.tile) e.tile.retryAt = world.tick + AI_REPAIR_RETRY_TICKS; // let the next candidates have the trials
+        continue;
+      }
     }
+    if (budget > 1) taken.push(...fpScratch);
     queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
+    if (e.tile) e.tile.tries = (e.tile.tries ?? 0) + 1;
     queued++;
   }
 }
 
 /** Maximum trial hydrology checks per `flattenStep` (caps worst-case tick spike when every candidate floods). */
 const AI_MAX_HYDRO_TRIALS = 3;
+/** A repair tile whose edit failed the river trial is skipped for this many ticks (10 AI steps), see `RepairTile.retryAt`. */
+const AI_REPAIR_RETRY_TICKS = 10 * AI_PERIOD;
+/**
+ * Most repair edits per damaged tile and job. A tile between two plateaus that must stay a slope would otherwise be
+ * flipped back and forth with its neighbour until the job expires.
+ */
+const AI_REPAIR_MAX_TRIES = 4;
 const fpScratch: number[] = [];
 const fpNewHScratch: number[] = [];
 
 /**
- * Fast local footprint check (#61): true when step-rule propagation moves any corner of any house tile, or when
- * the edit reshapes a river or its banks while an own house lies within `PACING.aiRiverGuardRadius`.
+ * Fast local footprint check (#61): true when step-rule propagation moves any corner of any house tile, or (when
+ * `riverGuard`) when the edit reshapes a river or its banks while an own house lies within `PACING.aiRiverGuardRadius`.
  * Far-away river reroutes (beyond the local radius) are caught by `wouldFloodTiles` before queueing (#86).
  */
 function riskyEdit(
   world: WorldState, tribe: TribeId, x: number, z: number, kind: 'raise' | 'lower',
-  houseCorner: (vx: number, vz: number) => boolean,
+  houseCorner: (vx: number, vz: number) => boolean, riverGuard = true,
 ): boolean {
   const t = world.terrain;
   const n = t.size + 1;
@@ -272,7 +409,7 @@ function riskyEdit(
     if (vz > z1) z1 = vz;
   }
   const eco = world.ecology;
-  if (!eco || fp.length === 0) return false;
+  if (!riverGuard || !eco || fp.length === 0) return false;
   // Tiles touching a moved vertex span x0-1..x1, z0-1..z1; one more tile out covers their river banks.
   let river = false;
   for (let tz = Math.max(0, z0 - 2); tz <= Math.min(t.size - 1, z1 + 1) && !river; tz++)

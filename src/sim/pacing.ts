@@ -147,6 +147,31 @@ export const PACING = {
   /** Hard cap on stored mana per tribe so late-game stockpiles don't grow without bound. */
   maxMana: 500,
 
+  // ----------------------------------------------------------------- powers
+  /**
+   * Earthquake casualties (#99): chance that a walker in the quake radius is hit, [at the edge, at the epicentre].
+   * It falls off linearly with distance from the epicentre.
+   */
+  quakeWalkerHitChance: [0.1, 0.5] as const,
+  /** Earthquake: people (strength) a hit walker loses, [min, max], uniform whole people. A walker at 0 dies. */
+  quakeWalkerLoss: [1, 3] as const,
+  /**
+   * Earthquake: share of a house's people who die, [at the edge, at the epicentre] (linear in distance). Every house in
+   * the radius is hit, flat or tilted; each keeps at least one person (a tilted house releases its survivors).
+   */
+  quakeHouseLossShare: [0.2, 0.4] as const,
+  /** Earthquake: levels a house that stays flat in the radius drops (never below tent; its build progress is lost). */
+  quakeHouseLevelDrop: 1,
+  /**
+   * Earthquake: cap on people killed per quake, as a share of all people (house population + walker strength) in the
+   * radius, so one quake never wipes a village. Victims nearest the epicentre are counted first.
+   */
+  quakeMaxKillShare: 0.3,
+  /** Earthquake: vertices within this distance of the epicentre move quakeCoreSteps levels (deeper cracks, higher ridges)... */
+  quakeCoreRadius: 2,
+  /** ...and the rest of the radius moves 1 level. */
+  quakeCoreSteps: 2,
+
   // ------------------------------------------------------- rivers & bridges
   /** Minimum river flow that blocks walkers unless bridged (shallow mountain streams below this act as fords). */
   riverBlockFlow: 1.5,
@@ -164,10 +189,22 @@ export const PACING = {
   aiPeriod: 50,
   /** Max raise/lower actions the AI queues per step. */
   aiEditsPerStep: 1,
+  /**
+   * Repair (#98): max raise/lower actions per AI step while a repair job has work it can do (instead of
+   * aiEditsPerStep). The mana-saving gate is skipped during repair; each edit still costs sculptCost.
+   */
+  aiRepairEditsPerStep: 3,
+  /** Repair: a repair job (damage a terrain power did to a tribe's land) is dropped this many ticks after the cast (5 min). */
+  aiRepairJobTicks: 5 * 600,
   /** No AI powers before this tick unless provoked (6 min gives opening breathing room before Swamp harassment). */
   aiPowerGraceTicks: 6 * 600,
   /** No AI Earthquake before this tick unless provoked (10 min; earlier casts focus on Swamp). */
   aiEarthquakeGraceTicks: 10 * 600,
+  /**
+   * Minimum ticks between two rival Earthquakes (#99). Quakes kill people and drop house levels, so they are spaced
+   * out (3 min) so late-game quakes don't follow each other every minute; 0 = no spacing.
+   */
+  aiEarthquakeCooldownTicks: 3 * 600,
   /** After the grace period, the AI considers a power once every N ticks (1 min)... */
   aiPowerPeriodTicks: 600,
   /** ...and then casts with this chance, if it has spare mana. */
