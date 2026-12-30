@@ -69,7 +69,7 @@ Verify what the change touches, and nothing more. Long game runs are slow and ex
 
 | Change | Verify with | Don't |
 |---|---|---|
-| Graphics: `src/render/**`, models, materials, shaders, water, lighting, post | `preview.html` scenes (`view=village`, `red`, `river`; `shot=`, `tier=`, `sunT=`, `q=`) or a new fixture in `src/render/preview.ts`. Always verify on **WebGPU** (screenshots, console errors, `preview.html?perf=1` for draws, triangles and frame time). Render unit tests. For shader/MRT/post changes, optionally run a quick WebGL2 (`navigator.gpu` hidden) no-error load; exact WebGL2 visual parity is not required. | Play the game, run debug speed, wait for game time to pass, or chase pixel-exact WebGL2 parity on routine PRs. |
+| Graphics: `src/render/**`, models, materials, shaders, water, lighting, post | `preview.html` scenes (`view=village`, `red`, `river`; `shot=`, `tier=`, `sunT=`, `q=`) or a new fixture in `src/render/preview.ts`. Always verify on **WebGPU** (screenshots, console errors, `preview.html?perf=1` for draws, triangles and frame time). Render unit tests. For shader/MRT/post or renderer-init changes, also do one WebGL2 load (`navigator.gpu` hidden) and check for console errors; exact WebGL2 visual parity is not required. | Play the game, run debug speed, wait for game time to pass, or chase pixel-exact WebGL2 parity on routine PRs. |
 | UI widgets and HUD look | `ui-preview.html`, plus one load of `/` on WebGPU for layout in context. | Long sessions or WebGL2 runs. |
 | Simulation and mechanics: `src/sim/**`, AI, pacing, combat, ecology, hydrology | Headless Vitest runs over several seeds and long game spans (10–60 game minutes), determinism tests. Run one short WebGPU browser smoke (at most 60 s at 20×) only when the change is visibly player-facing. | Rely on a browser session to judge balance, or run a browser smoke for pure internal sim guards with headless coverage. |
 | Boot and wiring: `src/main.ts`, `worldView.ts` wiring, settings plumbing | One full load of `/` on **WebGPU**, console errors, a short look around (check WebGL2 only if renderer init or fallback code changed). | Long sessions or redundant WebGL2 runs. |
@@ -86,7 +86,7 @@ Keep visual checks reproducible so before/after diffs are real:
   - Building or unit models: `preview.html?tier=<1..5>&sunT=0&q=high` (add `&red=1` if tribe-tinted).
   - Rivers, lakes, bridges, water: `preview.html?view=river&shot=wide&sunT=0&q=high` plus the relevant close-up (`shot=falls|lake|meander|delta`).
   - UI & HUD: `ui-preview.html` plus one fixed load of `/` at `1280×800`.
-- **Primary backend (WebGPU)**: always verify on native WebGPU (`WebGPURenderer`). WebGL2 fallback (`navigator.gpu` hidden) is a no-crash smoke check for shader/MRT/post or renderer-init changes only — minor visual differences on WebGL2 are acceptable, and WebGL2 screenshots/perf are not needed on routine PRs.
+- **Primary backend (WebGPU)**: always verify on native WebGPU (`WebGPURenderer`). For shader/MRT/post or renderer-init/fallback changes, also do one WebGL2 load (`navigator.gpu` hidden) and check for console errors — minor visual differences on WebGL2 are acceptable, and WebGL2 screenshots/perf are not needed on routine PRs.
 - **Perf delta**: for render PRs, include a 1-line before/after delta from `preview.html?perf=1&sunT=0` on WebGPU (`calls`, `triangles`, `cpuAvgMs`).
 
 ## Roles and models
