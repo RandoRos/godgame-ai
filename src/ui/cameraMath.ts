@@ -1,4 +1,6 @@
 // Pure math for the god-game camera. No three.js or DOM imports.
+import type { TribeId, WorldState } from '../sim/types';
+
 export interface CamState {
   x: number;
   z: number;
@@ -59,6 +61,35 @@ export function orbitOffset(yaw: number, pitch: number, dist: number): { x: numb
 }
 
 export interface Vec3 { x: number; y: number; z: number }
+
+/**
+ * Initial camera target and yaw for `tribe` (#73): centres on the tribe's houses (or starting walkers when
+ * no houses exist yet; falls back to map centre on an empty world) and places the camera on the outward/seaward
+ * side of the start site so the opening view looks across the player's village toward the island interior.
+ */
+export function startingCameraFor(
+  world: Pick<WorldState, 'terrain' | 'houses' | 'walkers'>,
+  tribe: TribeId = 0,
+): { target: { x: number; z: number }; yaw: number } {
+  const size = world.terrain.size;
+  const mid = size / 2;
+  let sx = 0, sz = 0, count = 0;
+  for (const h of world.houses) {
+    if (h.tribe === tribe) { sx += h.x; sz += h.z; count++; }
+  }
+  if (count === 0) {
+    for (const w of world.walkers) {
+      if (w.tribe === tribe) { sx += w.x; sz += w.z; count++; }
+    }
+  }
+  const x = count > 0 ? clamp(sx / count, 0, size) : mid;
+  const z = count > 0 ? clamp(sz / count, 0, size) : mid;
+  const dx = x - mid;
+  const dz = z - mid;
+  // Camera sits at target + (sin(yaw), ., cos(yaw)) * dist, so atan2(dx, dz) puts it seaward looking inward.
+  const yaw = Math.hypot(dx, dz) >= 2 ? Math.atan2(dx, dz) : Math.PI / 4;
+  return { target: { x, z }, yaw };
+}
 
 /**
  * Where a ray from `o` along `d` meets the horizontal plane y = `planeY`. Rays that miss (parallel or

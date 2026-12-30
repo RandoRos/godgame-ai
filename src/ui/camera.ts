@@ -14,6 +14,8 @@ export interface CameraOptions {
   bounds?: { min: number; max: number };
   /** Terrain size in tiles; pass `terrain.size`. Sets default bounds and start position. Default GRID_SIZE. */
   size?: number;
+  /** Initial look-at target on the ground (clamped to bounds). Default map centre `(size / 2, size / 2)`. */
+  target?: { x: number; z: number };
   /** Start distance from the target. Default 22 (a village fills a good part of the screen). */
   distance?: number;
   /** Start yaw (radians). Default PI/4 (looking diagonally across the map). */
@@ -77,11 +79,13 @@ export function createCameraController(
   const bMax = opts.bounds?.max ?? size;
 
   const mid = size / 2;
+  const startX = clamp(opts.target?.x ?? mid, bMin, bMax);
+  const startZ = clamp(opts.target?.z ?? mid, bMin, bMax);
   const target: CamState = {
-    x: mid, z: mid, yaw: opts.yaw ?? Math.PI / 4, dist: clamp(opts.distance ?? 22, minDist, maxDist),
+    x: startX, z: startZ, yaw: opts.yaw ?? Math.PI / 4, dist: clamp(opts.distance ?? 22, minDist, maxDist),
   };
   const cur: CamState = { ...target };
-  let lookY = groundY ? Math.max(0, groundY(mid, mid)) : 0;
+  let lookY = groundY ? Math.max(0, groundY(startX, startZ)) : 0;
   const held = new Set<string>();
   let rotating = false;
 

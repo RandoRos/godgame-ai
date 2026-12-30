@@ -176,7 +176,7 @@ There is no automatic day/night cycle in the game. To animate the sun, call `vie
 
 ## Camera limits
 
-Defaults in [`createCameraController`](../src/ui/camera.ts#L58); override by passing options in `main.ts`:
+Defaults in [`createCameraController`](../src/ui/camera.ts#L60); override by passing options in `main.ts`:
 
 | Option | Default |
 |---|---|
@@ -196,7 +196,7 @@ None of the bindings are exported constants; they are literals in the files belo
 
 | Key | Action | Where |
 |---|---|---|
-| `W A S D` / arrows | Pan camera | [`KEYS`](../src/ui/camera.ts#L53) in camera.ts |
+| `W A S D` / arrows | Pan camera | [`KEYS`](../src/ui/camera.ts#L55) in camera.ts |
 | Middle/right drag, wheel | Rotate, zoom | camera.ts |
 | Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L26) |
 | Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L178) |
