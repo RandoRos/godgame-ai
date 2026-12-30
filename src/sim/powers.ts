@@ -1,8 +1,11 @@
 // Divine powers. Pure TS, deterministic given the rng passed in.
 // Powers are applied only from tickWorld (via the action queue), never directly by UI code.
+import { applyDisasterCasualties, type CasualtyParams } from './disasters';
 import { emitEvent } from './events';
+import { PACING } from './pacing';
+import { flatTilesIn, recordRepairJobs } from './repair';
 import { addSwampTile, hasHouse, hasSwamp, syncIndex } from './spatial';
-import { WATER_LEVEL, type PowerId, type Swamp, type TribeId, type WorldState } from './types';
+import { WATER_LEVEL, type PowerId, type RepairTile, type Swamp, type TribeId, type WorldState } from './types';
 
 /** Mana cost per power. Income is ~0.02 mana per tick for a starting village, ~0.3 for 100 housed people (see PACING). */
 export const POWER_COST: Readonly<Record<PowerId, number>> = {
@@ -56,18 +59,46 @@ export function castPower(
   return ok;
 }
 
-/** Randomly raise/lower every vertex within EARTHQUAKE_RADIUS (row-major order), through terrain.raise/lower. */
+/** Earthquake casualties (#99), from PACING. Tsunami (#44) can pass its own. */
+export const QUAKE_CASUALTIES: CasualtyParams = {
+  cause: 'quake',
+  walkerHitChance: PACING.quakeWalkerHitChance,
+  walkerLoss: PACING.quakeWalkerLoss,
+  houseLossShare: PACING.quakeHouseLossShare,
+  houseLevelDrop: PACING.quakeHouseLevelDrop,
+  maxKillShare: PACING.quakeMaxKillShare,
+};
+
+/**
+ * Shake the ground and its people (#99):
+ * 1. Every vertex within EARTHQUAKE_RADIUS, in row-major order, rolls the rng once: raise with EARTHQUAKE_CHANCE,
+ *    else lower with the same chance. Vertices within `PACING.quakeCoreRadius` move `quakeCoreSteps` levels, the
+ *    rest 1. Edits go through terrain.raise/lower, so the step rule (and its propagation) holds.
+ * 2. Tiles that were flat and no longer are become repair jobs for the tribes whose land was hit (`recordRepairJobs`).
+ * 3. People in the radius die (`applyDisasterCasualties` with QUAKE_CASUALTIES; intensity 1 at the epicentre, 0 at
+ *    the edge). Houses on tilted tiles are destroyed on the next `stepPeople` and release their survivors.
+ */
 function earthquake(world: WorldState, x: number, z: number, rng: () => number): boolean {
   const t = world.terrain;
   const r = EARTHQUAKE_RADIUS;
+  // Tiles touching a shaken vertex, plus one ring for propagation at the edge.
+  const before = flatTilesIn(world, Math.ceil(x - r) - 2, Math.ceil(z - r) - 2, Math.floor(x + r) + 1, Math.floor(z + r) + 1);
+  const core2 = PACING.quakeCoreRadius ** 2;
   for (let vz = Math.ceil(z - r); vz <= Math.floor(z + r); vz++)
     for (let vx = Math.ceil(x - r); vx <= Math.floor(x + r); vx++) {
       if (vx < 0 || vz < 0 || vx > t.size || vz > t.size) continue;
-      if ((vx - x) ** 2 + (vz - z) ** 2 > r * r) continue;
+      const d2 = (vx - x) ** 2 + (vz - z) ** 2;
+      if (d2 > r * r) continue;
       const roll = rng();
-      if (roll < EARTHQUAKE_CHANCE) t.raise(vx, vz);
-      else if (roll < 2 * EARTHQUAKE_CHANCE) t.lower(vx, vz);
+      const steps = d2 <= core2 ? PACING.quakeCoreSteps : 1;
+      if (roll < EARTHQUAKE_CHANCE) for (let s = 0; s < steps; s++) t.raise(vx, vz);
+      else if (roll < 2 * EARTHQUAKE_CHANCE) for (let s = 0; s < steps; s++) t.lower(vx, vz);
     }
+  recordRepairJobs(world, before);
+  applyDisasterCasualties(world, x, z, (px, pz) => {
+    const d = Math.hypot(px - x, pz - z);
+    return d > r ? -1 : 1 - d / r;
+  }, QUAKE_CASUALTIES, rng);
   return true;
 }
 
@@ -102,12 +133,22 @@ function swamp(world: WorldState, tribe: TribeId, x: number, z: number, rng: () 
  * exactly 1 (WATER_LEVEL is a constant, so we move the land instead of the sea). Land vertices are
  * lowered through terrain.lower; a vertex already pulled down by step-rule propagation is skipped, so
  * the result is a uniform -1 on land and water vertices are untouched. Target coordinates are ignored
- * beyond validation (the flood is global). No-op (returns false) if there is no land.
+ * beyond validation (the flood is global). No-op (returns false) if there is no land. House plots and yards that
+ * flood or tilt become repair jobs (`recordRepairJobs`).
  */
 function flood(world: WorldState): boolean {
   const t = world.terrain;
   const n = t.size + 1;
   const before = Float32Array.from(t.heights);
+  // Repair jobs (#98) for house plots and yards that go under or tilt: the flat tiles in each house's 3x3.
+  const seen = new Set<number>();
+  const yards: RepairTile[] = [];
+  for (const h of world.houses) {
+    const hx = Math.floor(h.x), hz = Math.floor(h.z);
+    for (const c of flatTilesIn(world, hx - 1, hz - 1, hx + 1, hz + 1)) {
+      if (!seen.has(c.z * t.size + c.x)) { seen.add(c.z * t.size + c.x); yards.push(c); }
+    }
+  }
   let any = false;
   for (let i = 0; i < before.length; i++) {
     const h = before[i]!;
@@ -116,5 +157,6 @@ function flood(world: WorldState): boolean {
     if (t.heights[i] !== h) continue; // already lowered by propagation from a neighbour
     t.lower(i % n, Math.floor(i / n));
   }
+  if (any) recordRepairJobs(world, yards);
   return any;
 }

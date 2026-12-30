@@ -10,7 +10,7 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L15), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L16) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
 
-The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L190),
+The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L217),
 [`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L84), [`SimEvent`](../../src/sim/types.ts#L162).
 AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
 
@@ -107,8 +107,8 @@ Caveats visible in the code:
 
 - The debug panel's single-step button calls `tickWorld(world, rng)` directly from `main.ts`
   (`onStep`). That is still a normal tick, so replay is unaffected.
-- Some sim bookkeeping lives outside `WorldState`, in `WeakMap`s: the id counter ([`allocId`](../../src/sim/people.ts#L217)), the
-  [spatial index](../sim/spatial-index.md) cache, the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L50): provocation, waves,
+- Some sim bookkeeping lives outside `WorldState`, in `WeakMap`s: the id counter ([`allocId`](../../src/sim/people.ts#L233)), the
+  [spatial index](../sim/spatial-index.md) cache, the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L52): provocation, waves,
   recall window), bridge construction progress and the pathfinding flow fields
   ([bridges](../sim/bridges-and-pathfinding.md)). A cloned world loses the AI memory and bridge progress. The win/loss gate `bothTribesActive` is a `WorldState` field, so cloned worlds keep it.
 - `WorldEcology.ecoPending` is render bookkeeping inside the state: it only decides when `ecoVersion` is bumped and never

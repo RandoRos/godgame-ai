@@ -21,7 +21,7 @@ element shows a short red warning when the hovered tile can't be sculpted.
 [`inspectTile`](../../src/ui/inspectLogic.ts#L87)`(world, tx, tz)` returns a [`TileInspect`](../../src/ui/inspectLogic.ts#L63), checking in order:
 
 1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L11), built from the sim's read-only
-   [`houseUpgradeInfo`](../../src/sim/people.ts#L401).
+   [`houseUpgradeInfo`](../../src/sim/people.ts#L419).
 2. Otherwise a fire or ruin on the tile (#77) → [`FireInspect`](../../src/ui/inspectLogic.ts#L48) from
    [`inspectFire`](../../src/ui/inspectLogic.ts#L66): `name` ("Burning Cottage", "Cottage ruin", "Forest fire"), `stageName`
    (Ignition, Engulfed, Ruin), `timeLabel` ("Burns down in m:ss" while burning, from

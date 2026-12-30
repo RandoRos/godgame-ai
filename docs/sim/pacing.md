@@ -93,39 +93,57 @@ See [burning houses](combat-stances-banners.md#burning-houses-77).
 | [`manaPerWalker`](../../src/sim/pacing.ts#L164) | 0.0001 | mana per tick per strength | Walkers produce little (was 0.0002). |
 | [`maxMana`](../../src/sim/pacing.ts#L166) | 500 | mana | Hard cap per tribe. |
 
-Power costs are separate: [`POWER_COST`](../../src/sim/powers.ts#L8) in powers.ts (swamp 25, earthquake 60, flood 300).
+Power costs are separate: [`POWER_COST`](../../src/sim/powers.ts#L11) in powers.ts (swamp 25, earthquake 60, flood 300).
+
+## Powers
+
+Earthquake tuning (#99). Pairs are [at the edge of the radius, at the epicentre], linear in distance. See
+[powers](powers.md#earthquake-casualties).
+
+| Field | Value | Unit | Effect |
+|---|---|---|---|
+| [`quakeWalkerHitChance`](../../src/sim/pacing.ts#L173) | [0.1, 0.5] | chance | Chance a walker in the radius is hit. |
+| [`quakeWalkerLoss`](../../src/sim/pacing.ts#L175) | [1, 3] | people | Strength a hit walker loses (uniform); at 0 it dies. |
+| [`quakeHouseLossShare`](../../src/sim/pacing.ts#L180) | [0.2, 0.4] | share of people | Share of every house's people who die; each keeps at least one. |
+| [`quakeHouseLevelDrop`](../../src/sim/pacing.ts#L182) | 1 | levels | A house still flat after the quake drops this many levels (not below tent) and loses its build progress. |
+| [`quakeMaxKillShare`](../../src/sim/pacing.ts#L187) | 0.3 | share of people | Cap on people killed per quake, of all people in the radius. |
+| [`quakeCoreRadius`](../../src/sim/pacing.ts#L189) | 2 | tiles | Vertices this close to the epicentre move `quakeCoreSteps` levels. |
+| [`quakeCoreSteps`](../../src/sim/pacing.ts#L191) | 2 | levels | Displacement in the core; the rest of the radius moves 1. |
 
 ## Rivers and bridges
 
 | Field | Value | Unit | Effect |
 |---|---|---|---|
-| [`riverBlockFlow`](../../src/sim/pacing.ts#L170) | 1.5 | flow | Flowing water at or above this blocks walkers unless bridged; below it is a ford. Lakes always block ([bridges](bridges-and-pathfinding.md)). |
-| [`bridgeMaxSpan`](../../src/sim/pacing.ts#L172) | 3 | tiles | Longest bridge. |
-| [`bridgeMinSpacing`](../../src/sim/pacing.ts#L174) | 5 | tiles (Chebyshev) | No new bridge this close to an existing one. |
-| [`bridgeBuildEffort`](../../src/sim/pacing.ts#L176) | 12 | work | Work on one bank tile to finish a bridge; each walker turn adds `clamp(strength, 1, 4)`. |
+| [`riverBlockFlow`](../../src/sim/pacing.ts#L195) | 1.5 | flow | Flowing water at or above this blocks walkers unless bridged; below it is a ford. Lakes always block ([bridges](bridges-and-pathfinding.md)). |
+| [`bridgeMaxSpan`](../../src/sim/pacing.ts#L197) | 3 | tiles | Longest bridge. |
+| [`bridgeMinSpacing`](../../src/sim/pacing.ts#L199) | 5 | tiles (Chebyshev) | No new bridge this close to an existing one. |
+| [`bridgeBuildEffort`](../../src/sim/pacing.ts#L201) | 12 | work | Work on one bank tile to finish a bridge; each walker turn adds `clamp(strength, 1, 4)`. |
 
 ## Rival AI
 
 | Field | Value | Unit | Seconds | Effect |
 |---|---|---|---|---|
-| [`aiPeriod`](../../src/sim/pacing.ts#L182) | 50 | ticks | 5 s | `stepAI` runs when `tick % 50 === 0`. Exported as `AI_PERIOD`. Was 75. |
-| [`aiEditsPerStep`](../../src/sim/pacing.ts#L184) | 1 | actions | | Raise/lower actions per AI step. |
-| [`aiPowerGraceTicks`](../../src/sim/pacing.ts#L186) | 3600 | ticks | 6 min | No AI powers before this, unless provoked. |
-| [`aiEarthquakeGraceTicks`](../../src/sim/pacing.ts#L188) | 6000 | ticks | 10 min | No AI Earthquake before this, unless provoked (Swamp only). |
-| [`aiPowerPeriodTicks`](../../src/sim/pacing.ts#L190) | 600 | ticks | 1 min | After the grace period, the AI considers a power on ticks where `(tick − grace) % 600 === 0`; once provoked, also on every `tick % 600 === 0`. |
-| [`aiPowerChance`](../../src/sim/pacing.ts#L192) | 0.6 | probability | | Chance it casts on such a tick. |
-| [`aiManaSpareFactor`](../../src/sim/pacing.ts#L194) | 1.4 | × cost | | It casts only with at least 1.4× the power's cost in mana. |
-| [`aiRiverGuardRadius`](../../src/sim/pacing.ts#L199) | 4 | tiles (Chebyshev) | | Fast local river guard: skips edits reshaping a river or its banks with an own house this close (`riskyEdit`, #61); `wouldFloodTiles` catches far-away reroutes (#86, see [flattening safety](ai.md#flattening-safety)). |
-| [`aiBigYardAfterTick`](../../src/sim/pacing.ts#L201) | 4800 | ticks | 8 min | From then on it flattens the 5×5 around its cottages (radius 2 instead of 1). |
-| [`aiAttackGraceTicks`](../../src/sim/pacing.ts#L207) | 4800 | ticks | 8 min | Grace period: no attack wave before this tick unless the player provoked the rival (see [AI](ai.md#grace-period-and-provocation)). Was 20 min. |
-| [`aiProvokeRadius`](../../src/sim/pacing.ts#L209) | 6 | tiles (Chebyshev) | | A player Earthquake or Swamp aimed this close to a rival house provokes. Flood always does. |
-| [`aiAttackMinWalkers`](../../src/sim/pacing.ts#L211) | 6 | walkers | | A wave needs at least this many rival walkers out. |
-| [`aiAttackStrengthRatio`](../../src/sim/pacing.ts#L213) | 1.05 | × player population | | A wave needs rival population ≥ 1.05 × the player's (dominance ≥ 1). |
-| [`aiMaxDominance`](../../src/sim/pacing.ts#L218) | 1.5 | | | Cap on dominance = (population ratio) / `aiAttackStrengthRatio`. |
-| [`aiRetreatWalkers`](../../src/sim/pacing.ts#L220) | 4 | walkers | | A wave ends at or below this many raiders (checked from `2 × aiPeriod` = 100 ticks after launch). |
-| [`aiWaveMaxTicks`](../../src/sim/pacing.ts#L222) | 600 | ticks | 1 min | A wave ends after `600 × dominance` ticks (1 to 1.5 min), with dominance taken at launch. |
-| [`aiWaveMaxRaiders`](../../src/sim/pacing.ts#L228) | 16 | walkers | | Most walkers drafted over one rival wave (replaces `musterMaxWalkers` for partial-wave tribes); fallen raiders are not replaced. Non-raiders ignore the attack banner and keep settling at home. |
-| [`aiWaveCooldownTicks`](../../src/sim/pacing.ts#L230) | 1800 | ticks | 3 min | No new wave for `1800 / dominance` ticks after one ends (3 min down to 2 min). |
+| [`aiPeriod`](../../src/sim/pacing.ts#L207) | 50 | ticks | 5 s | `stepAI` runs when `tick % 50 === 0`. Exported as `AI_PERIOD`. Was 75. |
+| [`aiEditsPerStep`](../../src/sim/pacing.ts#L209) | 1 | actions | | Raise/lower actions per AI step. |
+| [`aiRepairEditsPerStep`](../../src/sim/pacing.ts#L214) | 3 | actions | | Per AI step while a [repair job](ai.md#repair-jobs) has a safe edit (#98); the mana-saving gate is skipped, each edit still costs `sculptCost`. |
+| [`aiRepairJobTicks`](../../src/sim/pacing.ts#L216) | 3000 | ticks | 5 min | A repair job ends this long after the power, even with tiles left. |
+| [`aiPowerGraceTicks`](../../src/sim/pacing.ts#L218) | 3600 | ticks | 6 min | No AI powers before this, unless provoked. |
+| [`aiEarthquakeGraceTicks`](../../src/sim/pacing.ts#L220) | 6000 | ticks | 10 min | No AI Earthquake before this, unless provoked (Swamp only). |
+| [`aiEarthquakeCooldownTicks`](../../src/sim/pacing.ts#L225) | 1800 | ticks | 3 min | At least this long between two rival Earthquakes (#99); in between it casts Swamp if it can. 0 = no spacing. |
+| [`aiPowerPeriodTicks`](../../src/sim/pacing.ts#L227) | 600 | ticks | 1 min | After the grace period, the AI considers a power on ticks where `(tick − grace) % 600 === 0`; once provoked, also on every `tick % 600 === 0`. |
+| [`aiPowerChance`](../../src/sim/pacing.ts#L229) | 0.6 | probability | | Chance it casts on such a tick. |
+| [`aiManaSpareFactor`](../../src/sim/pacing.ts#L231) | 1.4 | × cost | | It casts only with at least 1.4× the power's cost in mana. |
+| [`aiRiverGuardRadius`](../../src/sim/pacing.ts#L236) | 4 | tiles (Chebyshev) | | Fast local river guard: skips edits reshaping a river or its banks with an own house this close (`riskyEdit`, #61); `wouldFloodTiles` catches far-away reroutes (#86, see [flattening safety](ai.md#flattening-safety)). |
+| [`aiBigYardAfterTick`](../../src/sim/pacing.ts#L238) | 4800 | ticks | 8 min | From then on it flattens the 5×5 around its cottages (radius 2 instead of 1). |
+| [`aiAttackGraceTicks`](../../src/sim/pacing.ts#L244) | 4800 | ticks | 8 min | Grace period: no attack wave before this tick unless the player provoked the rival (see [AI](ai.md#grace-period-and-provocation)). Was 20 min. |
+| [`aiProvokeRadius`](../../src/sim/pacing.ts#L246) | 6 | tiles (Chebyshev) | | A player Earthquake or Swamp aimed this close to a rival house provokes. Flood always does. |
+| [`aiAttackMinWalkers`](../../src/sim/pacing.ts#L248) | 6 | walkers | | A wave needs at least this many rival walkers out. |
+| [`aiAttackStrengthRatio`](../../src/sim/pacing.ts#L250) | 1.05 | × player population | | A wave needs rival population ≥ 1.05 × the player's (dominance ≥ 1). |
+| [`aiMaxDominance`](../../src/sim/pacing.ts#L255) | 1.5 | | | Cap on dominance = (population ratio) / `aiAttackStrengthRatio`. |
+| [`aiRetreatWalkers`](../../src/sim/pacing.ts#L257) | 4 | walkers | | A wave ends at or below this many raiders (checked from `2 × aiPeriod` = 100 ticks after launch). |
+| [`aiWaveMaxTicks`](../../src/sim/pacing.ts#L259) | 600 | ticks | 1 min | A wave ends after `600 × dominance` ticks (1 to 1.5 min), with dominance taken at launch. |
+| [`aiWaveMaxRaiders`](../../src/sim/pacing.ts#L265) | 16 | walkers | | Most walkers drafted over one rival wave (replaces `musterMaxWalkers` for partial-wave tribes); fallen raiders are not replaced. Non-raiders ignore the attack banner and keep settling at home. |
+| [`aiWaveCooldownTicks`](../../src/sim/pacing.ts#L267) | 1800 | ticks | 3 min | No new wave for `1800 / dominance` ticks after one ends (3 min down to 2 min). |
 
 Note on alignment: `aiMayCastPower` is true only on ticks 3600, 4200, 4800, ... but `stepAI` runs only on multiples of 50.
 3600 and 600 are both multiples of 50, so the two line up. If you change `aiPeriod`, keep
@@ -133,7 +151,7 @@ Note on alignment: `aiMayCastPower` is true only on ticks 3600, 4200, 4800, ... 
 
 ## Other exports
 
-- [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L234) = [`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5. Arrays `upgradeTicks`, `capacity` and `growthTicks`
+- [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L271) = [`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5. Arrays `upgradeTicks`, `capacity` and `growthTicks`
   need `HOUSE_LEVELS + 1` entries.
 
 ## Tests that pin pacing
@@ -182,7 +200,23 @@ since the player gives no orders. No rival house was lost to water on any seed i
 were the river reroute of [#86](https://github.com/RandoRos/godgame-ai/issues/86)). This run did not record when the player could afford Swamp or
 Earthquake; the earlier table with those columns (measured at `a6e991f`, before #80) is in the git history of this page.
 
-A passive player now loses on 4 of 6 seeds within the hour. The first wave lands at the end of the 8-minute grace on (1, 1) and (3, 5).
+After #99 and #98 (stronger Earthquake with casualties, rival repair, Earthquake cooldown), same command and seeds:
+
+| Seeds (terrain, world) | Player eliminated, before → after | Waves | Rival quakes | Player people killed by quakes | Rival houses lost to water |
+|---|---|---|---|---|---|
+| (1, 1) default | 16.6 → 16.6 min | 4 → 4 | 3 → 2 | 8 | 0 → 0 |
+| (2, 7) | 15.4 → 15.4 min | 3 → 3 | 0 → 0 | 0 | 0 → 0 |
+| (42, 3) | alive at 60 → 31.0 min | 7 → 4 | 28 → 2 | 11 | 0 → 0 |
+| (3, 5) | 13.0 → 13.0 min | 3 → 3 | 0 → 0 | 0 | 0 → 0 |
+| (7, 11) | 35.1 → 28.3 min | 6 → 4 | 6 → 2 | 18 | 0 → 0 |
+| (10, 3) | 34.7 → 28.6 min | 7 → 5 | 7 → 2 | 8 | 0 → 0 |
+
+"Before" is `main` at `04ea6f4` (the (10, 3) row differs from the older table above because #86 has landed since).
+Seeds lost to early waves (before about 20 min) don't change. Where the rival's quakes land before the end, the passive
+player now falls about 6 to 7 minutes earlier, and (42, 3) is no longer survived. Over 36 games (these 6 seeds × tick rngs
+12345, 7, 99, 3, 21, 555) the mean elimination time drops from 26.1 to 23.9 min (60 = alive). In the same sample
+`aiAttackStrengthRatio` 1.15 brings it back to 25.6 min; that is a design decision for
+[#65](https://github.com/RandoRos/godgame-ai/issues/65) and not applied.
 This harsh curve is tracked as a design question in [#65](https://github.com/RandoRos/godgame-ai/issues/65).
 The earlier, calmer tuning (20-minute grace, 1.2× strength ratio) is in the git history of this page.
 

@@ -2,7 +2,7 @@
 
 **Purpose.** Since #53 the command bar offers four orders. They map onto the three sim stances
 ([`TribeStance`](../../src/sim/types.ts#L69)) plus the tribe banner. All walker movement for them is decided in
-[`stanceGoal`](../../src/sim/people.ts#L1055); fighting itself is automatic and independent of the order
+[`stanceGoal`](../../src/sim/people.ts#L1073); fighting itself is automatic and independent of the order
 ([combat](combat-stances-banners.md)).
 
 | UI order | Key | Queued actions (tribe 0) | Sim state afterwards |
@@ -21,10 +21,10 @@ The UI side is in [command bar](../ui/command-bar.md). The rival AI uses the sam
 - `world.stances[tribe]` and `world.banners[tribe]` ([actions](actions.md)).
 - The recall window, `recallUntil[tribe]` in the AI memory ([`aiState.ts`](../../src/sim/aiState.ts#L27)). It lives in a
   `WeakMap`, so a cloned world starts without one.
-  - [`triggerRecall`](../../src/sim/aiState.ts#L63) sets it to `tick + recallDurationTicks` (450 ticks, 45 s). `setStance`
+  - [`triggerRecall`](../../src/sim/aiState.ts#L65) sets it to `tick + recallDurationTicks` (450 ticks, 45 s). `setStance`
     calls it whenever the new stance is `settle` and the tribe has no banner at that moment, even if the stance was
     already `settle`.
-  - [`clearRecall`](../../src/sim/aiState.ts#L68) sets it to 0. `setStance` calls it in every other case, and so does every
+  - [`clearRecall`](../../src/sim/aiState.ts#L70) sets it to 0. `setStance` calls it in every other case, and so does every
     accepted `placeBanner`.
 
 Because Recall and Cancel queue `clearBanner` before `setStance`, both open a recall window. The rival's wave end queues the
@@ -32,7 +32,7 @@ same pair, so its walkers recall too.
 
 ## Settle (no banner): auto-engage and settling
 
-The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1055)):
+The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1073)):
 
 1. **Hold** when an enemy walker stands on or next to it, and fight.
 2. **Recall** (below), if the window is open. Recalling walkers head home with pull 3.2; they fight only an enemy next
@@ -53,23 +53,23 @@ raids burn a house only inside the victim's heartland; at a contested border the
 
 ## Recall
 
-[`isRecallingHome`](../../src/sim/people.ts#L889) is true when the tribe is in `settle` without a banner, the tick is before
+[`isRecallingHome`](../../src/sim/people.ts#L907) is true when the tribe is in `settle` without a banner, the tick is before
 `recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L57)
 (5, Manhattan) from every one of its houses. Such a walker:
 
 - marches toward the tribe's **home hub** with pull 3.2, at `marchMoveTicks`;
 - doesn't settle on the way.
 
-The home hub ([`homeHub`](../../src/sim/people.ts#L834)) is the highest-level house of the tribe, the nearest one on ties. Once a
+The home hub ([`homeHub`](../../src/sim/people.ts#L852)) is the highest-level house of the tribe, the nearest one on ties. Once a
 walker is within 5 tiles of any of its houses it settles normally. Auto-engage still comes first.
 
 ## Expand
 
 Expand is `settle` with a banner. Pioneers are tracked explicitly (fixed in #80,
-[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L904) decides who goes:
+[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L922) decides who goes:
 
-- walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L146)): released by a house as pioneers,
-  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L927);
+- walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L162)): released by a house as pioneers,
+  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L945);
 - every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L61) (3) walkers out.
 
 A walker that gave up on the current banner (below) is never a pioneer.

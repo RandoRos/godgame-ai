@@ -64,7 +64,11 @@ const PACING_UNITS: Record<string, string> = {
   riverBlockFlow: 'flow (spring discharge)', bridgeMaxSpan: 'tiles', bridgeMinSpacing: 'tiles (Chebyshev)', bridgeBuildEffort: 'work units',
   aiPeriod: 'ticks', aiEditsPerStep: 'actions', aiPowerGraceTicks: 'ticks', aiEarthquakeGraceTicks: 'ticks',
   aiPowerPeriodTicks: 'ticks', aiPowerChance: 'chance', aiManaSpareFactor: '× power cost', aiBigYardAfterTick: 'ticks',
-  aiRiverGuardRadius: 'tiles (Chebyshev)',
+  aiRiverGuardRadius: 'tiles (Chebyshev)', aiRepairEditsPerStep: 'actions', aiRepairJobTicks: 'ticks',
+  aiEarthquakeCooldownTicks: 'ticks',
+  quakeWalkerHitChance: 'chance, [edge, epicentre]', quakeWalkerLoss: 'people, [min, max]',
+  quakeHouseLossShare: 'share of people, [edge, epicentre]', quakeHouseLevelDrop: 'levels',
+  quakeMaxKillShare: 'share of people in the radius', quakeCoreRadius: 'tiles', quakeCoreSteps: 'levels',
   aiAttackGraceTicks: 'ticks', aiProvokeRadius: 'tiles (Chebyshev)', aiAttackMinWalkers: 'walkers',
   aiAttackStrengthRatio: '× player population', aiMaxDominance: 'dominance', aiRetreatWalkers: 'walkers',
   aiWaveMaxTicks: 'ticks × dominance', aiWaveMaxRaiders: 'walkers', aiWaveCooldownTicks: 'ticks ÷ dominance',
@@ -72,7 +76,8 @@ const PACING_UNITS: Record<string, string> = {
 const TICK_KEYS = new Set(['walkerMoveTicks', 'marchMoveTicks', 'combatPeriodTicks', 'raidPeriodTicks', 'musterPeriodTicks',
   'recallDurationTicks', 'upgradeTicks', 'houseMergePeriodTicks', 'houseMergeBuildBonus', 'downgradeTicks', 'growthTicks',
   'houseVeteranTicks', 'aiPeriod', 'aiPowerGraceTicks', 'aiEarthquakeGraceTicks', 'aiPowerPeriodTicks', 'aiBigYardAfterTick',
-  'aiAttackGraceTicks', 'aiWaveMaxTicks', 'aiWaveCooldownTicks', 'alarmTicks', 'fireStageTicks']);
+  'aiAttackGraceTicks', 'aiWaveMaxTicks', 'aiWaveCooldownTicks', 'alarmTicks', 'fireStageTicks', 'aiRepairJobTicks',
+  'aiEarthquakeCooldownTicks']);
 
 /** PACING fields whose markdown page is more specific than pacing.md. */
 const PACING_DOCS: Record<string, string> = {
@@ -90,11 +95,15 @@ const PACING_DOCS: Record<string, string> = {
   fireStageTicks: 'combat-stances-banners.md', fireFleeShare: 'combat-stances-banners.md', fireSpread: 'combat-stances-banners.md',
   fireSpreadHouseChance: 'combat-stances-banners.md', fireSpreadForestChance: 'combat-stances-banners.md',
   fireSpreadRadius: 'combat-stances-banners.md', fireWaterBreak: 'combat-stances-banners.md', aiRiverGuardRadius: 'ai.md',
+  aiRepairEditsPerStep: 'ai.md', aiRepairJobTicks: 'ai.md', quakeWalkerHitChance: 'powers.md', quakeWalkerLoss: 'powers.md',
+  quakeHouseLossShare: 'powers.md', quakeHouseLevelDrop: 'powers.md', quakeMaxKillShare: 'powers.md',
+  quakeCoreRadius: 'powers.md', quakeCoreSteps: 'powers.md',
 };
 
 function pacingGroup(key: string): string {
   if (key.startsWith('ai')) return 'Rival AI';
   if (key.startsWith('fire')) return 'Fire';
+  if (key.startsWith('quake')) return 'Powers';
   if (/^(river|bridge)/.test(key)) return 'Rivers & bridges';
   if (/^(sculptCost|enemyHouseProtectRadius|territoryRadius)$/.test(key)) return 'Sculpting';
   if (/mana/i.test(key)) return 'Mana';

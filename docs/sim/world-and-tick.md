@@ -17,7 +17,7 @@ happens inside [`tickWorld`](../../src/sim/world.ts#L93).
 | [`MANA_PER_WALKER`](../../src/sim/world.ts#L19) | const | `PACING.manaPerWalker` (0.0001) | Mana per tick per point of walker strength. |
 | [`MAX_MANA`](../../src/sim/world.ts#L21) | const | `PACING.maxMana` (500) | Cap per tribe. |
 
-The [`WorldState`](../../src/sim/types.ts#L190) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
+The [`WorldState`](../../src/sim/types.ts#L217) shape is defined in `types.ts`: `tick`, `terrain`, `walkers`, `houses`,
 `mana: [player, rival]`, `actions` (FIFO), `swamps`, `events` (FIFO), `stances`, `banners`, `winner`,
 optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` sets it to `false`).
 
@@ -42,7 +42,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
 2. If both tribes have at least one house or walker, set `world.bothTribesActive = true`. The flag lives on `WorldState`,
    so a cloned or serialized world keeps it. A world without the field (hand-built in tests) is treated as not yet active.
 3. [`applyQueuedActions`](../../src/sim/actions.ts#L209): drain `world.actions` FIFO ([actions](actions.md)).
-4. [`stepPeople`](../../src/sim/people.ts#L1229): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
+4. [`stepPeople`](../../src/sim/people.ts#L1247): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
    raids, house consolidation, house growth and releases ([people and houses](people-and-houses.md)).
    Then [`stepFires`](../../src/sim/fire.ts#L34): fire stages, ruins clearing and optional spread
    ([burning houses](combat-stances-banners.md#burning-houses-77)).
@@ -53,7 +53,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
    Both tribes are then clamped to `MAX_MANA`.
 7. Win check, only while `winner === null` and `world.bothTribesActive === true`: if exactly one tribe has
    any house or walker left, it wins and a `gameOver` event is emitted.
-8. If there is no winner and `world.tick % AI_PERIOD === 0` (50), [`stepAI`](../../src/sim/ai.ts#L36) runs for tribe 1. Powers are
+8. If there is no winner and `world.tick % AI_PERIOD === 0` (50), [`stepAI`](../../src/sim/ai.ts#L38) runs for tribe 1. Powers are
    allowed when `aiMayCastPower(tick)` or (the rival is provoked and `tick % aiPowerPeriodTicks === 0`); Earthquake when
    `aiMayCastEarthquake(tick)` or provoked. The AI only queues actions, so they apply at the start of the next tick
    ([rival AI](ai.md)).

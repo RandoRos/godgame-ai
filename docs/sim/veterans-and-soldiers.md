@@ -34,8 +34,8 @@ dominance ignore it, and releasing walkers conserves people.
 
 Walker rules:
 
-- [`walkerVeteranBonus`](../../src/sim/people.ts#L118)`(w)` reads the bonus (0 when none);
-  [`walkerCombatStrength`](../../src/sim/people.ts#L123)`(w)` = `strength + veteran`. Walker duels and raids use the combat
+- [`walkerVeteranBonus`](../../src/sim/people.ts#L134)`(w)` reads the bonus (0 when none);
+  [`walkerCombatStrength`](../../src/sim/people.ts#L139)`(w)` = `strength + veteran`. Walker duels and raids use the combat
   strength; siege checks (`burnMinStrength`) sum it too.
 - `setVeteran` caps the bonus so `strength + veteran ≤ maxStrength` (8).
 - A lost exchange (`takeHit`) removes 1 bonus first; people fall only when the bonus is gone.
@@ -46,7 +46,7 @@ Walker rules:
 ## Castle soldiers
 
 A walker is a **soldier** when a level-5 house released it (any `release` call) or a destroyed level-5 house evicted it.
-The flag is sim-private walker state, read with [`isSoldier`](../../src/sim/people.ts#L113). When two walkers merge and the
+The flag is sim-private walker state, read with [`isSoldier`](../../src/sim/people.ts#L129). When two walkers merge and the
 absorbed one is a soldier, the survivor becomes a soldier too.
 
 The flag has no combat effect: soldiers fight with their strength like any walker. It only changes how they look and what
@@ -59,7 +59,7 @@ the tooltip says.
 
 ## Inspecting it
 
-[`houseUpgradeInfo`](../../src/sim/people.ts#L401) returns `veteranBonus`, `maxVeteranBonus` and `nextVeteranTicks`
+[`houseUpgradeInfo`](../../src/sim/people.ts#L419) returns `veteranBonus`, `maxVeteranBonus` and `nextVeteranTicks`
 (ticks until the next +1, or `null` at the cap). The tooltip shows "Training +b/max Str · +1 in m:ss" or
 "Veteran +b Str (Max)".
 

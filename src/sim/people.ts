@@ -60,6 +60,22 @@ export function housePopulation(h: House): number {
   return Math.floor(state(h).pop);
 }
 
+/**
+ * Disaster damage (#99): up to `lost` people die, keeping at least one, and the house drops `levels` levels (not below
+ * tent; build progress and decay reset). Returns the people killed. The caller emits the events.
+ */
+export function damageHouse(h: House, lost: number, levels: number): number {
+  const s = state(h);
+  const pop = Math.floor(s.pop);
+  const dead = Math.max(0, Math.min(Math.floor(lost), pop - 1));
+  s.pop -= dead;
+  if (levels > 0) {
+    const to = Math.max(1, clampLevel(h.level) - levels);
+    if (to !== h.level) { h.level = to; s.build = 0; s.decay = 0; }
+  }
+  return dead;
+}
+
 /** Population capacity of a house level (levels are clamped to 1..MAX_HOUSE_LEVEL). */
 export function houseCapacity(level: number): number {
   return PACING.capacity[clampLevel(level)];
@@ -260,8 +276,8 @@ function triggerSwamp(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz
 export const HOUSE_EVICT_RADIUS = 2;
 
 /**
- * Destroy houses whose tile is no longer flat (tilted, or at/below water). The occupants are released as one
- * walker (strength = population, 1..MAX_STRENGTH, plus the house's veteran bonus as combat-only strength) on the nearest land tile (scan rings 0..HOUSE_EVICT_RADIUS,
+ * Destroy houses whose tile is no longer flat (tilted, or at/below water). The occupants (at least one) are released as
+ * walkers of up to MAX_STRENGTH people each (plus the house's veteran bonus as combat-only strength) on the nearest land tile (scan rings 0..HOUSE_EVICT_RADIUS,
  * row-major within a ring); if there is none they die. Also drops swamps whose tile has become water.
  * Returns destroyed house ids.
  */
@@ -302,8 +318,10 @@ export function removeInvalidHouses(world: WorldState): number[] {
     for (const h of evict) {
       emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z), HOUSE_EVICT_RADIUS);
-      const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h)));
-      if (spot) {
+      // Everyone gets out (#99): one walker per MAX_STRENGTH people, so nobody above the cap is lost.
+      for (let left = Math.max(1, housePopulation(h)); spot && left > 0;) {
+        const strength = Math.min(MAX_STRENGTH, left);
+        left -= strength;
         const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
         setVeteran(w, houseStrengthBonus(h)); // combat-only (#58): evicted people don't multiply
         if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;

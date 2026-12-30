@@ -11,3 +11,5 @@ export * from './pacing';
 export * from './events';
 export * from './hydrology';
 export * from './ecology';
+export * from './disasters';
+export * from './repair';
