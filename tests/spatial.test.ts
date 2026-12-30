@@ -117,7 +117,7 @@ describe('people grids (#60)', () => {
       for (let i = 0; i < 12; i++) addWalker(w, (i % 2) as TribeId, Math.floor(rng() * size), Math.floor(rng() * size));
       for (let i = 0; i < 8; i++) w.houses.push({ id: 100 + i, tribe: (i % 2) as TribeId, x: Math.floor(rng() * size) + 0.5, z: Math.floor(rng() * size) + 0.5, level: 1 });
       const ix = peekIndex(w);
-      indexPeople(ix, w, () => false);
+      indexPeople(ix, w);
       const tx = Math.floor(rng() * size), tz = Math.floor(rng() * size);
       const ax = k % 3 === 0 ? -1 : Math.floor(rng() * size), az = Math.floor(rng() * size);
       const leash = 6, maxD = 8;

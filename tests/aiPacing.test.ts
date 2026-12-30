@@ -218,24 +218,24 @@ describe('local auto-engage & defend stance (#48)', () => {
   /** No tile is flat on a checkerboard, so walkers wander and never settle. */
   const bumpy = () => fakeTerrain(16, (x, z) => 1 + ((x + z) & 1));
 
-  // #56 replaced the #48 settler auto-engage: settlers never start fights or raid, they only fight back.
-  it('settlers of both tribes pass each other in peace (#56)', () => {
+  // Settlers fight any enemy walker they meet; there is no diplomacy (the passive #56 rule was reverted).
+  it('settlers of both tribes fight when they meet', () => {
     const w = mkWorld(bumpy());
     w.stances = ['settle', 'settle'];
     addWalker(w, 0, 6, 8, 4);
     addWalker(w, 1, 7, 8, 3); // adjacent
     const rng = mulberry32(6);
     let hits = 0;
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < 600 && w.walkers.length === 2; i++) {
       tickWorld(w, rng);
       for (const e of w.events) if (e.kind === 'combatHit') hits++;
       w.events.length = 0;
     }
-    expect(hits).toBe(0);
-    expect(w.walkers.length).toBe(2);
+    expect(hits).toBeGreaterThan(0);
+    expect(w.walkers.length).toBe(1);
   });
 
-  it('a settler attacked by a walker under an Attack order stands and fights back (#56)', () => {
+  it('a settler attacked by a walker under an Attack order stands and fights back', () => {
     const w = mkWorld(bumpy());
     w.stances = ['attack', 'settle']; // set directly: the player attacks, the rival settles
     const a = addWalker(w, 0, 6, 8, 3);
@@ -256,7 +256,7 @@ describe('local auto-engage & defend stance (#48)', () => {
     expect(w.walkers.length).toBe(1);
   });
 
-  it('settlers never raid an adjacent enemy house, walkers under an Attack order do (#56)', () => {
+  it('settlers raid an adjacent enemy house, but a lone one cannot capture it', () => {
     const run = (stance: 'settle' | 'attack') => {
       const w = mkWorld(flat(16));
       w.stances = [stance, 'settle'];
@@ -275,15 +275,14 @@ describe('local auto-engage & defend stance (#48)', () => {
       }
       return { damaged, w };
     };
-    const peace = run('settle');
-    expect(peace.damaged).toBe(0);
-    expect(peace.w.houses[0]!.tribe).toBe(1);
-    const war = run('attack');
-    expect(war.damaged).toBeGreaterThan(0);
-    expect(war.w.houses[0]!.tribe).toBe(1); // a lone raider cannot capture below captureMinStrength
+    for (const stance of ['settle', 'attack'] as const) {
+      const r = run(stance);
+      expect(r.damaged).toBeGreaterThan(0);
+      expect(r.w.houses[0]!.tribe).toBe(1); // a lone raider cannot capture below captureMinStrength
+    }
   });
 
-  it('a capture by a Defend squad does not provoke the rival (#56)', () => {
+  it('a capture by a Defend squad on a contested border does not provoke the rival', () => {
     const w = mkWorld(flat(24));
     w.stances = ['gather', 'settle'];
     w.houses.push({ id: 1, tribe: 0, x: 8.5, z: 12.5, level: 1 });

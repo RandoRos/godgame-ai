@@ -3,7 +3,7 @@
 // grids from world.houses / world.swamps in O(houses + swamps). Every public entry point that queries the
 // index calls syncIndex first, so code outside the sim (UI, render preview, tests) may keep pushing into
 // the arrays directly. Inside stepPeople the grids are updated incrementally as houses and swamps change.
-import type { TribeId, Walker, WorldState } from './types';
+import type { TribeId, WorldState } from './types';
 
 export interface SimIndex {
   /** Tiles per side; the index is rebuilt from scratch if world.terrain.size changes. */
@@ -35,12 +35,10 @@ export interface SimIndex {
   readonly flatH: Float32Array;
   flatGeneration: number;
   /**
-   * People grids (#60), per tribe and tile at `tribe * size * size + tz * size + tx`: walkers, walkers that may start
-   * fights, and houses. Written by `indexPeople` at the start of the people walker pass and kept current through it
+   * People grids (#60), per tribe and tile at `tribe * size * size + tz * size + tx`: walkers and houses. Written by `indexPeople` at the start of the people walker pass and kept current through it
    * (moves, deaths, new tents); stale outside that pass.
    */
   readonly walkerCount: Int32Array;
-  readonly hostileCount: Int32Array;
   readonly tribeHouseCount: Int32Array;
   /** Per-walker scratch flags (index into world.walkers) for in-place removal. Grown on demand. */
   removeMark: Uint8Array;
@@ -66,7 +64,6 @@ function createIndex(size: number): SimIndex {
     flatH: new Float32Array(n),
     flatGeneration: 0,
     walkerCount: new Int32Array(2 * n),
-    hostileCount: new Int32Array(2 * n),
     tribeHouseCount: new Int32Array(2 * n),
     removeMark: new Uint8Array(64),
     foughtMark: new Uint8Array(64),
@@ -208,17 +205,15 @@ export function compactMarked<T>(arr: T[], marks: Uint8Array): number {
   return removed;
 }
 
-/** Rebuild the people grids from `world.walkers` and `world.houses`; `hostile` marks walkers that may start fights. */
-export function indexPeople(ix: SimIndex, world: WorldState, hostile: (w: Walker) => boolean): void {
+/** Rebuild the people grids from `world.walkers` and `world.houses`. */
+export function indexPeople(ix: SimIndex, world: WorldState): void {
   ix.walkerCount.fill(0);
-  ix.hostileCount.fill(0);
   ix.tribeHouseCount.fill(0);
   const n = ix.size * ix.size;
   for (const w of world.walkers) {
     const t = tileIndex(ix, w.x, w.z);
     if (t < 0) continue;
     ix.walkerCount[w.tribe * n + t]!++;
-    if (hostile(w)) ix.hostileCount[w.tribe * n + t]!++;
   }
   for (const h of world.houses) {
     const t = tileIndex(ix, h.x, h.z);
@@ -227,16 +222,10 @@ export function indexPeople(ix: SimIndex, world: WorldState, hostile: (w: Walker
 }
 
 /** Move one walker of `tribe` between tiles in the people grids (-1 = off-grid / none: add or remove only). */
-export function moveWalkerTile(ix: SimIndex, tribe: TribeId, hostile: boolean, from: number, to: number): void {
+export function moveWalkerTile(ix: SimIndex, tribe: TribeId, from: number, to: number): void {
   const off = tribe * ix.size * ix.size;
-  if (from >= 0 && ix.walkerCount[off + from]! > 0) {
-    ix.walkerCount[off + from]!--;
-    if (hostile && ix.hostileCount[off + from]! > 0) ix.hostileCount[off + from]!--;
-  }
-  if (to >= 0) {
-    ix.walkerCount[off + to]!++;
-    if (hostile) ix.hostileCount[off + to]!++;
-  }
+  if (from >= 0 && ix.walkerCount[off + from]! > 0) ix.walkerCount[off + from]!--;
+  if (to >= 0) ix.walkerCount[off + to]!++;
 }
 
 /** Record a new house of `tribe` on tile index `t` in the people grids. */
@@ -244,9 +233,9 @@ export function addTribeHouseTile(ix: SimIndex, tribe: TribeId, t: number): void
   if (t >= 0) ix.tribeHouseCount[tribe * ix.size * ix.size + t]!++;
 }
 
-/** True when a hostile walker of `tribe` stands on tile (tx, tz) or orthogonally next to it. */
-export function hostileWalkerAdjacent(ix: SimIndex, tribe: TribeId, tx: number, tz: number): boolean {
-  const s = ix.size, off = tribe * s * s, c = ix.hostileCount;
+/** True when a walker of `tribe` stands on tile (tx, tz) or orthogonally next to it. */
+export function walkerAdjacent(ix: SimIndex, tribe: TribeId, tx: number, tz: number): boolean {
+  const s = ix.size, off = tribe * s * s, c = ix.walkerCount;
   if (tx < 0 || tz < 0 || tx >= s || tz >= s) return false;
   const t = tz * s + tx;
   return c[off + t]! > 0 ||
