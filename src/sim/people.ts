@@ -281,7 +281,7 @@ export function removeInvalidHouses(world: WorldState): number[] {
   if (evict) {
     for (const h of evict) {
       emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
-      const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z));
+      const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z), HOUSE_EVICT_RADIUS);
       const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h)));
       if (spot) {
         const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
@@ -294,8 +294,9 @@ export function removeInvalidHouses(world: WorldState): number[] {
   return removed;
 }
 
-function nearestLand(world: WorldState, ix: SimIndex, tx: number, tz: number): [number, number] | null {
-  for (let r = 0; r <= HOUSE_EVICT_RADIUS; r++)
+/** Nearest dry tile (no sea, river, lake or house) within Chebyshev `radius` of (tx, tz): rings outward, row-major. */
+function nearestLand(world: WorldState, ix: SimIndex, tx: number, tz: number, radius: number): [number, number] | null {
+  for (let r = 0; r <= radius; r++)
     for (let dz = -r; dz <= r; dz++)
       for (let dx = -r; dx <= r; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
@@ -946,6 +947,17 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'drown' });
       continue;
     } // drown
+    if (isWaterBlocked(world, tx, tz)) {
+      // Stranded (#59): a lake or deep river formed under the walker (or its bridge washed away). It wades to the
+      // nearest dry tile within strandedRescueRadius, or drowns when there is none.
+      const spot = nearestLand(world, ix, tx, tz, PACING.strandedRescueRadius);
+      if (!spot) {
+        dead[i] = 1; anyDead = true;
+        emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'drown' });
+        continue;
+      }
+      tx = spot[0]; tz = spot[1]; w.x = tx + 0.5; w.z = tz + 0.5;
+    }
     if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over

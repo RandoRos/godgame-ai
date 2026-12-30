@@ -21,6 +21,11 @@ export const PACING = {
   maxStrength: 8,
   /** Houses stop releasing walkers while their tribe has this many walkers out (keeps perf bounded). */
   maxWalkersPerTribe: 60,
+  /**
+   * A walker left standing on a lake or deep unbridged river (e.g. after an earthquake reroutes water) moves to the
+   * nearest dry tile within this Chebyshev radius, or drowns when there is none (#59).
+   */
+  strandedRescueRadius: 3,
 
   // ----------------------------------------------------------------- combat
   /** Opposing adjacent/same-tile walkers exchange blows every N ticks (5 = 0.5 s). */
