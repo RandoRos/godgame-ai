@@ -46,6 +46,29 @@ function warGame(): WorldState {
   return w;
 }
 
+/**
+ * Crowded late game on a flat 64x64 map (#60): 76 houses and 160 walkers per tribe on its own half, so settlers of
+ * both tribes crowd a shared border. `stance` sets tribe 0's order ('gather' = Defend without a banner: every
+ * defender heads for its own nearest hub, which used to rebuild the flow field on every move).
+ */
+export function crowdedGame(stance: 'settle' | 'gather'): WorldState {
+  const w: WorldState = { tick: 0, terrain: flat(64), walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: [stance, 'settle'], banners: [null, null], winner: null };
+  let id = 1;
+  for (let i = 0; i < 152; i++) {
+    const tribe = (i % 2) as TribeId;
+    const k = i >> 1;
+    const x = 3 * (k % 8) + (tribe === 0 ? 1 : 39), z = 3 * Math.floor(k / 8) + 3;
+    w.houses.push({ id: id++, tribe, x: x + 0.5, z: z + 0.5, level: 1 + (k % 3) });
+  }
+  const rng = mulberry32(42);
+  for (let i = 0; i < 320; i++) {
+    const tribe = (i % 2) as TribeId;
+    const x = tribe === 0 ? Math.floor(rng() * 32) : 32 + Math.floor(rng() * 32);
+    addWalker(w, tribe, x, 2 + Math.floor(rng() * 60), 1 + Math.floor(rng() * 4));
+  }
+  return w;
+}
+
 function usPerTick(make: () => WorldState, ticks: number, each?: (w: WorldState) => void): number {
   const warm = make();
   const wr = mulberry32(7);
@@ -94,5 +117,16 @@ describe('sim benchmark', () => {
     expect(hits).toBeGreaterThan(0);
     expect(walkers).toBeGreaterThan(20);
     expect(war).toBeLessThan(16000);
+  }, 60000);
+
+  it('reports tickWorld cost (us/tick) for a crowded 64x64 border game in Settle and Defend (#60)', () => {
+    const settle = usPerTick(() => crowdedGame('settle'), TICKS);
+    const defend = usPerTick(() => crowdedGame('gather'), TICKS);
+    console.log(
+      `[sim bench] crowded border game (64x64, 152 houses, 320 walkers): settle ${settle.toFixed(1)} us/tick; ` +
+      `player Defend ${defend.toFixed(1)} us/tick`,
+    );
+    expect(settle).toBeLessThan(16000);
+    expect(defend).toBeLessThan(16000);
   }, 60000);
 });
