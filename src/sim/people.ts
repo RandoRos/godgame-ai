@@ -90,6 +90,12 @@ interface WalkerState extends Walker {
   soldier?: boolean;
   /** True for pioneers dispatched toward a tribe's Expand banner (`settle` + banner). */
   pioneer?: boolean;
+  /**
+   * Veteran combat bonus from the house that released the walker (#58). Combat-only: it adds to fighting power,
+   * absorbs lost exchanges before people do, and is not people (tribePopulation ignores it). Dropped when the
+   * walker settles; on a merge the survivor keeps the larger bonus. strength + veteran <= MAX_STRENGTH.
+   */
+  veteran?: number;
 }
 
 /** True when `w` is a raider of the current attack wave (see WalkerState). */
@@ -100,6 +106,34 @@ export function isRaider(w: Walker): boolean {
 /** True when `w` is a soldier spawned from a Level 5 Castle (renders with armour, shield & spear). */
 export function isSoldier(w: Walker): boolean {
   return (w as WalkerState).soldier === true;
+}
+
+/** Veteran combat bonus of walker `w` (0 when none); see WalkerState.veteran. */
+export function walkerVeteranBonus(w: Walker): number {
+  return (w as WalkerState).veteran ?? 0;
+}
+
+/** Fighting strength of walker `w`: its people plus its veteran bonus (#58). */
+export function walkerCombatStrength(w: Walker): number {
+  return w.strength + walkerVeteranBonus(w);
+}
+
+/** Give `w` a veteran combat bonus of up to `bonus`, capped so its fighting strength stays <= MAX_STRENGTH. */
+function setVeteran(w: Walker, bonus: number): void {
+  const v = Math.max(0, Math.min(bonus, MAX_STRENGTH - w.strength));
+  if (v > 0) (w as WalkerState).veteran = v;
+  else delete (w as WalkerState).veteran;
+}
+
+/**
+ * One lost combat exchange: the veteran bonus absorbs it first, then a person falls (#58).
+ * Returns true when the walker has no people left.
+ */
+function takeHit(w: Walker): boolean {
+  const v = walkerVeteranBonus(w);
+  if (v > 0) { setVeteran(w, v - 1); return false; }
+  w.strength -= 1;
+  return w.strength <= 0;
 }
 
 /** True when `w` is a pioneer dispatched to found a new village at the Expand banner. */
@@ -207,7 +241,7 @@ export const HOUSE_EVICT_RADIUS = 2;
 
 /**
  * Destroy houses whose tile is no longer flat (tilted, or at/below water). The occupants are released as one
- * walker (strength = population, 1..MAX_STRENGTH) on the nearest land tile (scan rings 0..HOUSE_EVICT_RADIUS,
+ * walker (strength = population, 1..MAX_STRENGTH, plus the house's veteran bonus as combat-only strength) on the nearest land tile (scan rings 0..HOUSE_EVICT_RADIUS,
  * row-major within a ring); if there is none they die. Also drops swamps whose tile has become water.
  * Returns destroyed house ids.
  */
@@ -248,9 +282,10 @@ export function removeInvalidHouses(world: WorldState): number[] {
     for (const h of evict) {
       emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z));
-      const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h) + houseStrengthBonus(h)));
+      const strength = Math.min(MAX_STRENGTH, Math.max(1, housePopulation(h)));
       if (spot) {
         const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
+        setVeteran(w, houseStrengthBonus(h)); // combat-only (#58): evicted people don't multiply
         if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
         emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
       }
@@ -875,12 +910,14 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
 
 /**
  * Release `popOut` people from a house as one walker on its tile (they step off on their next move).
- * Veteran training adds bonus combat strength (capped at MAX_STRENGTH), and Level 5 Castles spawn armed soldiers.
+ * Veteran training adds a combat-only bonus (#58: fighting strength capped at MAX_STRENGTH, no extra people), and
+ * Level 5 Castles spawn armed soldiers. Returns the walker's people (strength).
  */
 function release(world: WorldState, h: HouseState, popOut: number, raider = false, pioneer = false): number {
   h.pop -= popOut;
-  const strength = Math.min(MAX_STRENGTH, Math.max(1, popOut + houseStrengthBonus(h)));
+  const strength = popOut;
   const w = addWalker(world, h.tribe, Math.floor(h.x), Math.floor(h.z), strength);
+  setVeteran(w, houseStrengthBonus(h));
   if (raider) (w as WalkerState).raider = true;
   if (pioneer) (w as WalkerState).pioneer = true;
   if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
@@ -927,6 +964,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       addHouseTile(ix, h.x, h.z);
       emitEvent(world, { kind: 'houseBuilt', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       w.strength -= pop; // people beyond the tent's capacity keep walking
+      setVeteran(w, 0); // the veteran bonus is combat-only and ends when the walker settles (#58)
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
@@ -959,6 +997,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const chance = stanceOf(world, w) === 'gather' ? PACING.gatherMergeChance : PACING.mergeChance;
     if (other && other.strength + w.strength <= MAX_STRENGTH && rng() < chance) {
       other.strength += w.strength;
+      setVeteran(other, Math.max(walkerVeteranBonus(other), walkerVeteranBonus(w))); // bonuses don't stack (#58)
       if (isSoldier(w)) (other as WalkerState).soldier = true;
       merged[i] = 1; anyMerged = true;
       emitEvent(world, { kind: 'walkerMerged', tick: world.tick, survivorId: other.id, absorbedId: w.id, tribe: w.tribe, x: other.x, z: other.z, strength: other.strength });
@@ -1113,20 +1152,20 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
       fought[j] = 1;
       const hA = world.terrain.heightAt(ax, az);
       const hB = world.terrain.heightAt(bx, bz);
-      const powA = combatPower(a.strength, hA - hB);
-      const powB = combatPower(b.strength, hB - hA);
+      const powA = combatPower(walkerCombatStrength(a), hA - hB);
+      const powB = combatPower(walkerCombatStrength(b), hB - hA);
       const aWins = rng() * (powA + powB) < powA;
       const winner = aWins ? a : b;
       const loser = aWins ? b : a;
       const loserIdx = aWins ? j : i;
       const highGround = aWins ? hA > hB : hB > hA;
-      loser.strength -= 1;
+      const fell = takeHit(loser);
       emitEvent(world, {
         kind: 'combatHit', tick: world.tick,
         attackerId: winner.id, defenderId: loser.id, attackerTribe: winner.tribe,
         x: loser.x, z: loser.z, damage: 1, highGround,
       });
-      if (loser.strength <= 0) {
+      if (fell) {
         dead[loserIdx] = 1;
         anyDead = true;
         emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: loser.id, tribe: loser.tribe, x: loser.x, z: loser.z, cause: 'combat' });
@@ -1143,7 +1182,7 @@ function siegeStrength(world: WorldState, tribe: TribeId, hx: number, hz: number
   for (const w of world.walkers) {
     if (w.tribe !== tribe || w.strength <= 0 || !mayRaid(world, w, hx, hz)) continue;
     const dx = Math.abs(Math.floor(w.x) - hx), dz = Math.abs(Math.floor(w.z) - hz);
-    if (dx + dz === 1) s += w.strength;
+    if (dx + dz === 1) s += walkerCombatStrength(w);
   }
   return s;
 }
@@ -1185,7 +1224,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
       if (!target || !mayRaid(world, w, nx, nz)) continue;
       const hs = state(target);
       const dh = world.terrain.heightAt(wx, wz) - world.terrain.heightAt(nx, nz);
-      const attPow = combatPower(w.strength, dh);
+      const attPow = combatPower(walkerCombatStrength(w), dh);
       const garBase = (Math.max(PACING.raidMinGarrison, housePopulation(target)) + houseStrengthBonus(target)) * (1 + PACING.raidLevelDefence * (target.level - 1));
       const garPow = combatPower(garBase, -dh);
       if (rng() * (attPow + garPow) < attPow) {
@@ -1211,13 +1250,13 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
           });
         }
       } else {
-        w.strength -= 1;
+        const fell = takeHit(w);
         emitEvent(world, {
           kind: 'combatHit', tick: world.tick,
           attackerId: target.id, defenderId: w.id, attackerTribe: target.tribe,
           x: w.x, z: w.z, damage: 1, highGround: dh < 0,
         });
-        if (w.strength <= 0) {
+        if (fell) {
           dead[i] = 1;
           anyDead = true;
           emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'combat' });
