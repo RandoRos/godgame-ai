@@ -69,10 +69,10 @@ Verify what the change touches, and nothing more. Long game runs are slow and ex
 
 | Change | Verify with | Don't |
 |---|---|---|
-| Graphics: `src/render/**`, models, materials, shaders, water, lighting, post | `preview.html` scenes (`view=village`, `red`, `river`; `shot=`, `tier=`, `sunT=`, `q=`) or a new fixture in `src/render/preview.ts`. Screenshots on WebGPU and WebGL2 (force WebGL2 with a browser init script that hides `navigator.gpu`), console errors, and `preview.html?perf=1` for draws, triangles and frame time. Render unit tests. | Play the game, run debug speed, or wait for game time to pass. |
-| UI widgets and HUD look | `ui-preview.html`, plus one load of `/` for layout in context. | Long sessions. |
-| Simulation and mechanics: `src/sim/**`, AI, pacing, combat, ecology, hydrology | Headless Vitest runs over several seeds and long game spans (10–60 game minutes), determinism tests. Then one short browser smoke (at most 60 s at 20×) to confirm the change shows up on screen. | Rely on a browser session to judge balance. |
-| Boot and wiring: `src/main.ts`, `worldView.ts` wiring, settings plumbing | One full load of `/` on both backends, console errors, a short look around. | Long sessions. |
+| Graphics: `src/render/**`, models, materials, shaders, water, lighting, post | `preview.html` scenes (`view=village`, `red`, `river`; `shot=`, `tier=`, `sunT=`, `q=`) or a new fixture in `src/render/preview.ts`. Always verify on **WebGPU** (screenshots, console errors, `preview.html?perf=1` for draws, triangles and frame time). Render unit tests. For shader/MRT/post changes, optionally run a quick WebGL2 (`navigator.gpu` hidden) no-error load; exact WebGL2 visual parity is not required. | Play the game, run debug speed, wait for game time to pass, or chase pixel-exact WebGL2 parity on routine PRs. |
+| UI widgets and HUD look | `ui-preview.html`, plus one load of `/` on WebGPU for layout in context. | Long sessions or WebGL2 runs. |
+| Simulation and mechanics: `src/sim/**`, AI, pacing, combat, ecology, hydrology | Headless Vitest runs over several seeds and long game spans (10–60 game minutes), determinism tests. Run one short WebGPU browser smoke (at most 60 s at 20×) only when the change is visibly player-facing. | Rely on a browser session to judge balance, or run a browser smoke for pure internal sim guards with headless coverage. |
+| Boot and wiring: `src/main.ts`, `worldView.ts` wiring, settings plumbing | One full load of `/` on **WebGPU**, console errors, a short look around (check WebGL2 only if renderer init or fallback code changed). | Long sessions or redundant WebGL2 runs. |
 
 - Measure `renderer.info` once per frame, after the outermost `render()` returns. Its counters accumulate across nested render passes.
 - A full playtest happens once per round, by the tester, after merging. Builders don't repeat it.
@@ -80,14 +80,14 @@ Verify what the change touches, and nothing more. Long game runs are slow and ex
 ### Comparable screenshots (art, graphics, UI)
 Keep visual checks reproducible so before/after diffs are real:
 - **Fixed capture spec**: viewport `1280×800`, quality `q=high`, and frozen sun `sunT=0` so framing and lighting stay identical across commits.
-- **Before / after pairs**: capture the same canonical URL on `main` (or the base branch) and on the feature branch (`/tmp/before-<shot>.png`, `/tmp/after-<shot>.png`) and inspect side-by-side — plus against `docs/art/reference-target-2.jpg` for art/look work.
+- **Before / after pairs**: capture the same canonical URL on `main` (or the base branch) and on the feature branch (`/tmp/before-<shot>.png`, `/tmp/after-<shot>.png`) and inspect side-by-side — plus against `docs/art/reference-target-3.jpg` for art/look work.
 - **Canonical shot URLs (capture only what changed)**:
   - Terrain, lighting, shaders, village look: `preview.html?view=village&sunT=0&q=high` (and `view=red` for rival colours).
   - Building or unit models: `preview.html?tier=<1..5>&sunT=0&q=high` (add `&red=1` if tribe-tinted).
   - Rivers, lakes, bridges, water: `preview.html?view=river&shot=wide&sunT=0&q=high` plus the relevant close-up (`shot=falls|lake|meander|delta`).
   - UI & HUD: `ui-preview.html` plus one fixed load of `/` at `1280×800`.
-- **Backend parity**: for shader/material/post changes, capture the same shot on both WebGPU and WebGL2 (`navigator.gpu` hidden).
-- **Perf delta**: for render PRs, include a 1-line before/after delta from `preview.html?perf=1&sunT=0` (`calls`, `triangles`, `cpuAvgMs`).
+- **Primary backend (WebGPU)**: always verify on native WebGPU (`WebGPURenderer`). WebGL2 fallback (`navigator.gpu` hidden) is a no-crash smoke check for shader/MRT/post or renderer-init changes only — minor visual differences on WebGL2 are acceptable, and WebGL2 screenshots/perf are not needed on routine PRs.
+- **Perf delta**: for render PRs, include a 1-line before/after delta from `preview.html?perf=1&sunT=0` on WebGPU (`calls`, `triangles`, `cpuAvgMs`).
 
 ## Roles and models
 Pick the cheapest tier that fits the task's ambiguity; escalate up one tier only when blocked, touching shaders or `src/sim/types.ts` contracts, or making open-ended architecture/design calls.
