@@ -23,6 +23,8 @@ export interface AiMemory {
   draftStrength: [number, number];
   /** Per tribe: walkers drafted into the current wave so far (capped at aiWaveMaxRaiders). */
   draftCount: [number, number];
+  /** Per tribe: tick until which distant walkers in 'settle' (no banner) march back to their home village. */
+  recallUntil: [number, number];
 }
 
 const memories = new WeakMap<WorldState, AiMemory>();
@@ -33,11 +35,21 @@ export function aiMemory(world: WorldState): AiMemory {
   if (!m) {
     m = {
       provokedAt: [-1, -1], waveStart: [-1, -1], cooldownUntil: [0, 0], waveDominance: [-1, -1],
-      draftBudget: [-1, -1], draftStrength: [0, 0], draftCount: [0, 0],
+      draftBudget: [-1, -1], draftStrength: [0, 0], draftCount: [0, 0], recallUntil: [0, 0],
     };
     memories.set(world, m);
   }
   return m;
+}
+
+/** Pull distant walkers of `tribe` back to their home settlement for `PACING.recallDurationTicks`. */
+export function triggerRecall(world: WorldState, tribe: TribeId): void {
+  aiMemory(world).recallUntil[tribe] = world.tick + PACING.recallDurationTicks;
+}
+
+/** Cancel any active home-recall window for `tribe` (e.g. when issuing Expand/Defend/Attack). */
+export function clearRecall(world: WorldState, tribe: TribeId): void {
+  aiMemory(world).recallUntil[tribe] = 0;
 }
 
 /** Record that `victim` was provoked by the other tribe at the current tick (the first time counts). */

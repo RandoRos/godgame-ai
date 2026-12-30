@@ -88,6 +88,8 @@ interface WalkerState extends Walker {
   raider?: boolean;
   /** True for armed soldiers spawned from a Level 5 Castle (distinct from knights). */
   soldier?: boolean;
+  /** True for pioneers dispatched toward a tribe's Expand banner (`settle` + banner). */
+  pioneer?: boolean;
 }
 
 /** True when `w` is a raider of the current attack wave (see WalkerState). */
@@ -98,6 +100,11 @@ export function isRaider(w: Walker): boolean {
 /** True when `w` is a soldier spawned from a Level 5 Castle (renders with armour, shield & spear). */
 export function isSoldier(w: Walker): boolean {
   return (w as WalkerState).soldier === true;
+}
+
+/** True when `w` is a pioneer dispatched to found a new village at the Expand banner. */
+export function isPioneer(w: Walker): boolean {
+  return (w as WalkerState).pioneer === true;
 }
 
 /** True when `tribe` sends only part of its people to war (PACING.musterShare < 1). */
@@ -656,6 +663,50 @@ function findNearbyEnemy(
   return bestDist;
 }
 
+/** Highest-level friendly house (tie-broken by nearest to tx, tz), or null if the tribe has no houses. */
+function homeHub(world: WorldState, tribe: TribeId, tx: number, tz: number): [number, number] | null {
+  let bestLevel = -1, bestDist = Infinity, hxBest = -1, hzBest = -1;
+  for (const h of world.houses) {
+    if (h.tribe !== tribe) continue;
+    const hx = Math.floor(h.x), hz = Math.floor(h.z);
+    const d = Math.abs(hx - tx) + Math.abs(hz - tz);
+    if (h.level > bestLevel || (h.level === bestLevel && d < bestDist)) {
+      bestLevel = h.level; bestDist = d; hxBest = hx; hzBest = hz;
+    }
+  }
+  return hxBest >= 0 ? [hxBest, hzBest] : null;
+}
+
+/** True when tile (tx, tz) is within `radius` Manhattan tiles of any house belonging to `tribe`. */
+function nearOwnHouse(world: WorldState, tribe: TribeId, tx: number, tz: number, radius: number): boolean {
+  for (const h of world.houses) {
+    if (h.tribe !== tribe) continue;
+    if (Math.abs(Math.floor(h.x) - tx) + Math.abs(Math.floor(h.z) - tz) <= radius) return true;
+  }
+  return false;
+}
+
+/** True when `w` is actively recalling back to its home settlement after a Recall Home order. */
+function isRecallingHome(world: WorldState, w: Walker, tx: number, tz: number): boolean {
+  if (world.stances[w.tribe] !== 'settle' || world.banners[w.tribe] !== null) return false;
+  if (world.tick >= aiMemory(world).recallUntil[w.tribe]!) return false;
+  if (!world.houses.some((h) => h.tribe === w.tribe)) return false;
+  return !nearOwnHouse(world, w.tribe, tx, tz, PACING.recallHomeRadius);
+}
+
+/**
+ * True when `w` should head toward its tribe's Expand banner (`settle` + banner) to found a new village:
+ * mustered pioneers, every other wandering settler (by id parity), or all walkers when the tribe has few out.
+ */
+function isExpandPioneer(world: WorldState, w: Walker): boolean {
+  if (world.stances[w.tribe] !== 'settle' || world.banners[w.tribe] === null) return false;
+  if (isPioneer(w)) return true;
+  if ((w.id & 1) === 0) return true;
+  let count = 0;
+  for (const k of world.walkers) if (k.tribe === w.tribe && ++count > PACING.expandMinPioneers) return false;
+  return true;
+}
+
 /**
  * Find the directional goal tile for walker `w` under its tribe's current stance.
  * Writes [x, z] into `targetScratch` and returns a pull weight (> 0), 0 for no goal,
@@ -669,11 +720,22 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
     const ed = findNearbyEnemy(world, w.tribe, tx, tz, PACING.settleAggroRadius);
     if (ed <= 1) return -1;
     if (ed <= PACING.settleAggroRadius) return 2.8;
-    // Settlers left at home during a partial wave ignore the attack banner (it is not a settle rally point).
+    // Recall Home: call distant settlers/troops back to their home village without settling mid-map.
+    if (isRecallingHome(world, w, tx, tz)) {
+      const home = homeHub(world, w.tribe, tx, tz);
+      if (home) {
+        targetScratch[0] = home[0];
+        targetScratch[1] = home[1];
+        return 3.2;
+      }
+    }
+    // Expand Village (`settle` + banner): pioneer subset marches to the clicked location to found a new village.
     if (!banner || world.stances[w.tribe] !== 'settle') return 0;
+    if (!isExpandPioneer(world, w)) return 0;
     targetScratch[0] = banner.x;
     targetScratch[1] = banner.z;
-    return 0.9;
+    const bd = Math.abs(banner.x - tx) + Math.abs(banner.z - tz);
+    return bd > PACING.expandSettleRadius ? 2.8 : 1.1;
   }
   if (stance === 'gather') {
     // Defend stance (#48): rally & merge at the banner (or strongest house), and sally out to intercept
@@ -682,15 +744,8 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
     if (banner) {
       gx = banner.x; gz = banner.z;
     } else {
-      let bestLevel = -1, bestDist = Infinity;
-      for (const h of world.houses) {
-        if (h.tribe !== w.tribe) continue;
-        const hx = Math.floor(h.x), hz = Math.floor(h.z);
-        const d = Math.abs(hx - tx) + Math.abs(hz - tz);
-        if (h.level > bestLevel || (h.level === bestLevel && d < bestDist)) {
-          bestLevel = h.level; bestDist = d; gx = hx; gz = hz;
-        }
-      }
+      const home = homeHub(world, w.tribe, tx, tz);
+      if (home) { gx = home[0]; gz = home[1]; }
     }
     const ed = findNearbyEnemy(
       world, w.tribe, tx, tz, PACING.defendAggroRadius,
@@ -747,7 +802,7 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
   const pull = stanceGoal(world, w, tx, tz);
   if (pull < 0) return -1;
   const stance = stanceOf(world, w);
-  const noiseScale = stance === 'settle' ? 1.5 : 0.45;
+  const noiseScale = stance === 'settle' && pull < 2.0 ? 1.5 : 0.45;
   const gx = targetScratch[0]!, gz = targetScratch[1]!;
   const curMan = pull > 0 ? Math.abs(gx - tx) + Math.abs(gz - tz) : 0;
   // Use cached BFS flow field when marching toward a distant goal so walkers smoothly navigate
@@ -803,11 +858,12 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
  * Release `popOut` people from a house as one walker on its tile (they step off on their next move).
  * Veteran training adds bonus combat strength (capped at MAX_STRENGTH), and Level 5 Castles spawn armed soldiers.
  */
-function release(world: WorldState, h: HouseState, popOut: number, raider = false): number {
+function release(world: WorldState, h: HouseState, popOut: number, raider = false, pioneer = false): number {
   h.pop -= popOut;
   const strength = Math.min(MAX_STRENGTH, Math.max(1, popOut + houseStrengthBonus(h)));
   const w = addWalker(world, h.tribe, Math.floor(h.x), Math.floor(h.z), strength);
   if (raider) (w as WalkerState).raider = true;
+  if (pioneer) (w as WalkerState).pioneer = true;
   if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
   emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'release' });
   return strength;
@@ -837,8 +893,13 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
+    if ((stance !== 'settle' || world.banners[w.tribe] === null) && (w as WalkerState).pioneer) (w as WalkerState).pioneer = false;
     const nearEnemy = stance === 'settle' && findNearbyEnemy(world, w.tribe, tx, tz, PACING.settleAggroRadius) <= PACING.settleAggroRadius;
-    if (stance === 'settle' && !nearEnemy && canSettle(world, ix, tx, tz)) {
+    const recalling = stance === 'settle' && isRecallingHome(world, w, tx, tz);
+    const expBanner = stance === 'settle' && world.stances[w.tribe] === 'settle' ? world.banners[w.tribe] : null;
+    const expandingAway = expBanner !== null && isExpandPioneer(world, w) &&
+      Math.abs(expBanner.x - tx) + Math.abs(expBanner.z - tz) > PACING.expandSettleRadius;
+    if (stance === 'settle' && !nearEnemy && !recalling && !expandingAway && canSettle(world, ix, tx, tz)) {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
       if (rng() >= PACING.settleChance) continue;
       const pop = Math.min(w.strength, houseCapacity(1));
@@ -850,7 +911,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
-    const baseMovePeriod = (stance === 'settle' && !nearEnemy) ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    const baseMovePeriod = (stance === 'settle' && !nearEnemy && !recalling && !expandingAway) ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
     const movePeriod = isRoadTile(world, tx, tz) ? Math.max(4, Math.round(baseMovePeriod * 0.75)) : baseMovePeriod;
     if ((world.tick + w.id) % movePeriod !== 0) continue;
     if (tryBuildBridge(world, ix, w, tx, tz, rng)) continue;
@@ -903,10 +964,12 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   const fighters: [number, number] = [0, 0];
   const fighterStrength: [number, number] = [0, 0];
   const people: [number, number] = [0, 0];
+  const pioneersOut: [number, number] = [0, 0];
   for (const w of walkers) {
     if (w.tribe === 0) out0++; else out1++;
     people[w.tribe] += w.strength;
     fighters[w.tribe]++; fighterStrength[w.tribe] += w.strength;
+    if (isExpandPioneer(world, w)) pioneersOut[w.tribe]++;
   }
   for (const house of world.houses) people[house.tribe] += housePopulation(house);
   const mem = aiMemory(world);
@@ -969,6 +1032,19 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       fighters[h.tribe]++;
       fighterStrength[h.tribe] += releasedStr;
       if (raider) { mem.draftCount[h.tribe]++; mem.draftStrength[h.tribe] += releasedStr; }
+    } else if (
+      world.stances[h.tribe] === 'settle' &&
+      world.banners[h.tribe] !== null &&
+      Math.floor(h.pop) >= 3 &&
+      walkersOut[h.tribe] < PACING.maxWalkersPerTribe &&
+      pioneersOut[h.tribe] < PACING.expandMaxPioneers &&
+      (world.tick + h.id) % PACING.musterPeriodTicks === 0
+    ) {
+      // Under an Expand banner, populated houses send out a small pioneer party while keeping >= 2 at home.
+      const send = Math.min(2, Math.floor(h.pop) - 2);
+      release(world, h, send, false, true);
+      walkersOut[h.tribe]++;
+      pioneersOut[h.tribe]++;
     }
   }
 }

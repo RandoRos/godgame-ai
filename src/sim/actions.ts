@@ -1,5 +1,5 @@
 // Player/AI action queue. Actions are queued by UI or AI and applied only inside tickWorld.
-import { noteProvocation, powerProvokes } from './aiState';
+import { clearRecall, noteProvocation, powerProvokes, triggerRecall } from './aiState';
 import { bumpEcoVersion, clearForestAround } from './ecology';
 import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
@@ -121,12 +121,18 @@ function applyActionInternal(world: WorldState, action: PlayerAction, rng: () =>
         if (action.stance === 'attack') noteProvocation(world, action.tribe === 0 ? 1 : 0); // an attack order ends the rival's grace
         emitEvent(world, { kind: 'stanceChanged', tick: world.tick, tribe: action.tribe, stance: action.stance });
       }
+      if (action.stance === 'settle' && world.banners[action.tribe] === null) {
+        triggerRecall(world, action.tribe);
+      } else {
+        clearRecall(world, action.tribe);
+      }
       return { ok: true, hydroDirty: false };
     }
     case 'placeBanner': {
       const { tribe, x, z } = action;
       if (!bannerTargetValid(world, action)) return { ok: false, hydroDirty: false };
       world.banners[tribe] = { x, z };
+      clearRecall(world, tribe);
       emitEvent(world, { kind: 'bannerPlaced', tick: world.tick, tribe, x, z });
       return { ok: true, hydroDirty: false };
     }
