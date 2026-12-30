@@ -10,8 +10,9 @@ import {
 } from './hydrology';
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
 import {
-  type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, foughtMarks, hasHouse, hasSwamp, houseWithin, peekIndex,
-  removeHouseTile, removeMarks, removeSwampTile, setYards, syncIndex,
+  type SimIndex, addHouseTile, addTribeHouseTile, beginFlatPass, compactMarked, flatHeight, foughtMarks, hasHouse, hasSwamp,
+  hostileWalkerAdjacent, houseWithin, indexPeople, moveWalkerTile, nearestPeopleTile, peekIndex, removeHouseTile, removeMarks,
+  removeSwampTile, setYards, syncIndex, tileIndex,
 } from './spatial';
 import { isWaterTile } from './terrain';
 import type { House, Swamp, TribeId, TribeStance, Walker, WorldState } from './types';
@@ -501,7 +502,7 @@ function tryBuildBridge(world: WorldState, ix: SimIndex, w: Walker, tx: number, 
   const size = eco.size;
   if (isWater(world, tx, tz) || eco.flow[tz * size + tx]! > 0) return false;
 
-  const pull = stanceGoal(world, w, tx, tz);
+  const pull = stanceGoal(world, ix, w, tx, tz);
   if (pull < 0) return false;
   const gx = targetScratch[0]!, gz = targetScratch[1]!;
   const curDist = pull > 0 ? Math.abs(gx - tx) + Math.abs(gz - tz) : 0;
@@ -560,9 +561,10 @@ function tryBuildBridge(world: WorldState, ix: SimIndex, w: Walker, tx: number, 
 }
 
 /**
- * Cached per-tribe BFS distance field for marching around rivers, lakes, houses, and across bridges (#12).
- * Recomputed only when a tribe has a directional goal (gather/attack/banner) and at most every 20 ticks
- * or immediately when hydrology (bridges/rivers) or the tribe's stance/banner changes.
+ * Cached BFS distance fields for marching around rivers, lakes, houses, and across bridges (#12).
+ * Each tribe keeps up to FLOW_FIELDS_PER_TRIBE fields keyed by goal (#60), so walkers with their own goals (Defend
+ * hubs, Recall homes, intercept targets) share fields instead of rebuilding one full-map BFS per move. A field is
+ * rebuilt when it is 20 ticks old or hydrology (bridges/rivers) changed; the least recently built one is replaced.
  */
 interface TribeFlowField {
   tick: number;
@@ -575,45 +577,47 @@ interface TribeFlowField {
 interface FlowFieldStore {
   size: number;
   queue: Int32Array;
-  tribes: [TribeFlowField, TribeFlowField];
+  tribes: [TribeFlowField[], TribeFlowField[]];
 }
+const FLOW_FIELDS_PER_TRIBE = 8;
+const FLOW_FIELD_MAX_AGE = 20;
 const flowFieldMap = new WeakMap<WorldState, FlowFieldStore>();
 
 function getFlowFieldStore(world: WorldState): FlowFieldStore {
   const size = world.terrain.size;
   let store = flowFieldMap.get(world);
   if (!store || store.size !== size) {
-    const tiles = size * size;
-    const mk = (): TribeFlowField => ({
-      tick: -9999, hydroVersion: -1, stance: 'settle', gx: -999, gz: -999, dist: new Int16Array(tiles).fill(-1),
-    });
-    store = { size, queue: new Int32Array(tiles), tribes: [mk(), mk()] };
+    store = { size, queue: new Int32Array(size * size), tribes: [[], []] };
     flowFieldMap.set(world, store);
   }
   return store;
 }
 
 /**
- * Return a BFS distance grid (Int16Array, -1 = unreachable) toward `tribe`'s current marching goal:
- * - banner tile (when banner is placed)
- * - gather rally house (gather without banner)
+ * Return a BFS distance grid (Int16Array, -1 = unreachable) toward a marching goal of `tribe`:
+ * - the goal tile (gx, gz): banner, rally/home hub, intercept target
  * - multi-source all enemy houses & walkers (attack without banner)
  */
 function tribeFlowDist(world: WorldState, ix: SimIndex, tribe: TribeId, stance: TribeStance, gx: number, gz: number): Int16Array {
   const store = getFlowFieldStore(world);
-  const ff = store.tribes[tribe]!;
+  const fields = store.tribes[tribe]!;
   const hydroVer = world.ecology?.hydroVersion ?? 0;
   const banner = world.banners[tribe];
   const multiEnemy = stance === 'attack' && !banner;
   const keyX = multiEnemy ? -2 : gx;
   const keyZ = multiEnemy ? -2 : gz;
-  const stale =
-    ff.hydroVersion !== hydroVer ||
-    ff.stance !== stance ||
-    ff.gx !== keyX ||
-    ff.gz !== keyZ ||
-    world.tick - ff.tick >= 20;
-  if (!stale) return ff.dist;
+  let ff: TribeFlowField | undefined;
+  for (const f of fields) if (f.stance === stance && f.gx === keyX && f.gz === keyZ) { ff = f; break; }
+  if (ff && ff.hydroVersion === hydroVer && world.tick - ff.tick < FLOW_FIELD_MAX_AGE) return ff.dist;
+  if (!ff) {
+    if (fields.length < FLOW_FIELDS_PER_TRIBE) {
+      ff = { tick: 0, hydroVersion: -1, stance, gx: keyX, gz: keyZ, dist: new Int16Array(store.size * store.size) };
+      fields.push(ff);
+    } else {
+      ff = fields[0]!;
+      for (const f of fields) if (f.tick < ff.tick) ff = f; // oldest build (first on ties): deterministic
+    }
+  }
 
   ff.tick = world.tick;
   ff.hydroVersion = hydroVer;
@@ -670,10 +674,11 @@ export function combatPower(strength: number, dh: number): number {
  * Nearest enemy walker or house to (tx, tz) within `maxDist` Manhattan tiles, optionally constrained
  * to lie within `leashDist` of anchor `(anchorX, anchorZ)`. Writes coordinates to `targetScratch` and
  * returns the Manhattan distance, or Infinity when none is in range. Walkers take priority over houses
- * at equal distance so defenders intercept raiders first.
+ * at equal distance so defenders intercept raiders first. Uses the people grids (#60), so it is only valid
+ * inside the stepPeople walker pass.
  */
 function findNearbyEnemy(
-  world: WorldState,
+  ix: SimIndex,
   tribe: TribeId,
   tx: number,
   tz: number,
@@ -682,29 +687,28 @@ function findNearbyEnemy(
   anchorZ = -1,
   leashDist = Infinity,
 ): number {
-  let bestDist = Infinity;
-  let ex = -1, ez = -1;
+  const enemy: TribeId = tribe === 0 ? 1 : 0;
+  return nearestPeopleTile(ix, enemy, tx, tz, maxDist, anchorX, anchorZ, leashDist, targetScratch);
+}
+
+/** Nearest enemy walker or house anywhere (walkers first on ties), written to `targetScratch`; false when none. */
+function nearestEnemyAnywhere(world: WorldState, tribe: TribeId, tx: number, tz: number): boolean {
+  let bestDist = Infinity, ex = -1, ez = -1;
   for (const o of world.walkers) {
     if (o.tribe === tribe) continue;
     const ox = Math.floor(o.x), oz = Math.floor(o.z);
     const d = Math.abs(ox - tx) + Math.abs(oz - tz);
-    if (d > maxDist || d >= bestDist) continue;
-    if (anchorX >= 0 && Math.abs(ox - anchorX) + Math.abs(oz - anchorZ) > leashDist) continue;
-    bestDist = d; ex = ox; ez = oz;
+    if (d < bestDist) { bestDist = d; ex = ox; ez = oz; }
   }
   for (const h of world.houses) {
     if (h.tribe === tribe) continue;
     const hx = Math.floor(h.x), hz = Math.floor(h.z);
     const d = Math.abs(hx - tx) + Math.abs(hz - tz);
-    if (d > maxDist || d >= bestDist) continue;
-    if (anchorX >= 0 && Math.abs(hx - anchorX) + Math.abs(hz - anchorZ) > leashDist) continue;
-    bestDist = d; ex = hx; ez = hz;
+    if (d < bestDist) { bestDist = d; ex = hx; ez = hz; }
   }
-  if (ex >= 0) {
-    targetScratch[0] = ex;
-    targetScratch[1] = ez;
-  }
-  return bestDist;
+  if (ex < 0) return false;
+  targetScratch[0] = ex; targetScratch[1] = ez;
+  return true;
 }
 
 /** Highest-level friendly house (tie-broken by nearest to tx, tz), or null if the tribe has no houses. */
@@ -729,14 +733,10 @@ function defendAnchor(world: WorldState, tribe: TribeId, tx: number, tz: number)
 
 /**
  * True when an enemy walker that may start fights (`isHostile`) stands on or orthogonally next to (tx, tz).
- * Settlers use it to stand and fight back instead of wandering off or settling mid-fight (#56).
+ * Settlers use it to stand and fight back instead of wandering off or settling mid-fight (#56). People grids (#60).
  */
-function hostileEnemyAdjacent(world: WorldState, tribe: TribeId, tx: number, tz: number): boolean {
-  for (const o of world.walkers) {
-    if (o.tribe === tribe || o.strength <= 0) continue;
-    if (Math.abs(Math.floor(o.x) - tx) + Math.abs(Math.floor(o.z) - tz) <= 1 && isHostile(world, o)) return true;
-  }
-  return false;
+function hostileEnemyAdjacent(ix: SimIndex, tribe: TribeId, tx: number, tz: number): boolean {
+  return hostileWalkerAdjacent(ix, tribe === 0 ? 1 : 0, tx, tz);
 }
 
 /** True when tile (tx, tz) is within `radius` Manhattan tiles of any house belonging to `tribe`. */
@@ -774,12 +774,26 @@ function isExpandPioneer(world: WorldState, w: Walker): boolean {
  * Writes [x, z] into `targetScratch` and returns a pull weight (> 0), 0 for no goal,
  * or -1 when the walker should hold position (engaged in combat/raid or rallied at banner).
  */
-function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): number {
+function stanceGoal(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number): number {
+  // tryBuildBridge and chooseStep both ask on the same move turn; nothing moves in between, so reuse the answer.
+  if (goalMemo.world === world && goalMemo.id === w.id && goalMemo.tick === world.tick && goalMemo.tx === tx && goalMemo.tz === tz) {
+    targetScratch[0] = goalMemo.gx; targetScratch[1] = goalMemo.gz;
+    return goalMemo.pull;
+  }
+  const pull = computeStanceGoal(world, ix, w, tx, tz);
+  goalMemo.world = world; goalMemo.id = w.id; goalMemo.tick = world.tick; goalMemo.tx = tx; goalMemo.tz = tz;
+  goalMemo.pull = pull; goalMemo.gx = targetScratch[0]!; goalMemo.gz = targetScratch[1]!;
+  return pull;
+}
+
+const goalMemo = { world: null as WorldState | null, id: -1, tick: -1, tx: -1, tz: -1, pull: 0, gx: 0, gz: 0 };
+
+function computeStanceGoal(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number): number {
   const stance = stanceOf(world, w);
   const banner = world.banners[w.tribe];
   if (stance === 'settle') {
     // Settlers don't seek fights (#56), but hold their ground to fight back when a hostile walker is next to them.
-    if (hostileEnemyAdjacent(world, w.tribe, tx, tz)) return -1;
+    if (hostileEnemyAdjacent(ix, w.tribe, tx, tz)) return -1;
     // Recall Home: call distant settlers/troops back to their home village without settling mid-map.
     if (isRecallingHome(world, w, tx, tz)) {
       const home = homeHub(world, w.tribe, tx, tz);
@@ -803,7 +817,7 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
     const anchor = defendAnchor(world, w.tribe, tx, tz);
     const gx = anchor ? anchor[0] : -1, gz = anchor ? anchor[1] : -1;
     const ed = findNearbyEnemy(
-      world, w.tribe, tx, tz, PACING.defendAggroRadius,
+      ix, w.tribe, tx, tz, PACING.defendAggroRadius,
       gx, gz, gx >= 0 ? PACING.defendLeashRadius : Infinity,
     );
     if (ed <= 1) return -1; // adjacent to attacker: hold and fight
@@ -815,36 +829,21 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
   }
   // stance === 'attack': mass assault — engage nearby enemies within aggro radius; otherwise march decisively
   // to the tribe's Attack Banner (if placed), or seek the nearest enemy on the map once near the banner.
-  let bestDist = Infinity, ex = -1, ez = -1;
-  for (const o of world.walkers) {
-    if (o.tribe === w.tribe) continue;
-    const ox = Math.floor(o.x), oz = Math.floor(o.z);
-    const d = Math.abs(ox - tx) + Math.abs(oz - tz);
-    if (d < bestDist) { bestDist = d; ex = ox; ez = oz; }
-  }
-  for (const h of world.houses) {
-    if (h.tribe === w.tribe) continue;
-    const hx = Math.floor(h.x), hz = Math.floor(h.z);
-    const d = Math.abs(hx - tx) + Math.abs(hz - tz);
-    if (d < bestDist) { bestDist = d; ex = hx; ez = hz; }
-  }
-  if (bestDist <= 1) return -1; // already adjacent/on top of enemy: hold and fight
-  if (bestDist <= PACING.attackAggroRadius && ex >= 0) {
-    targetScratch[0] = ex; targetScratch[1] = ez;
-    return 3.4;
-  }
+  const near = findNearbyEnemy(ix, w.tribe, tx, tz, PACING.attackAggroRadius);
+  if (near <= 1) return -1; // already adjacent/on top of enemy: hold and fight
+  if (near <= PACING.attackAggroRadius) return 3.4;
   if (banner) {
     const bd = Math.abs(banner.x - tx) + Math.abs(banner.z - tz);
     if (bd > 2) {
       targetScratch[0] = banner.x; targetScratch[1] = banner.z;
       return 3.4;
     }
-    if (ex >= 0) { targetScratch[0] = ex; targetScratch[1] = ez; return 3.2; }
+    if (nearestEnemyAnywhere(world, w.tribe, tx, tz)) return 3.2;
     if (bd <= 1) return -1;
     targetScratch[0] = banner.x; targetScratch[1] = banner.z;
     return 2.4;
   }
-  if (ex >= 0) { targetScratch[0] = ex; targetScratch[1] = ez; return 3.2; }
+  if (nearestEnemyAnywhere(world, w.tribe, tx, tz)) return 3.2;
   return 0;
 }
 
@@ -854,7 +853,7 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
  * Returns the chosen direction index into DIRS, or -1 if no step is possible.
  */
 function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number, rng: () => number): number {
-  const pull = stanceGoal(world, w, tx, tz);
+  const pull = stanceGoal(world, ix, w, tx, tz);
   if (pull < 0) return -1;
   const stance = stanceOf(world, w);
   const noiseScale = stance === 'settle' && pull < 2.0 ? 1.5 : 0.45;
@@ -933,6 +932,10 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   const ix = peekIndex(world);
   beginFlatPass(ix); // terrain is fixed for the rest of this call
   claimYards(world, ix);
+  // People grids for the enemy lookups of this walker pass (#60), kept current as walkers move, die or settle.
+  const hostileOf = (k: Walker) => isHostile(world, k);
+  indexPeople(ix, world, hostileOf);
+  const leaveGrid = (k: Walker) => moveWalkerTile(ix, k.tribe, hostileOf(k), tileIndex(ix, k.x, k.z), -1);
 
   // 1. Walkers: drown, settle, or wander. Dead walkers are flagged by array index and compacted after.
   const walkers = world.walkers;
@@ -943,6 +946,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const w = walkers[i]!;
     let tx = Math.floor(w.x), tz = Math.floor(w.z);
     if (!inBounds(world, tx, tz) || isWater(world, tx, tz)) {
+      leaveGrid(w);
       dead[i] = 1; anyDead = true;
       emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'drown' });
       continue;
@@ -952,17 +956,20 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       // nearest dry tile within strandedRescueRadius, or drowns when there is none.
       const spot = nearestLand(world, ix, tx, tz, PACING.strandedRescueRadius);
       if (!spot) {
+        leaveGrid(w);
         dead[i] = 1; anyDead = true;
         emitEvent(world, { kind: 'walkerDied', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, cause: 'drown' });
         continue;
       }
+      const from = tileIndex(ix, w.x, w.z);
       tx = spot[0]; tz = spot[1]; w.x = tx + 0.5; w.z = tz + 0.5;
+      moveWalkerTile(ix, w.tribe, hostileOf(w), from, tileIndex(ix, w.x, w.z));
     }
-    if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
+    if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; continue; }
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
     if ((stance !== 'settle' || world.banners[w.tribe] === null) && (w as WalkerState).pioneer) (w as WalkerState).pioneer = false;
-    const nearEnemy = stance === 'settle' && hostileEnemyAdjacent(world, w.tribe, tx, tz);
+    const nearEnemy = stance === 'settle' && hostileEnemyAdjacent(ix, w.tribe, tx, tz);
     const recalling = stance === 'settle' && isRecallingHome(world, w, tx, tz);
     const expBanner = stance === 'settle' && world.stances[w.tribe] === 'settle' ? world.banners[w.tribe] : null;
     const expandingAway = expBanner !== null && isExpandPioneer(world, w) &&
@@ -974,10 +981,11 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0, age: 0 };
       world.houses.push(h);
       addHouseTile(ix, h.x, h.z);
+      addTribeHouseTile(ix, h.tribe, tileIndex(ix, h.x, h.z));
       emitEvent(world, { kind: 'houseBuilt', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
       w.strength -= pop; // people beyond the tent's capacity keep walking
       setVeteran(w, 0); // the veteran bonus is combat-only and ends when the walker settles (#58)
-      if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
+      if (w.strength <= 0) { leaveGrid(w); dead[i] = 1; anyDead = true; }
       continue;
     }
     const baseMovePeriod = (stance === 'settle' && !nearEnemy && !recalling && !expandingAway) ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
@@ -986,9 +994,11 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (tryBuildBridge(world, ix, w, tx, tz, rng)) continue;
     const d = chooseStep(world, ix, w, tx, tz, rng);
     if (d >= 0) {
+      const from = tileIndex(ix, w.x, w.z);
       tx += DIRS[d]![0]; tz += DIRS[d]![1]; w.x = tx + 0.5; w.z = tz + 0.5;
+      moveWalkerTile(ix, w.tribe, hostileOf(w), from, tileIndex(ix, w.x, w.z));
       recordRoadStep(world, tx, tz);
-      if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; }
+      if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; }
     }
   }
   if (anyDead) compactMarked(walkers, dead);

@@ -5,7 +5,9 @@ import {
   HOUSE_YARD_RADIUS, MAX_HOUSE_LEVEL, MIN_HOUSE_SPACING, PACING, addWalker, houseLevelFor, mulberry32, stepPeople,
   swampAt,
 } from '../src/sim';
-import { beginFlatPass, flatHeight, hasHouse, hasSwamp, houseWithin, peekIndex, syncIndex } from '../src/sim/spatial';
+import {
+  beginFlatPass, flatHeight, hasHouse, hasSwamp, houseWithin, indexPeople, nearestPeopleTile, peekIndex, syncIndex,
+} from '../src/sim/spatial';
 import type { TribeId, WorldState } from '../src/sim';
 
 /** Random world: blocky 1/2/3 plateaus with water patches, random houses (some sharing tiles), swamps, walkers. */
@@ -100,5 +102,43 @@ describe('spatial index', () => {
     w.swamps.splice(0, w.swamps.length, { x: 2, z: 2, tribe: 1 });
     w.houses.splice(0, 3);
     expectIndexMatches(w, 'mutated');
+  });
+});
+
+describe('people grids (#60)', () => {
+  it('nearestPeopleTile finds the same distance as a brute-force scan, walkers before houses, within the leash', () => {
+    const rng = mulberry32(77);
+    for (let k = 0; k < 60; k++) {
+      const size = 24;
+      const w: WorldState = {
+        tick: 0, terrain: fakeTerrain(size, () => 1), walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
+        stances: ['settle', 'settle'], banners: [null, null], winner: null,
+      };
+      for (let i = 0; i < 12; i++) addWalker(w, (i % 2) as TribeId, Math.floor(rng() * size), Math.floor(rng() * size));
+      for (let i = 0; i < 8; i++) w.houses.push({ id: 100 + i, tribe: (i % 2) as TribeId, x: Math.floor(rng() * size) + 0.5, z: Math.floor(rng() * size) + 0.5, level: 1 });
+      const ix = peekIndex(w);
+      indexPeople(ix, w, () => false);
+      const tx = Math.floor(rng() * size), tz = Math.floor(rng() * size);
+      const ax = k % 3 === 0 ? -1 : Math.floor(rng() * size), az = Math.floor(rng() * size);
+      const leash = 6, maxD = 8;
+      const ok = (x: number, z: number) => ax < 0 || Math.abs(x - ax) + Math.abs(z - az) <= leash;
+      let bw = Infinity, bh = Infinity;
+      for (const o of w.walkers) if (o.tribe === 1) {
+        const x = Math.floor(o.x), z = Math.floor(o.z), d = Math.abs(x - tx) + Math.abs(z - tz);
+        if (d <= maxD && ok(x, z)) bw = Math.min(bw, d);
+      }
+      for (const h of w.houses) if (h.tribe === 1) {
+        const x = Math.floor(h.x), z = Math.floor(h.z), d = Math.abs(x - tx) + Math.abs(z - tz);
+        if (d <= maxD && ok(x, z)) bh = Math.min(bh, d);
+      }
+      const out = new Int32Array(2);
+      const d = nearestPeopleTile(ix, 1, tx, tz, maxD, ax, az, leash, out);
+      expect(d).toBe(Math.min(bw, bh));
+      if (d < Infinity) {
+        expect(Math.abs(out[0]! - tx) + Math.abs(out[1]! - tz)).toBe(d);
+        const isWalker = w.walkers.some((o) => o.tribe === 1 && Math.floor(o.x) === out[0] && Math.floor(o.z) === out[1]);
+        if (bw <= bh) expect(isWalker).toBe(true); // walkers take priority at equal distance
+      }
+    }
   });
 });
