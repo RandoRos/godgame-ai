@@ -92,6 +92,11 @@ interface WalkerState extends Walker {
   /** True for pioneers dispatched toward a tribe's Expand banner (`settle` + banner). */
   pioneer?: boolean;
   /**
+   * Banner key (`bannerKey`) of an Expand banner this walker gave up on because it can't reach it (#63); it settles
+   * normally and isn't drafted as a pioneer again until the banner moves.
+   */
+  gaveUpOn?: number;
+  /**
    * Veteran combat bonus from the house that released the walker (#58). Combat-only: it adds to fighting power,
    * absorbs lost exchanges before people do, and is not people (tribePopulation ignores it). Dropped when the
    * walker settles; on a merge the survivor keeps the larger bonus. strength + veteran <= MAX_STRENGTH.
@@ -811,16 +816,157 @@ function isRecallingHome(world: WorldState, w: Walker, tx: number, tz: number): 
   return !nearOwnHouse(world, w.tribe, tx, tz, PACING.recallHomeRadius);
 }
 
+/** Identity of a banner position, so walkers remember which Expand banner they gave up on (#63). */
+const bannerKey = (b: { x: number; z: number }) => b.z * 65536 + b.x;
+
 /**
- * True when `w` should head toward its tribe's Expand banner (`settle` + banner) to found a new village:
- * mustered pioneers, every other wandering settler (by id parity), or all walkers when the tribe has few out.
+ * True when `w` should head toward its tribe's Expand banner (`settle` + banner) to found a new village: a pioneer
+ * (released by a house, or a walker drafted by `recruitPioneers`), or any walker while the tribe has at most
+ * expandMinPioneers walkers out. Walkers that gave up on this banner (unreachable, #63) are never pioneers.
  */
 function isExpandPioneer(world: WorldState, w: Walker): boolean {
-  if (world.stances[w.tribe] !== 'settle' || world.banners[w.tribe] === null) return false;
+  const banner = world.banners[w.tribe];
+  if (world.stances[w.tribe] !== 'settle' || banner === null) return false;
+  if ((w as WalkerState).gaveUpOn === bannerKey(banner)) return false;
   if (isPioneer(w)) return true;
-  if ((w.id & 1) === 0) return true;
-  let count = 0;
-  for (const k of world.walkers) if (k.tribe === w.tribe && ++count > PACING.expandMinPioneers) return false;
+  return tribeWalkersOut(world, w.tribe) <= PACING.expandMinPioneers;
+}
+
+/** Walkers of `tribe` out of houses (memoised per tick: called once per walker). */
+function tribeWalkersOut(world: WorldState, tribe: TribeId): number {
+  if (walkersOutMemo.world !== world || walkersOutMemo.tick !== world.tick || walkersOutMemo.len !== world.walkers.length) {
+    walkersOutMemo.world = world; walkersOutMemo.tick = world.tick; walkersOutMemo.len = world.walkers.length;
+    walkersOutMemo.n[0] = 0; walkersOutMemo.n[1] = 0;
+    for (const k of world.walkers) walkersOutMemo.n[k.tribe]++;
+  }
+  return walkersOutMemo.n[tribe]!;
+}
+const walkersOutMemo = { world: null as WorldState | null, tick: -1, len: -1, n: [0, 0] as [number, number] };
+
+/**
+ * Expand order (#63): flag walkers already out as pioneers (array order) until the tribe has expandMaxPioneers of
+ * them; houses release more pioneers only while it has fewer. Pioneer flags are dropped when the order ends.
+ */
+function recruitPioneers(world: WorldState): void {
+  for (const tribe of [0, 1] as const) {
+    const banner = world.banners[tribe];
+    if (world.stances[tribe] !== 'settle' || banner === null) continue;
+    const key = bannerKey(banner);
+    let count = 0;
+    for (const w of world.walkers) if (w.tribe === tribe && isPioneer(w)) count++;
+    for (const w of world.walkers) {
+      if (count >= PACING.expandMaxPioneers) break;
+      if (w.tribe !== tribe || isPioneer(w) || (w as WalkerState).gaveUpOn === key) continue;
+      (w as WalkerState).pioneer = true;
+      count++;
+    }
+  }
+}
+
+/**
+ * Per-tribe walkable regions (#63): tiles connected by walker steps (same passability as the flow fields) share a
+ * label, so "can this walker reach that goal" is a label comparison instead of a BFS per goal. Rebuilt when
+ * hydrology changes or every FLOW_FIELD_MAX_AGE ticks (houses block tiles).
+ */
+interface RegionStore {
+  size: number;
+  tick: [number, number];
+  hydroVersion: [number, number];
+  labels: [Int32Array, Int32Array];
+  queue: Int32Array;
+}
+const regionMap = new WeakMap<WorldState, RegionStore>();
+
+function tribeRegions(world: WorldState, ix: SimIndex, tribe: TribeId): Int32Array {
+  const size = world.terrain.size;
+  let store = regionMap.get(world);
+  if (!store || store.size !== size) {
+    const tiles = size * size;
+    store = { size, tick: [-9999, -9999], hydroVersion: [-1, -1], labels: [new Int32Array(tiles), new Int32Array(tiles)], queue: new Int32Array(tiles) };
+    regionMap.set(world, store);
+  }
+  const hydroVer = world.ecology?.hydroVersion ?? 0;
+  const labels = store.labels[tribe];
+  if (store.hydroVersion[tribe] === hydroVer && world.tick - store.tick[tribe] < FLOW_FIELD_MAX_AGE) return labels;
+  store.hydroVersion[tribe] = hydroVer;
+  store.tick[tribe] = world.tick;
+  const passable = (x: number, z: number) =>
+    !isWater(world, x, z) && !isWaterBlocked(world, x, z) && !hasHouse(ix, x, z) && swampAtIx(world, ix, x, z)?.tribe !== tribe;
+  labels.fill(-1);
+  const queue = store.queue;
+  let next = 0;
+  for (let start = 0; start < size * size; start++) {
+    if (labels[start] !== -1) continue;
+    const sx = start % size, sz = (start - sx) / size;
+    if (!passable(sx, sz)) { labels[start] = -2; continue; }
+    const id = next++;
+    labels[start] = id;
+    let head = 0, tail = 0;
+    queue[tail++] = start;
+    while (head < tail) {
+      const ci = queue[head++]!;
+      const cx = ci % size, cz = (ci - cx) / size;
+      for (let d = 0; d < DIRS.length; d++) {
+        const nx = cx + DIRS[d]![0], nz = cz + DIRS[d]![1];
+        if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+        const ni = nz * size + nx;
+        if (labels[ni] !== -1) continue;
+        if (!passable(nx, nz)) { labels[ni] = -2; continue; }
+        labels[ni] = id;
+        queue[tail++] = ni;
+      }
+    }
+  }
+  return labels;
+}
+
+/**
+ * True when a walker of `tribe` on (ax, az) can walk to (or next to) tile (bx, bz). Blocked tiles (the walker's own
+ * house tile, the goal house) count through their orthogonal neighbours.
+ */
+function canReach(world: WorldState, ix: SimIndex, tribe: TribeId, ax: number, az: number, bx: number, bz: number): boolean {
+  const labels = tribeRegions(world, ix, tribe);
+  const size = world.terrain.size;
+  const at = (x: number, z: number) => (x < 0 || z < 0 || x >= size || z >= size ? -2 : labels[z * size + x]!);
+  for (let i = 0; i < 5; i++) {
+    const la = i === 0 ? at(ax, az) : at(ax + DIRS[i - 1]![0], az + DIRS[i - 1]![1]);
+    if (la < 0) continue;
+    for (let j = 0; j < 5; j++) {
+      const lb = j === 0 ? at(bx, bz) : at(bx + DIRS[j - 1]![0], bz + DIRS[j - 1]![1]);
+      if (lb === la) return true;
+    }
+  }
+  return false;
+}
+
+/** True when a bridge could be built from bank (tx, tz) in a direction that brings the walker closer to (gx, gz). */
+function canBridgeToward(world: WorldState, tx: number, tz: number, gx: number, gz: number): boolean {
+  const cur = Math.abs(gx - tx) + Math.abs(gz - tz);
+  for (const [dx, dz] of DIRS) {
+    if (Math.abs(gx - tx - dx) + Math.abs(gz - tz - dz) >= cur) continue;
+    if (isWaterBlocked(world, tx + dx, tz + dz) && findBridgeSpan(world, tx, tz, dx, dz)) return true;
+  }
+  return false;
+}
+
+/**
+ * #63: a pioneer that can't reach its Expand banner (another landmass, a lake, or a river it can't bridge from where
+ * it stands) gives up: it drops the pioneer flag, remembers the banner, and settles normally. Returns true if so.
+ */
+function abandonUnreachableExpand(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number): boolean {
+  const banner = world.banners[w.tribe];
+  if (!banner || !isExpandPioneer(world, w)) return false;
+  if (canReach(world, ix, w.tribe, tx, tz, banner.x, banner.z)) return false;
+  if (canBridgeToward(world, tx, tz, banner.x, banner.z)) return false; // it can build its way across from here
+  // Not yet at the water's edge: keep walking toward the banner until it is.
+  const cur = Math.abs(banner.x - tx) + Math.abs(banner.z - tz);
+  for (const [dx, dz] of DIRS) {
+    const nx = tx + dx, nz = tz + dz;
+    if (Math.abs(banner.x - nx) + Math.abs(banner.z - nz) >= cur) continue;
+    if (inBounds(world, nx, nz) && !isWater(world, nx, nz) && !isWaterBlocked(world, nx, nz) && !hasHouse(ix, nx, nz)) return false;
+  }
+  (w as WalkerState).pioneer = false;
+  (w as WalkerState).gaveUpOn = bannerKey(banner);
   return true;
 }
 
@@ -876,7 +1022,8 @@ function computeStanceGoal(world: WorldState, ix: SimIndex, w: Walker, tx: numbe
       gx, gz, gx >= 0 ? PACING.defendLeashRadius : Infinity,
     );
     if (ed <= 1) return -1; // adjacent to attacker: hold and fight
-    if (ed <= PACING.defendAggroRadius) return 3.4; // intercept attacker
+    // Intercept an attacker only when it can be reached (#63); otherwise regroup at the rally point.
+    if (ed <= PACING.defendAggroRadius && canReach(world, ix, w.tribe, tx, tz, targetScratch[0]!, targetScratch[1]!)) return 3.4;
     if (gx < 0) return 0;
     if (Math.abs(gx - tx) + Math.abs(gz - tz) <= 1) return -1; // arrived at defend rally point
     targetScratch[0] = gx; targetScratch[1] = gz;
@@ -984,6 +1131,7 @@ function release(world: WorldState, h: HouseState, popOut: number, raider = fals
 export function stepPeople(world: WorldState, rng: () => number): void {
   removeInvalidHouses(world); // also syncs the spatial index
   recruitRaiders(world);
+  recruitPioneers(world);
   const ix = peekIndex(world);
   beginFlatPass(ix); // terrain is fixed for the rest of this call
   claimYards(world, ix);
@@ -1023,7 +1171,12 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; continue; }
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
-    if ((stance !== 'settle' || world.banners[w.tribe] === null) && (w as WalkerState).pioneer) (w as WalkerState).pioneer = false;
+    if (stance !== 'settle' || world.banners[w.tribe] === null) {
+      if ((w as WalkerState).pioneer) (w as WalkerState).pioneer = false;
+      if ((w as WalkerState).gaveUpOn !== undefined) delete (w as WalkerState).gaveUpOn;
+    } else if ((world.tick + w.id) % PACING.walkerMoveTicks === 0) {
+      abandonUnreachableExpand(world, ix, w, tx, tz);
+    }
     const nearEnemy = stance === 'settle' && hostileEnemyAdjacent(ix, w.tribe, tx, tz);
     const recalling = stance === 'settle' && isRecallingHome(world, w, tx, tz);
     const expBanner = stance === 'settle' && world.stances[w.tribe] === 'settle' ? world.banners[w.tribe] : null;
@@ -1179,7 +1332,8 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       Math.floor(h.pop) >= 3 &&
       walkersOut[h.tribe] < PACING.maxWalkersPerTribe &&
       pioneersOut[h.tribe] < PACING.expandMaxPioneers &&
-      (world.tick + h.id) % PACING.musterPeriodTicks === 0
+      (world.tick + h.id) % PACING.musterPeriodTicks === 0 &&
+      canReach(world, ix, h.tribe, tx, tz, world.banners[h.tribe]!.x, world.banners[h.tribe]!.z) // #63
     ) {
       // Under an Expand banner, populated houses send out a small pioneer party while keeping >= 2 at home.
       const send = Math.min(2, Math.floor(h.pop) - 2);
