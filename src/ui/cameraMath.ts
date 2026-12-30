@@ -1,4 +1,4 @@
-// Pure math for the god-game camera. No three.js or DOM imports.
+// Pure math for the god-game camera. No three.js or DOM imports (sim types only).
 import type { TribeId, WorldState } from '../sim/types';
 
 export interface CamState {

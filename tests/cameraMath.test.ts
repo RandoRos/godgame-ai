@@ -64,9 +64,8 @@ describe('startingCameraFor (#73)', () => {
     // Camera offset lies outward from map centre (32, 32) through the start site.
     const o = orbitOffset(cam.yaw, Math.PI / 4, 22);
     const dx = cx - 32, dz = cz - 32;
-    if (Math.hypot(dx, dz) >= 2) {
-      expect(o.x * dx + o.z * dz).toBeGreaterThan(0);
-    }
+    expect(Math.hypot(dx, dz)).toBeGreaterThanOrEqual(2);
+    expect(o.x * dx + o.z * dz).toBeGreaterThan(0);
   });
 
   it('prefers houses over walkers when the tribe already has houses', () => {
