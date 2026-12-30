@@ -28,6 +28,7 @@ Plants keep clear of houses by tier: [`CLEAR_BIG`](../../src/render/vegetation.t
 | [`VEG_LOD_DISTANCE`](../../src/render/vegetation.ts#L641) | 26 | Trees and bushes switch to low-poly beyond this. |
 | [`GRASS_RADIUS`](../../src/render/vegetation.ts#L642) | 34 | Tufts and flowers are hidden beyond this. |
 | Wind | `windMaterial(time, 0.03, 0.004)` trees, `(0.022, 0.003)` tufts | Sway amplitudes in the vertex shader. |
+| Tuft normals for GTAO | `tuftMat.mrtNode = geometricNormalMRT()` | Tufts shade with up-pointing normals like the ground, but write their facet normals to the scene pass normal attachment, so GTAO doesn't turn them black ([scene normals](post-pipeline.md#scene-normals-mrt)). |
 
 Grass does not cast shadows; trees, bushes and rocks do.
 

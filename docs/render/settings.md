@@ -15,7 +15,7 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 | `renderScale` | 0.5..1 (UI), clamped 0.25..1 by worldView | 1 | `worldView.resize` | Pixel ratio = `min(devicePixelRatio, 2) × renderScale`. |
 | `shadows` | bool | true | `rig.setShadowsEnabled` | Sun shadows (CSM). |
 | `shadowMapSize` | 1024 / 2048 / 4096 | 4096 | `rig.setShadowMapSize` | Per-cascade 512 / 1024 / 2048 px. |
-| `ao`, `aoIntensity` | bool, 0..2 | true, 1 | post | GTAO on/off and strength. |
+| `ao`, `aoIntensity` | bool, 0..2 | true, 1 | post | GTAO on/off and strength. GTAO darkens only indirect light ([AO in lighting](post-pipeline.md#ambient-occlusion-in-lighting)). |
 | `aoRadius` | 0.5..4 | 2 | post (`aoPass.radius`) | How far occlusion reaches, world units. |
 | `aoSamples` | 8 / 12 / 16 | 12 | post (`aoPass.samples`) | GTAO samples per pixel; changing it recompiles the AO pass. |
 | `contactShadows` | bool | true | post | Screen-space contact shadows. |

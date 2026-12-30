@@ -31,11 +31,14 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 | [`WATER_Y`](../../src/render/worldView.ts#L75) | `WATER_LEVEL + 0.2` | Water surface height, slightly above the sim water level so flat tiles at 0 read as shallow water. |
 | [`FOG_DENSITY`](../../src/render/worldView.ts#L78) | 0.0024 | `FogExp2` density, multiplied by `fogDensity`. |
 | [`TERRAIN_PIXEL_ERROR`](../../src/render/worldView.ts#L80) | 2 | Terrain LOD target error in drawing-buffer pixels. |
-| [`SUN_AZIMUTH`](../../src/render/worldView.ts#L83), [`SUN_ELEVATION`](../../src/render/worldView.ts#L84) | 2.0 rad, 42° | Initial sun angles before settings apply (settings default: 2.0 and 0.73 rad). |
+| [`SUN_AZIMUTH`](../../src/render/worldView.ts#L83), [`SUN_ELEVATION`](../../src/render/worldView.ts#L84) | 2.0 rad, 38° | Initial sun angles before settings apply (settings default: 2.0 and 0.66 rad, about 38°). |
 | [`SUN_DISTANCE`](../../src/render/worldView.ts#L85) | 120 | Sun distance from its target, used to place the light. |
 | [`OCEAN_KEYS`](../../src/render/worldView.ts#L65) | 6 keys | Settings forwarded to the ocean. |
 
-Scene defaults set here: fog colour `(0.62, 0.7, 0.78)`, `scene.environmentIntensity = 0.75`.
+Scene and renderer defaults set here: fog colour `(0.62, 0.7, 0.78)`; `scene.environmentIntensity` from the
+`environmentIntensity` setting (default 0.55, was a fixed 0.75 before #81); `AgXToneMapping` with exposure 1.0 (setting
+`exposure`, was 1.1); `renderer.dithering = true`, which the post pipeline's tone-map/sRGB output applies on both backends
+against 8-bit banding in the sky, haze and water gradients.
 
 ## Layers it creates
 
@@ -87,8 +90,9 @@ Without `events` (the render preview), it hashes `terrain.heights` each frame an
 4. If `reflections` is on: force coarse LODs (terrain LOD 2, low-poly houses and trees), render the ocean's planar
    reflection, restore LODs.
 5. Ocean follows the camera.
-6. If any post effect is needed (`needsPost`: AO, contact shadows, bloom, cloud shadows, god rays, antialias, or
-   saturation ≠ 1) render through the post pipeline; otherwise render the scene directly.
+6. If any post effect is needed (`needsPost`: AO, contact shadows, bloom, cloud shadows, god rays, antialias,
+   saturation ≠ 1, or `vignette`, `shadowTint` or `highlightTint` above 0) render through the post pipeline; otherwise
+   render the scene directly. With the default grade (vignette 0.22, tints 1) every preset uses the post pipeline.
 
 ## What to change
 

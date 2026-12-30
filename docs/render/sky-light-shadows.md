@@ -23,8 +23,8 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 
 | Item | Value |
 |---|---|
-| Hemisphere light | sky `#bcd6f2`, ground `#6b5a3a`, intensity 0.35 at start, then `0.2 + 0.2 × smooth(0, 0.6, elevation)` per frame. |
-| Sun | `DirectionalLight`, [`SUN_INTENSITY`](../../src/render/envLight.ts#L42) = 3.2, faded to 0 as the sun sets. Colour from [`SUN_LOW`](../../src/render/envLight.ts#L39) `#ff9a52` (horizon) via [`SUN_MID`](../../src/render/envLight.ts#L40) `#ffd3a0` to [`SUN_HIGH`](../../src/render/envLight.ts#L41) `#fff1de` (high). |
+| Hemisphere light | sky [`HEMI_SKY`](../../src/render/envLight.ts#L48) `#88b2e0` (cool sky bounce), ground [`HEMI_GROUND`](../../src/render/envLight.ts#L49) `#6b5a3a` (warm earth bounce). Intensity `HEMI_BASE + HEMI_RANGE × smooth(0, 0.6, elevation)` = 0.12..0.25 per frame (0.25 at start). Kept low because r188's hemisphere light also adds specular and the PMREM environment gives most ambient light. |
+| Sun | `DirectionalLight`, [`SUN_INTENSITY`](../../src/render/envLight.ts#L42) = 3.5, faded to 0 as the sun sets. Colour from [`SUN_LOW`](../../src/render/envLight.ts#L39) `#ff9a52` (horizon) via [`SUN_MID`](../../src/render/envLight.ts#L40) `#ffd3a0` to [`SUN_HIGH`](../../src/render/envLight.ts#L41) `#fff1d6` (high). |
 | Shadow bias | `bias −0.0002`, `normalBias 0.03`. |
 | Cascades | `CSMShadowNode` with 3 cascades, `mode 'practical'`, `lightMargin 60`, `fade = true`, `maxFar = max(160, size × 2.8)`. |
 | Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L85): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius 2.0 / 1.5 / 1.0. |
@@ -67,8 +67,8 @@ Tests: `tests/renderPerf.test.ts` covers `planCascadeUpdates` and `sunTurned`.
 ## Time of day
 
 There is no day/night cycle in the game. The sun direction comes from `RenderSettings.sunAzimuth` (radians, 0 = +x toward +z)
-and `sunElevation` (radians, clamped 0.05..1.5), applied through `WorldView.setSunAngles`. Defaults: azimuth 2.0, elevation 0.73
-(about 42°). Sky, IBL, fog colour, water and cloud lighting follow the sun. The render preview animates the sun on its own.
+and `sunElevation` (radians, clamped 0.05..1.5), applied through `WorldView.setSunAngles`. Defaults: azimuth 2.0, elevation 0.66
+(about 38°). Sky, IBL, fog colour, water and cloud lighting follow the sun. The render preview animates the sun on its own.
 
 ## Clouds: `envClouds.ts`
 
@@ -82,7 +82,7 @@ post pipeline. The layer fades in only when the camera is above `CLOUD_Y + 3` (f
 |---|---|
 | Time of day | Settings `sunAzimuth`, `sunElevation` (settings panel "Lighting" group). |
 | Sun strength / colour | `SUN_INTENSITY`, `SUN_LOW/MID/HIGH` in envLight.ts. |
-| Ambient level | Hemisphere intensity in envLight.ts; `scene.environmentIntensity` (0.75) in worldView.ts. |
+| Ambient level | `HEMI_BASE`, `HEMI_RANGE` in envLight.ts; setting `environmentIntensity` (default 0.55, drives `scene.environmentIntensity`); AO strength (settings `aoIntensity`, `aoRadius`). |
 | Sky colours | `HORIZON_*`, `ZENITH_*`, `makeSky()` parameters in envSky.ts. |
 | Shadow sharpness | `shadowMapSize` setting; cascade count and `lightMargin` in `makeCsm`. |
 | Shadow refresh cost vs. lag | `CASCADE_MARGIN` (wider = fewer view-forced refreshes, blurrier maps), `SHADOW_SUN_EPS`, `SHADOW_BUDGET`, `CASTER_REFRESH_MS` in envLight.ts. |

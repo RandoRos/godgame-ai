@@ -11,7 +11,8 @@ TSL (Three Shading Language) node materials, which three compiles to WGSL for We
 | Constructor | `new WebGPURenderer({ antialias: true, powerPreference: 'high-performance' })` |
 | Pixel ratio | `min(devicePixelRatio, 2) × renderScale` (set in `resize`) |
 | Output colour space | `SRGBColorSpace` |
-| Tone mapping | `AgXToneMapping`, exposure from `RenderSettings.exposure` (default 1.1) |
+| Tone mapping | `AgXToneMapping`, exposure from `RenderSettings.exposure` (default 1.0) |
+| Dithering | `renderer.dithering = true`, applied in the post pipeline's output transform on both backends |
 | Shadows | `shadowMap.enabled = true`, `PCFShadowMap`, with a CSM shadow node on the sun ([sky, light, shadows](sky-light-shadows.md)) |
 
 `WebGPURenderer` needs an async `init()`. [`WorldView.ready`](../../src/render/worldView.ts#L33) is that promise; `main.ts` and the preview start
