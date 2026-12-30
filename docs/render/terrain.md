@@ -59,7 +59,7 @@ Many thresholds are inline literals in the `surfaceEval` function. Change them t
 
 ## Textures: `texturesTerrain.ts`
 
-[`createTerrainTextures`](../../src/render/texturesTerrain.ts#L358) generates, once at startup and with a fixed seed, two `DataArrayTexture`s of
+[`createTerrainTextures`](../../src/render/texturesTerrain.ts#L404) generates, once at startup and with a fixed seed, two `DataArrayTexture`s of
 [`TERRAIN_TEX_SIZE`](../../src/render/texturesTerrain.ts#L12) = 512 px with one layer per [`TERRAIN_LAYERS`](../../src/render/texturesTerrain.ts#L10) entry
 (`grass 0, dirt 1, sand 2, rock 3, snow 4`):
 
@@ -67,36 +67,38 @@ Many thresholds are inline literals in the `surfaceEval` function. Change them t
 - `detail`: normal XY, roughness, cavity/AO.
 
 At this commit the material samples layers 0–3; the snow layer is generated but not sampled.
-`readLayer(layer)` returns copies of one layer's bytes and `writeLayer(layer, albedo, detail)` overwrites it and
-flags both textures for upload (mipmaps are regenerated; trilinear filtering, anisotropy 8).
+`createTerrainTextures(N, skipLayers)` skips generating procedural layers listed in `skipLayers` at boot (saving
+startup CPU when photo layers are enabled) and exposes `bakeProcedural(layer)` for on-demand fallback or toggling.
+`readLayer(layer)` returns copies of one layer's bytes, `isPopulated(layer)` reports whether it holds valid pixels,
+and `writeLayer(layer, albedo, detail)` overwrites it and flags both textures for upload (mipmaps are regenerated;
+trilinear filtering, anisotropy 8).
 
 ## Photo layers: `terrainPhoto.ts`
 
 The **grass** and **dirt** layers can come from the art texture sheets instead of the procedural generators
 (setting `terrainPhotoTextures`, default on). Sources, prep command and sizes: [`public/textures/terrain/README.md`](../../public/textures/terrain/README.md).
 
-- **Assets.** One albedo-only WebP per surface (`public/textures/terrain/grass.webp`, `dirt.webp`, 512², seamless,
-  de-lit), made by [`scripts/textures/prepare-terrain.mjs`](../../scripts/textures/prepare-terrain.mjs).
-- **Load.** `WorldView` starts [`loadPhotoLayers`](../../src/render/terrainPhoto.ts#L187) at construction; `main.ts` awaits
-  `view.loadTextures(onProgress)` after the renderer stage, which drives the loading bar. Each file is fetched, decoded with
-  `createImageBitmap` (no colour-space conversion, resized to the layer size) and processed in JS (~0.4–0.6 s for both on
-  Apple Silicon, measured in `renderStats().terrainPhoto.loadMs`).
-- **Derivation** ([`derivePhotoLayer`](../../src/render/terrainPhoto.ts#L93)): height = band-passed luminance (fine blur minus
-  0.6 × broad blur, normalised on the 1–99 percentile) in albedo alpha; normal = Sobel of that height; roughness and cavity
-  from height. The albedo gets a soft grade first (local contrast down, saturation and gain up; values in `PHOTO_PARAMS`)
-  so it reads painterly at god-game distance instead of noisy.
+- **Assets.** Two opaque RGB WebPs per surface (`<layer>.webp` pre-graded sRGB albedo + `<layer>-detail.webp` holding
+  Sobel normal XY and derived height in RGB, 512², seamless, linear-space de-lit), baked offline by
+  [`scripts/textures/prepare-terrain.mjs`](../../scripts/textures/prepare-terrain.mjs). Keeping both files opaque
+  avoids Canvas 2D premultiplied-alpha RGB loss in dark crevices.
+- **Load.** `WorldView` skips procedural grass/dirt generation at boot and starts [`loadPhotoLayers`](../../src/render/terrainPhoto.ts#L243)
+  in parallel with `renderer.init()`; `main.ts` awaits `view.loadTextures(onProgress)`. Each pair is fetched, decoded
+  with `createImageBitmap` and unpacked with [`packPhotoLayer`](../../src/render/terrainPhoto.ts#L60) (pure linear byte
+  copy — no runtime blur, sort or Sobel pass; measured in `renderStats().terrainPhoto.loadMs`).
 - **Fallback.** A failed fetch or decode logs `[terrain] photo texture "<layer>" failed to load (...); using the procedural layer`
-  and keeps the procedural bytes. Loading never rejects.
-- **Toggle.** Photo and procedural bytes are both kept in CPU memory (2 layers × 2 textures × 1 MB per set, about 8 MB for both sets; GPU memory is unchanged), so the setting swaps
-  live via `writeLayer`; the material rebuilds its node graph once (`setPhotoLayers`), which is a short shader-compile hitch.
+  and lazily bakes the procedural bytes via `bakeProcedural`. Loading never rejects.
+- **Toggle.** Photo bytes stay in CPU memory (2 layers × 2 textures × 1 MB = ~4 MB); procedural backup bytes are baked
+  lazily only when the user turns `terrainPhotoTextures` off (adding ~4 MB on toggle; GPU memory is unchanged). Switching
+  swaps via `writeLayer` and rebuilds the terrain node graph once (`setPhotoLayers`, a short shader-compile hitch).
 - **Anti-tiling** (`sampleAT` in terrainLook.ts, after Quilez's "texture variation"): a low-frequency noise picks one of 8
   variants per patch; each variant is rotated (golden-angle steps) and offset; the two nearest variants are blended with a
   height-aware smoothstep, and the tangent normal is rotated back. Gradients come from `dFdx/dFdy` of the unrotated UV
   (`.grad()`), so mip selection has no seams. Same fetch count as the procedural `sample2` (2 albedo + 2 detail);
   GPU scene-pass delta at `perf=1` is inside run-to-run noise (±0.5 ms).
-- **Tint.** The photo grass takes only the relative variation of the moisture/meadow tint (the procedural grass is
-  authored dark and relies on the tint); photo dirt gets a light warm tint. Scales: `PHOTO_SCALE` in terrainLook.ts
-  (repeats per tile).
+- **Tint & scale.** Photo grass uses a dedicated lush meadow tint (warm sunlit patches, emerald moist valleys) plus a
+  gentle camera-distance lift and normal softening so wide/high mipmaps stay lush green instead of olive (`#89`); photo
+  dirt gets a light warm tint. Scales: `PHOTO_SCALE` in terrainLook.ts (`grass: 1.05`, `dirt: 0.6` repeats per tile).
 
 ## Height field: `heightField.ts`
 
