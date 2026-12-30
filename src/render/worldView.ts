@@ -90,6 +90,9 @@ export function createWorldView(container: HTMLElement): WorldView {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = 1.1;
+  // Output dithering (applied in RenderPipeline's tone-map/sRGB output on both backends) against 8-bit
+  // banding in the sky, haze and water gradients.
+  renderer.dithering = true;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
