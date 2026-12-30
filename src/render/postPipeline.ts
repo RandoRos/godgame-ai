@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RenderPipeline } from 'three/webgpu';
 import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
-  Fn, uniform, pass, mrt, output, velocity, screenUV, texture, builtinAOContext,
+  Fn, uniform, pass, mrt, output, velocity, screenUV, texture, builtinAOContext, sample, unpackRGBToNormal,
   vec2, vec3, vec4, float, int, dot, mix, smoothstep, length, atan, exp, floor, fract, sin, max,
   Loop, If,
   cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix,
@@ -13,11 +13,12 @@ import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { traa } from 'three/examples/jsm/tsl/display/TRAANode.js';
 import { makeCloudDensityFn } from './envClouds';
 import type { CloudUniforms } from './envClouds';
+import { SCENE_NORMAL, sceneNormalNode } from './sceneNormals';
 
 /**
  * Native WebGPU/TSL post-processing pipeline built on Three.js r188 `RenderPipeline`:
  *
- *   scene pass (HDR + depth + velocity MRT; GTAO feeds the materials' indirect light)
+ *   scene pass (HDR + depth + velocity + view-normal MRT; GTAO feeds the materials' indirect light)
  *     -> TRAA (temporal reprojection anti-aliasing, when antialias is on)
  *     -> half-res native GTAO (ground-truth ambient occlusion, when ao is on)
  *     -> screen-space contact shadows + drifting cloud shadows (matching `envClouds.ts`)
@@ -56,7 +57,7 @@ export interface PostPipeline {
 
 const BLOOM_STRENGTH = 0.18;
 /** GTAO falloff scale; >1 widens and deepens occlusion. Tuned for AO on indirect light only. */
-const AO_SCALE = 1.5;
+const AO_SCALE = 2.0;
 
 const gHash = Fn(([x]: [Node<'float'>]) => fract(sin(x.mul(127.1)).mul(43758.5453)));
 const gNoise = Fn(([x]: [Node<'float'>]) => {
@@ -77,16 +78,22 @@ export function createPostPipeline(
   // Disable MSAA on the offscreen scene pass so depth sampling (GTAO + contact/cloud shadows)
   // and TRAA work cleanly on WebGPU and WebGL2 alike.
   const scenePass = pass(scene, camera, { samples: 0 });
-  scenePass.setMRT(mrt({ output, velocity }));
+  // View-space normals go to an 8-bit RGBA attachment (4 B/px) for GTAO creases; output stays HDR half float.
+  // normalView reads the existing `normal` attribute, so no material gains a vertex buffer.
+  // Materials with faked normals override the attachment with facet normals (sceneNormals.ts).
+  scenePass.setMRT(mrt({ output, velocity, [SCENE_NORMAL]: sceneNormalNode() }));
+  scenePass.getTexture(SCENE_NORMAL).type = THREE.UnsignedByteType;
 
   const scenePassColor = scenePass.getTextureNode('output');
   const scenePassDepth = scenePass.getTextureNode('depth');
   const scenePassVelocity = scenePass.getTextureNode('velocity');
+  const scenePassNormalTex = scenePass.getTextureNode(SCENE_NORMAL);
+  const scenePassNormal = sample((uv) => unpackRGBToNormal(scenePassNormalTex.sample(uv).xyz));
 
-  // Native half-res GTAO (reconstructs view-space normals from depth automatically when normalNode is null).
-  const aoPass = ao(scenePassDepth, null as unknown as Node, camera);
+  // Native half-res GTAO on the scene pass depth and MRT view normals (sharper creases than depth-derived).
+  const aoPass = ao(scenePassDepth, scenePassNormal as unknown as Node, camera);
   aoPass.resolutionScale = 0.5;
-  aoPass.radius.value = 1.4;
+  aoPass.radius.value = 2.0;
   aoPass.scale.value = AO_SCALE;
   aoPass.samples.value = 12;
   const aoTex = aoPass.getTextureNode();
@@ -306,7 +313,7 @@ export function createPostPipeline(
       uAspect.value = w / Math.max(1, h);
     },
     activePasses() {
-      const list = ['ScenePass(MRT:color+depth+velocity)'];
+      const list = ['ScenePass(MRT:color+depth+velocity+normal)'];
       if (antialiasOn) list.push('TRAANode');
       if (aoOn) list.push(`GTAONode(0.5x strength=${uAoStrength.value.toFixed(2)})`);
       if (uContactOn.value > 0.5) list.push('ContactShadows');
