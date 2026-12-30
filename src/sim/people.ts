@@ -5,7 +5,9 @@
 import { type AiMemory, aiMemory, noteProvocation } from './aiState';
 import { isRoadTile, recordRoadStep, timberMultiplier } from './ecology';
 import { emitEvent } from './events';
-import { fertilityMultiplier, isRiverTile } from './hydrology';
+import {
+  bridgeAxisAt, buildBridgeSpan, fertilityMultiplier, findBridgeSpan, isBridgeTile, isRiverTile, isWaterBlocked,
+} from './hydrology';
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
 import {
   type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, foughtMarks, hasHouse, hasSwamp, houseWithin, peekIndex,
@@ -396,15 +398,219 @@ function claimYards(world: WorldState, ix: SimIndex): void {
   setYards(ix, yardScratch, HOUSE_YARD_RADIUS);
 }
 
-/** A walker may found a house on (tx,tz): flat, no swamp, no river, spaced from houses, outside cottage yards. */
+/** True when tile (tx, tz) is a direct approach tile at either end of an existing bridge. */
+function isBridgeApproach(world: WorldState, tx: number, tz: number): boolean {
+  return (
+    bridgeAxisAt(world, tx - 1, tz) === 1 ||
+    bridgeAxisAt(world, tx + 1, tz) === 1 ||
+    bridgeAxisAt(world, tx, tz - 1) === 2 ||
+    bridgeAxisAt(world, tx, tz + 1) === 2
+  );
+}
+
+/** A walker may found a house on (tx,tz): flat, no swamp, no river, no bridge approach, spaced from houses, outside cottage yards. */
 function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boolean {
   if (!inBounds(world, tx, tz) || Number.isNaN(flatHeight(world, ix, tx, tz)) || hasSwamp(ix, tx, tz) || isRiverTile(world, tx, tz)) return false;
+  if (isBridgeApproach(world, tx, tz)) return false;
   if (ix.yardCover[tz * ix.size + tx]! > 0) return false;
   return !houseWithin(ix, tx, tz, MIN_HOUSE_SPACING - 1);
 }
 
 const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const targetScratch = new Int32Array(2);
+
+/** Per-ecology bank construction progress toward settler-built bridges (reset on hydrology rebuilds). */
+interface BridgeWorkStore {
+  hydroVersion: number;
+  work: Uint8Array;
+}
+const bridgeWorkMap = new WeakMap<NonNullable<WorldState['ecology']>, BridgeWorkStore>();
+
+function getBridgeWork(world: WorldState): Uint8Array | null {
+  const eco = world.ecology;
+  if (!eco) return null;
+  let store = bridgeWorkMap.get(eco);
+  const tiles = eco.size * eco.size;
+  if (!store || store.work.length !== tiles) {
+    store = { hydroVersion: eco.hydroVersion, work: new Uint8Array(tiles) };
+    bridgeWorkMap.set(eco, store);
+  } else if (store.hydroVersion !== eco.hydroVersion) {
+    store.hydroVersion = eco.hydroVersion;
+    store.work.fill(0);
+  }
+  return store.work;
+}
+
+/**
+ * When a walker stands on a dry riverbank next to an impassable river span, contribute construction
+ * work toward building a wooden bridge (#12). Marching squads push across blocked direct directions;
+ * idle settlers occasionally build bridges so villages can naturally expand onto the opposite shore.
+ * Returns true if the walker spent this move turn working on an unfinished bridge.
+ */
+function tryBuildBridge(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: number, rng: () => number): boolean {
+  const eco = world.ecology;
+  if (!eco) return false;
+  const size = eco.size;
+  if (isWater(world, tx, tz) || eco.flow[tz * size + tx]! > 0) return false;
+
+  const pull = stanceGoal(world, w, tx, tz);
+  if (pull < 0) return false;
+  const gx = targetScratch[0]!, gz = targetScratch[1]!;
+  const curDist = pull > 0 ? Math.abs(gx - tx) + Math.abs(gz - tz) : 0;
+  // If a marching walker already has a reasonably direct walkable route (via land or an existing bridge),
+  // keep marching instead of stopping to build a redundant crossing.
+  if (pull > 0 && curDist > PACING.attackAggroRadius) {
+    const fd = tribeFlowDist(world, ix, w.tribe, stanceOf(world, w), gx, gz);
+    const curFlow = fd[tz * size + tx]!;
+    if (curFlow > 0 && curFlow <= curDist + 10) return false;
+  }
+
+  let chosenDir = -1;
+  let chosenSpan: number[] | null = null;
+  for (let d = 0; d < DIRS.length; d++) {
+    const [dx, dz] = DIRS[d]!;
+    const nx = tx + dx, nz = tz + dz;
+    if (!isWaterBlocked(world, nx, nz)) continue;
+    if (pull > 0) {
+      const nd = Math.abs(targetScratch[0]! - nx) + Math.abs(targetScratch[1]! - nz);
+      if (nd >= curDist) continue;
+    }
+    const span = findBridgeSpan(world, tx, tz, dx, dz);
+    if (span) {
+      const fx = tx + dx * (span.length + 1);
+      const fz = tz + dz * (span.length + 1);
+      if (hasHouse(ix, fx, fz)) continue; // don't build a bridge straight into a house wall
+      chosenDir = d;
+      chosenSpan = span;
+      break;
+    }
+  }
+  if (chosenDir < 0 || !chosenSpan) return false;
+
+  // Marching walkers always work to cross; wandering settlers pitch in organically so bridges feel earned.
+  if (pull === 0 && rng() >= 0.35) return false;
+
+  const work = getBridgeWork(world);
+  if (!work) return false;
+  const bi = tz * size + tx;
+  const contrib = Math.max(1, Math.min(4, w.strength));
+  const next = Math.min(255, work[bi]! + contrib);
+  work[bi] = next;
+
+  if (next >= PACING.bridgeBuildEffort) {
+    const [dx, dz] = DIRS[chosenDir]!;
+    const axis: 1 | 2 = dx !== 0 ? 1 : 2;
+    buildBridgeSpan(world, chosenSpan, axis);
+    // Wear light road approaches on both banks so the crossing integrates with settlement paths.
+    recordRoadStep(world, tx, tz);
+    const fx = tx + dx * (chosenSpan.length + 1);
+    const fz = tz + dz * (chosenSpan.length + 1);
+    if (inBounds(world, fx, fz)) recordRoadStep(world, fx, fz);
+    return false; // bridge is ready: allow the walker to step onto it immediately
+  }
+  return true; // stay on the bank while constructing
+}
+
+/**
+ * Cached per-tribe BFS distance field for marching around rivers, lakes, houses, and across bridges (#12).
+ * Recomputed only when a tribe has a directional goal (gather/attack/banner) and at most every 20 ticks
+ * or immediately when hydrology (bridges/rivers) or the tribe's stance/banner changes.
+ */
+interface TribeFlowField {
+  tick: number;
+  hydroVersion: number;
+  stance: TribeStance;
+  gx: number;
+  gz: number;
+  dist: Int16Array;
+}
+interface FlowFieldStore {
+  size: number;
+  queue: Int32Array;
+  tribes: [TribeFlowField, TribeFlowField];
+}
+const flowFieldMap = new WeakMap<WorldState, FlowFieldStore>();
+
+function getFlowFieldStore(world: WorldState): FlowFieldStore {
+  const size = world.terrain.size;
+  let store = flowFieldMap.get(world);
+  if (!store || store.size !== size) {
+    const tiles = size * size;
+    const mk = (): TribeFlowField => ({
+      tick: -9999, hydroVersion: -1, stance: 'settle', gx: -999, gz: -999, dist: new Int16Array(tiles).fill(-1),
+    });
+    store = { size, queue: new Int32Array(tiles), tribes: [mk(), mk()] };
+    flowFieldMap.set(world, store);
+  }
+  return store;
+}
+
+/**
+ * Return a BFS distance grid (Int16Array, -1 = unreachable) toward `tribe`'s current marching goal:
+ * - banner tile (when banner is placed)
+ * - gather rally house (gather without banner)
+ * - multi-source all enemy houses & walkers (attack without banner)
+ */
+function tribeFlowDist(world: WorldState, ix: SimIndex, tribe: TribeId, stance: TribeStance, gx: number, gz: number): Int16Array {
+  const store = getFlowFieldStore(world);
+  const ff = store.tribes[tribe]!;
+  const hydroVer = world.ecology?.hydroVersion ?? 0;
+  const banner = world.banners[tribe];
+  const multiEnemy = stance === 'attack' && !banner;
+  const keyX = multiEnemy ? -2 : gx;
+  const keyZ = multiEnemy ? -2 : gz;
+  const stale =
+    ff.hydroVersion !== hydroVer ||
+    ff.stance !== stance ||
+    ff.gx !== keyX ||
+    ff.gz !== keyZ ||
+    world.tick - ff.tick >= 20;
+  if (!stale) return ff.dist;
+
+  ff.tick = world.tick;
+  ff.hydroVersion = hydroVer;
+  ff.stance = stance;
+  ff.gx = keyX;
+  ff.gz = keyZ;
+
+  const size = store.size;
+  const dist = ff.dist;
+  const queue = store.queue;
+  dist.fill(-1);
+  let head = 0, tail = 0;
+
+  const seed = (sx: number, sz: number): void => {
+    if (sx < 0 || sz < 0 || sx >= size || sz >= size) return;
+    const si = sz * size + sx;
+    if (dist[si] === 0) return;
+    dist[si] = 0;
+    queue[tail++] = si;
+  };
+
+  if (multiEnemy) {
+    for (const h of world.houses) if (h.tribe !== tribe) seed(Math.floor(h.x), Math.floor(h.z));
+    for (const o of world.walkers) if (o.tribe !== tribe) seed(Math.floor(o.x), Math.floor(o.z));
+  } else {
+    seed(gx, gz);
+  }
+
+  while (head < tail) {
+    const ci = queue[head++]!;
+    const cx = ci % size, cz = (ci - cx) / size;
+    const nextD = dist[ci]! + 1;
+    for (let d = 0; d < DIRS.length; d++) {
+      const nx = cx + DIRS[d]![0], nz = cz + DIRS[d]![1];
+      if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
+      const ni = nz * size + nx;
+      if (dist[ni]! >= 0) continue;
+      if (isWater(world, nx, nz) || isWaterBlocked(world, nx, nz) || hasHouse(ix, nx, nz)) continue;
+      if (swampAtIx(world, ix, nx, nz)?.tribe === tribe) continue;
+      dist[ni] = nextD;
+      queue[tail++] = ni;
+    }
+  }
+  return dist;
+}
 
 /** Effective combat power including high-ground modifier (dh = myHeight - enemyHeight). */
 export function combatPower(strength: number, dh: number): number {
@@ -492,7 +698,17 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
   if (pull < 0) return -1;
   const stance = stanceOf(world, w);
   const noiseScale = stance === 'settle' ? 1.5 : 0.45;
-  const curDist = pull > 0 ? Math.abs(targetScratch[0]! - tx) + Math.abs(targetScratch[1]! - tz) : 0;
+  const gx = targetScratch[0]!, gz = targetScratch[1]!;
+  const curMan = pull > 0 ? Math.abs(gx - tx) + Math.abs(gz - tz) : 0;
+  // Use cached BFS flow field when marching toward a distant goal so walkers smoothly navigate
+  // around lakes, river bends, and houses, and funnel across bridges without oscillating (#12).
+  let flowDist: Int16Array | null = null;
+  let curFlow = -1;
+  if (pull > 0 && curMan > PACING.attackAggroRadius) {
+    const fd = tribeFlowDist(world, ix, w.tribe, stance, gx, gz);
+    const d0 = fd[tz * ix.size + tx]!;
+    if (d0 > 0) { flowDist = fd; curFlow = d0; }
+  }
   const curH = stance === 'attack' ? world.terrain.heightAt(tx, tz) : 0;
   let best = -1;
   let bestScore = -Infinity;
@@ -501,6 +717,7 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
     const nx = tx + dx, nz = tz + dz;
     let score = rng() * noiseScale; // always consume rng once per candidate => deterministic
     if (!inBounds(world, nx, nz) || hasHouse(ix, nx, nz) || isWater(world, nx, nz)) continue;
+    if (isWaterBlocked(world, nx, nz)) continue;
     if (swampAtIx(world, ix, nx, nz)?.tribe === w.tribe) continue;
     if (stance === 'settle') {
       if (!Number.isNaN(flatHeight(world, ix, nx, nz))) score += 2;
@@ -515,9 +732,17 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
     }
     if (isRoadTile(world, nx, nz)) score += 0.35;
     if (pull > 0) {
-      const nd = Math.abs(targetScratch[0]! - nx) + Math.abs(targetScratch[1]! - nz);
-      if (nd < curDist) score += pull;
-      else if (nd > curDist) score -= pull * 0.55;
+      if (flowDist) {
+        const nf = flowDist[nz * ix.size + nx]!;
+        if (nf >= 0 && nf < curFlow) score += pull;
+        else if (nf < 0 || nf > curFlow) score -= pull * 0.55;
+      } else {
+        const nd = Math.abs(gx - nx) + Math.abs(gz - nz);
+        if (nd < curMan) score += pull;
+        else if (nd > curMan) score -= pull * 0.55;
+      }
+    } else if (isBridgeTile(world, nx, nz)) {
+      score += 0.45;
     }
     if (score > bestScore) { bestScore = score; best = d; }
   }
@@ -577,6 +802,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const baseMovePeriod = stance === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
     const movePeriod = isRoadTile(world, tx, tz) ? Math.max(4, Math.round(baseMovePeriod * 0.75)) : baseMovePeriod;
     if ((world.tick + w.id) % movePeriod !== 0) continue;
+    if (tryBuildBridge(world, ix, w, tx, tz, rng)) continue;
     const d = chooseStep(world, ix, w, tx, tz, rng);
     if (d >= 0) {
       tx += DIRS[d]![0]; tz += DIRS[d]![1]; w.x = tx + 0.5; w.z = tz + 0.5;

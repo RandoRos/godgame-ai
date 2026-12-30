@@ -114,6 +114,12 @@ export interface WorldEcology {
    * Recomputed with hydroVersion. Optional: renderers fall back to terrain height + offset.
    */
   waterSurface?: Float32Array;
+  /**
+   * Settler-built wooden bridges over calm flowing rivers: 0 = none, 1 = E-W crossing (along X),
+   * 2 = N-S crossing (along Z). Cleared on `recomputeHydrology` if the underlying river dries up,
+   * floods into a lake/sea, steepens into a cascade, or loses a dry bank.
+   */
+  bridges?: Uint8Array;
 }
 
 /** A swamp tile: walkers of other tribes that step on it die. */

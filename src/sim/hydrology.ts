@@ -2,6 +2,7 @@
 // rivers, lakes filled to their spill level, wide channels, delta splits, water surface heights, and diffused soil
 // moisture/fertility. Pure TypeScript, no three.js.
 import { emitEvent } from './events';
+import { PACING } from './pacing';
 import { isWaterTile, terrainFeatures } from './terrain';
 import type { Spring, Terrain, WorldEcology, WorldState } from './types';
 
@@ -50,6 +51,7 @@ export function createEmptyEcology(size: number): WorldEcology {
     hydroVersion: 0,
     ecoVersion: 0,
     waterSurface: new Float32Array(tiles).fill(Number.NaN),
+    bridges: new Uint8Array(tiles),
   };
 }
 
@@ -497,6 +499,7 @@ export function recomputeHydrology(world: WorldState, emit = false): void {
   surface.fill(Number.NaN);
   const ws = getHydroScratch(tiles);
   if (eco.springs.length > 0) routeWater(world, eco, surface, ws);
+  validateBridges(world);
 
   // Base soil moisture from rivers, swamps, coast proximity, and elevation.
   const scratch = ws.moistureScratch;
@@ -574,4 +577,194 @@ export function isRiverTile(world: WorldState, tx: number, tz: number): boolean 
   const eco = world.ecology;
   if (!eco || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return false;
   return eco.flow[tz * eco.size + tx]! > 0;
+}
+
+/** Maximum tile corner height difference a calm river bridge can sit on (blocks cliffs/waterfalls). */
+export const BRIDGE_MAX_SLOPE = 1.0;
+
+/** Bridge crossing axis at tile (tx, tz): 0 = none, 1 = E-W (along X), 2 = N-S (along Z). */
+export function bridgeAxisAt(world: WorldState, tx: number, tz: number): 0 | 1 | 2 {
+  const eco = world.ecology;
+  if (!eco?.bridges || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return 0;
+  const v = eco.bridges[tz * eco.size + tx]!;
+  return v === 1 || v === 2 ? v : 0;
+}
+
+/** True when tile (tx, tz) has an intact settler-built wooden bridge. */
+export function isBridgeTile(world: WorldState, tx: number, tz: number): boolean {
+  return bridgeAxisAt(world, tx, tz) > 0;
+}
+
+/** True when tile (tx, tz) is a pooled freshwater lake/pond (impassable and unbridgeable). */
+export function isLakeTile(world: WorldState, tx: number, tz: number): boolean {
+  const eco = world.ecology;
+  if (!eco || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return false;
+  const ti = tz * eco.size + tx;
+  return eco.flow[ti]! > 0 && eco.flowDir[ti]! < 0;
+}
+
+/**
+ * True when freshwater on tile (tx, tz) blocks walkers from stepping onto it (#12):
+ * - Lakes / pooled basins always block movement.
+ * - Deep rivers (flow >= PACING.riverBlockFlow) block movement unless bridged.
+ * - Shallow mountain streams (0 < flow < PACING.riverBlockFlow) remain passable natural fords.
+ */
+export function isWaterBlocked(world: WorldState, tx: number, tz: number): boolean {
+  const eco = world.ecology;
+  if (!eco || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return false;
+  const ti = tz * eco.size + tx;
+  const fl = eco.flow[ti]!;
+  if (!(fl > 0)) return false;
+  if (eco.bridges && eco.bridges[ti]! > 0) return false;
+  if (eco.flowDir[ti]! < 0) return true;
+  return fl >= PACING.riverBlockFlow;
+}
+
+/** True when tile (tx, tz) is a calm flowing river tile capable of supporting a bridge pier. */
+export function canTileHoldBridge(world: WorldState, tx: number, tz: number): boolean {
+  const eco = world.ecology;
+  const t = world.terrain;
+  if (!eco || tx < 0 || tz < 0 || tx >= eco.size || tz >= eco.size) return false;
+  if (isWaterTile(t, tx, tz)) return false;
+  const ti = tz * eco.size + tx;
+  if (!(eco.flow[ti]! > 0) || eco.flowDir[ti]! < 0) return false;
+  return tileSlope(t, tx, tz) <= BRIDGE_MAX_SLOPE;
+}
+
+/**
+ * From dry riverbank tile (bx, bz) looking orthogonally along (dx, dz), find the contiguous river tile
+ * indices that a settler bridge would span to reach the opposite dry bank. Returns null if the water
+ * is a lake, shallow ford, cascade, wider than PACING.bridgeMaxSpan, already bridged, or within
+ * PACING.bridgeMinSpacing of another bridge.
+ */
+export function findBridgeSpan(world: WorldState, bx: number, bz: number, dx: number, dz: number): number[] | null {
+  const eco = world.ecology;
+  if (!eco) return null;
+  if (Math.abs(dx) + Math.abs(dz) !== 1) return null;
+  const t = world.terrain;
+  const size = eco.size;
+  if (bx < 0 || bz < 0 || bx >= size || bz >= size) return null;
+  if (isWaterTile(t, bx, bz) || eco.flow[bz * size + bx]! > 0) return null;
+
+  const span: number[] = [];
+  let anyBlocked = false;
+  let prevH = tileAvgHeight(t, bx, bz);
+  let farBankX = -1, farBankZ = -1;
+
+  for (let k = 1; k <= PACING.bridgeMaxSpan + 1; k++) {
+    const cx = bx + dx * k;
+    const cz = bz + dz * k;
+    if (cx < 0 || cz < 0 || cx >= size || cz >= size) return null;
+    if (isWaterTile(t, cx, cz)) return null;
+    const ci = cz * size + cx;
+    const fl = eco.flow[ci]!;
+    const curH = tileAvgHeight(t, cx, cz);
+    if (!(fl > 0)) {
+      if (span.length === 0 || !anyBlocked) return null;
+      if (Math.abs(curH - prevH) > 1.25) return null;
+      farBankX = cx; farBankZ = cz;
+      break;
+    }
+    if (k > PACING.bridgeMaxSpan) return null;
+    if (!canTileHoldBridge(world, cx, cz)) return null;
+    if (eco.bridges && eco.bridges[ci]! > 0) return null;
+    const maxStep = k === 1 ? 1.25 : 0.85;
+    if (Math.abs(curH - prevH) > maxStep) return null;
+    if (fl >= PACING.riverBlockFlow) anyBlocked = true;
+    span.push(ci);
+    prevH = curH;
+  }
+
+  if (farBankX < 0 || farBankZ < 0 || span.length === 0) return null;
+
+  // Enforce spacing from any existing bridge so crossings stay distinct strategic chokepoints.
+  if (eco.bridges) {
+    const sp = PACING.bridgeMinSpacing;
+    let minX = size, maxX = -1, minZ = size, maxZ = -1;
+    for (const ti of span) {
+      const x = ti % size, z = (ti - x) / size;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const x0 = Math.max(0, minX - sp), x1 = Math.min(size - 1, maxX + sp);
+    const z0 = Math.max(0, minZ - sp), z1 = Math.min(size - 1, maxZ + sp);
+    for (let z = z0; z <= z1; z++) {
+      const row = z * size;
+      for (let x = x0; x <= x1; x++) {
+        if (eco.bridges[row + x]! > 0) return null;
+      }
+    }
+  }
+  return span;
+}
+
+/** Commit a settler-built bridge across `span` tiles with crossing `axis` (1 = E-W, 2 = N-S). */
+export function buildBridgeSpan(world: WorldState, span: readonly number[], axis: 1 | 2): boolean {
+  const eco = world.ecology;
+  if (!eco || span.length === 0) return false;
+  if (!eco.bridges || eco.bridges.length !== eco.size * eco.size) {
+    eco.bridges = new Uint8Array(eco.size * eco.size);
+  }
+  for (const ti of span) eco.bridges[ti] = axis;
+  eco.hydroVersion++;
+  emitEvent(world, { kind: 'riversUpdated', tick: world.tick });
+  return true;
+}
+
+/**
+ * Remove any bridge span that is no longer valid after hydrology recomputation (river dried up,
+ * diverted, pooled into a lake, flooded by sea, steepened into a cascade, or lost a dry bank).
+ */
+function validateBridges(world: WorldState): void {
+  const eco = world.ecology;
+  const bridges = eco?.bridges;
+  if (!eco || !bridges) return;
+  const size = eco.size;
+  const t = world.terrain;
+  const tiles = size * size;
+
+  const clearSpanFrom = (ti: number, axis: number): void => {
+    const dx = axis === 1 ? 1 : 0;
+    const dz = axis === 2 ? 1 : 0;
+    const sx = ti % size, sz = (ti - sx) / size;
+    bridges[ti] = 0;
+    for (const dir of [-1, 1]) {
+      let x = sx + dx * dir, z = sz + dz * dir;
+      while (x >= 0 && z >= 0 && x < size && z < size && bridges[z * size + x] === axis) {
+        bridges[z * size + x] = 0;
+        x += dx * dir; z += dz * dir;
+      }
+    }
+  };
+
+  for (let i = 0; i < tiles; i++) {
+    const axis = bridges[i]!;
+    if (!axis) continue;
+    const x = i % size, z = (i - x) / size;
+    if (!canTileHoldBridge(world, x, z)) clearSpanFrom(i, axis);
+  }
+
+  // Ensure every remaining contiguous span still connects two dry walkable banks.
+  for (let i = 0; i < tiles; i++) {
+    const axis = bridges[i]!;
+    if (!axis) continue;
+    const dx = axis === 1 ? 1 : 0;
+    const dz = axis === 2 ? 1 : 0;
+    const sx = i % size, sz = (i - sx) / size;
+    const px = sx - dx, pz = sz - dz;
+    if (px >= 0 && pz >= 0 && bridges[pz * size + px] === axis) continue; // not the start of this span
+    let ex = sx, ez = sz, len = 1;
+    while (ex + dx < size && ez + dz < size && bridges[(ez + dz) * size + (ex + dx)] === axis) {
+      ex += dx; ez += dz; len++;
+    }
+    const bx0 = sx - dx, bz0 = sz - dz;
+    const bx1 = ex + dx, bz1 = ez + dz;
+    const dryBank = (bx: number, bz: number) =>
+      bx >= 0 && bz >= 0 && bx < size && bz < size && !isWaterTile(t, bx, bz) && !(eco.flow[bz * size + bx]! > 0);
+    if (len > PACING.bridgeMaxSpan || !dryBank(bx0, bz0) || !dryBank(bx1, bz1)) {
+      clearSpanFrom(i, axis);
+    }
+  }
 }
