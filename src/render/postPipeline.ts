@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RenderPipeline } from 'three/webgpu';
 import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
-  Fn, uniform, pass, mrt, output, velocity, screenUV,
+  Fn, uniform, pass, mrt, output, velocity, screenUV, texture, builtinAOContext,
   vec2, vec3, vec4, float, int, dot, mix, smoothstep, length, atan, exp, floor, fract, sin, max,
   Loop, If,
   cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix,
@@ -17,7 +17,7 @@ import type { CloudUniforms } from './envClouds';
 /**
  * Native WebGPU/TSL post-processing pipeline built on Three.js r188 `RenderPipeline`:
  *
- *   scene pass (HDR + depth + velocity MRT)
+ *   scene pass (HDR + depth + velocity MRT; GTAO feeds the materials' indirect light)
  *     -> TRAA (temporal reprojection anti-aliasing, when antialias is on)
  *     -> half-res native GTAO (ground-truth ambient occlusion, when ao is on)
  *     -> screen-space contact shadows + drifting cloud shadows (matching `envClouds.ts`)
@@ -55,6 +55,8 @@ export interface PostPipeline {
 }
 
 const BLOOM_STRENGTH = 0.18;
+/** GTAO falloff scale; >1 widens and deepens occlusion. Tuned for AO on indirect light only. */
+const AO_SCALE = 1.5;
 
 const gHash = Fn(([x]: [Node<'float'>]) => fract(sin(x.mul(127.1)).mul(43758.5453)));
 const gNoise = Fn(([x]: [Node<'float'>]) => {
@@ -85,15 +87,26 @@ export function createPostPipeline(
   const aoPass = ao(scenePassDepth, null as unknown as Node, camera);
   aoPass.resolutionScale = 0.5;
   aoPass.radius.value = 1.4;
-  aoPass.scale.value = 1.15;
+  aoPass.scale.value = AO_SCALE;
   aoPass.samples.value = 12;
   const aoTex = aoPass.getTextureNode();
+  /**
+   * AO in lighting: the scene pass samples GTAO through `builtinAOContext`, so occlusion only darkens
+   * indirect light (hemisphere + environment) and gets r188's multi-bounce AO; direct sun stays intact.
+   * GTAO needs this frame's depth, which the scene pass is still writing, so the materials read the
+   * previous frame's AO, reprojected with the per-pixel velocity (one-frame lag, no extra geometry pass).
+   * A plain `texture()` (not the pass texture node) keeps the GTAO pass out of the scene materials' graph.
+   */
+  const aoPrevTex = texture(aoTex.value);
+  const uAoStrength = uniform(1);
+  const aoContextNode = builtinAOContext(
+    mix(float(1.0), aoPrevTex.sample(screenUV.sub(velocity.xy.mul(vec2(0.5, -0.5)))).r, uAoStrength),
+  );
 
   // Native temporal reprojection anti-aliasing (uses scene depth + velocity MRT).
   const traaPass = traa(scenePassColor, scenePassDepth, scenePassVelocity, camera);
 
   // Live uniforms shared by composite & colour-grade TSL nodes.
-  const uAoStrength = uniform(0.85);
   const uContactOn = uniform(1);
   const uCloudOn = uniform(1);
   const uCloudDark = uniform(cloudUniforms ? 0.45 : 0);
@@ -121,8 +134,9 @@ export function createPostPipeline(
     Fn(() => {
       const c = baseColor.toVar();
       if (withAo) {
-        const aoVal = aoTex.sample(screenUV).r;
-        c.rgb.mulAssign(mix(float(1.0), aoVal, uAoStrength));
+        // The AO is applied in the scene pass (aoContextNode); referencing the pass texture here keeps
+        // the GTAO pass in the frame graph so it renders every frame.
+        c.rgb.addAssign(aoTex.sample(screenUV).r.mul(0.0));
       }
 
       const d = scenePassDepth.sample(screenUV).r;
@@ -211,7 +225,13 @@ export function createPostPipeline(
   function rebuildGraph(): void {
     const key = `${aoOn ? 1 : 0}:${bloomOn ? 1 : 0}:${antialiasOn ? 1 : 0}`;
     if (key === graphKey) return;
+    const aoChanged = graphKey === '' || graphKey[0] !== key[0];
     graphKey = key;
+    if (aoChanged) {
+      // AO off: no context node, so the scene materials compile without the AO sample.
+      scenePass.contextNode = aoOn ? aoContextNode : null;
+      scenePass.needsUpdate = true;
+    }
 
     const baseColor = (antialiasOn ? traaPass : scenePassColor) as Node<'vec4'>;
     const litColor = makeLitNode(baseColor, aoOn) as Node<'vec4'>;
@@ -242,8 +262,9 @@ export function createPostPipeline(
     applySettings(st) {
       aoOn = st.ao;
       uContactOn.value = st.contactShadows ? 1 : 0;
-      uAoStrength.value = Math.min(1, Math.max(0, 0.85 * st.aoIntensity));
-      aoPass.scale.value = 1.15 * Math.max(0.25, st.aoIntensity);
+      // AO only touches indirect light now, so it can run at full strength; intensity > 1 deepens it via scale.
+      uAoStrength.value = Math.min(1, Math.max(0, st.aoIntensity));
+      aoPass.scale.value = AO_SCALE * Math.max(0.25, st.aoIntensity);
       cloudShadowsOn = st.clouds && st.cloudShadows;
       bloomStrength = BLOOM_STRENGTH * (st.bloomStrength / 0.35);
       bloomOn = st.bloom && st.bloomStrength > 0;
