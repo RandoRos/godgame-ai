@@ -8,9 +8,9 @@ and riverside landmarks come from the prop kit.
 
 | File | Owns |
 |---|---|
-| [`freshwater.ts`](../../src/render/freshwater.ts) | [`createFreshwater`](../../src/render/freshwater.ts#L49): the shared TSL water material (rivers, lakes, ponds, veils). |
+| [`freshwater.ts`](../../src/render/freshwater.ts) | [`createFreshwater`](../../src/render/freshwater.ts#L52): the shared TSL water material (rivers, lakes, ponds, veils). |
 | [`freshwaterField.ts`](../../src/render/freshwaterField.ts) | Pure helpers: the per-tile field, bank tiles, channel lift, surface grid, estuary mask, sandbars, terrain splat. No three.js. |
-| [`rivers.ts`](../../src/render/rivers.ts) | [`createRiverLayer`](../../src/render/rivers.ts#L264): builds the meshes and places props on hydrology changes. |
+| [`rivers.ts`](../../src/render/rivers.ts) | [`createRiverLayer`](../../src/render/rivers.ts#L267): builds the meshes and places props on hydrology changes. |
 | [`riverProps.ts`](../../src/render/riverProps.ts) | Landmark and rock geometry, drawn by one frustum-culled `InstancedMesh` per prop kind plus wheel and rock `InstancedMesh`es. |
 | [`freshwaterFixture.ts`](../../src/render/freshwaterFixture.ts) | A hand-built 64×64 test map with every feature, for the preview and tests. |
 
@@ -57,7 +57,7 @@ GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed,
   Since #32 the advection is slower (phase rate 0.18, velocity scale 1.9; fall-face streaks 0.85 and 1.25), and surface speed
   from steepness is `st × 1.6 + min(1, max(0, (st − 0.08) × 3.5))` in `buildSurfaceGrid`.
 - **Lighting**: analytic sky reflection, bank occlusion (two steps along the reflected ray over the height field), GGX sun glints,
-  Beer–Lambert body colour over the bed, caustics in the shallows.
+  Beer–Lambert body colour over the bed (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L189), live-overridable via `applyLook`), caustics in the shallows.
 - **White water**: fall-face streaks, rapids on fast reaches, chutes on sloped reaches, lip and plunge churn (`aWater.y`, reduced to
   25% on fall faces so cascades don't turn into a flat white sheet), shore foam, and an estuary churn band.
 - **Veils** (kind 2): aerated curtains with gaps, fading at the sheet edges.
@@ -121,8 +121,8 @@ reeds 256, lilies 192; `MAX_WHEELS` = 32, [`MAX_BANK_ROCKS`](../../src/render/ri
 `update(world, time)` rebuilds in two cases:
 
 - **Hydrology**: `ecology.hydroVersion` or the map size changed. Rebuilds at once and recomputes
-  [`riverReach`](../../src/render/rivers.ts#L52) (tiles within `BRIDGE_REACH` = 2, `BLOCK_REACH` = 3 and `MILL_REACH` = 5 of a flowing tile).
-- **Detail**: [`riverDetailKey`](../../src/render/rivers.ts#L82) changed. It hashes road wear bands (≥ 40, ≥ 50) on tiles near rivers
+  [`riverReach`](../../src/render/rivers.ts#L55) (tiles within `BRIDGE_REACH` = 2, `BLOCK_REACH` = 3 and `MILL_REACH` = 5 of a flowing tile).
+- **Detail**: [`riverDetailKey`](../../src/render/rivers.ts#L85) changed. It hashes road wear bands (≥ 40, ≥ 50) on tiles near rivers
   (bridges), level 2+ houses within `MILL_REACH` (watermills) and any house within `BLOCK_REACH`. These rebuilds are rate-limited
   to one per `RIVER_DETAIL_INTERVAL` = 1 s. In the game the road bands no longer place bridges (sim bridges replace them) but
   are still part of the key, so road wear near rivers still triggers rebuilds. A finished sim bridge bumps `hydroVersion`, so it

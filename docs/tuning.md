@@ -131,10 +131,10 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Presets | [`PRESETS`](../src/render/settings.ts#L77) | low / medium / high / ultra | Overrides of `BASE`. See [render settings](render/settings.md). |
 | Default | [`DEFAULT_SETTINGS`](../src/render/settings.ts#L86) | `PRESETS.high` | Stored settings in `gg.renderSettings` override it on load. |
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
-| Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L84) | 0.0024 | `fogDensity` multiplies it. |
-| Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L86) | 2 px | Lower = more triangles. |
+| Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L89) | 0.0024 | `fogDensity` multiplies it. |
+| Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L91) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L644), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L646), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L648) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
-| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L44) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
+| River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L47) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
 | Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L747), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L743), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L745), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L641), [`GRASS_RADIUS`](../src/render/vegetation.ts#L642) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
@@ -143,10 +143,10 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 |---|---|---|
 | Runtime knobs | settings `waveHeight`, `waveChoppiness`, `waterClarity`, `foam`, `reflections`, `reflectionScale` | 1, 1, 0.7, 1, on, 0.5 |
 | Wave spectrum | [`makeSpectrum`](../src/render/oceanWaves.ts#L24), [`WAVE_COUNT`](../src/render/oceanWaves.ts#L4) | 12 waves, wavelengths 15..0.7 |
-| Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L114)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
-| What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L64) | small props, grass, walkers, VFX, river mist and bank rocks excluded |
-| Water height | [`WATER_Y`](../src/render/worldView.ts#L81) | `WATER_LEVEL + 0.2` |
-| Freshwater colours | `shallowC` / `midC` / `deepC` in [`createFreshwater`](../src/render/freshwater.ts#L49) | `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
+| Water colours | [`DEFAULT_LOOK`](../src/render/look.ts#L25) / [`seaWaterPalette`](../src/render/look.ts#L158) (`ocean.ts` `uShallowCol`/`uDeepCol`/`uSubsurfaceCol` + adaptive `uAbsorb`) | `#14ada8`: shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` sRGB |
+| What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L67) | small props, grass, walkers, VFX, river mist and bank rocks excluded |
+| Water height | [`WATER_Y`](../src/render/worldView.ts#L86) | `WATER_LEVEL + 0.2` |
+| Freshwater colours | [`DEFAULT_LOOK`](../src/render/look.ts#L25) / [`riverWaterPalette`](../src/render/look.ts#L189) (`freshwater.ts` `uShallowCol`/`uMidCol`/`uDeepCol`) | `#0d8070`: `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
 | Freshwater clarity | `uAbsorb` in `createFreshwater`, scaled by `lerp(1.8, 0.6, waterClarity)` | `(2.6, 0.85, 0.7)` per unit of depth |
 | Freshwater foam | `uFoamAmt` (the `foam` setting, 0..2); fall-face share of lip/plunge churn `face × 0.75` in the `cov` term | 1; churn kept at 25% on fall faces |
 | Channel depth look | [`riverLift`](../src/render/freshwaterField.ts#L51) | `min(0.28, 0.1 + 0.03 × (flow − 1))` above the sim surface |
@@ -162,14 +162,14 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Sun strength / colour | [`SUN_INTENSITY`](../src/render/envLight.ts#L42), [`SUN_LOW`](../src/render/envLight.ts#L39), [`SUN_MID`](../src/render/envLight.ts#L40), [`SUN_HIGH`](../src/render/envLight.ts#L41) | 3.2; `#ff9a52` → `#ffd3a0` → `#fff1de` |
 | Exposure, saturation | settings `exposure`, `saturation` | 1.1, 1.1 |
 | Sky colours | [`SKY_GAIN`](../src/render/envSky.ts#L29), `HORIZON_*`, `ZENITH_*` in envSky.ts | 0.22 |
-| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L93) | 0.75 |
+| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L98) | 0.75 |
 | Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L85), `makeCsm` | 3 cascades, 512/1024/2048 px |
 | Shadow cache margin | [`CASCADE_MARGIN`](../src/render/envLight.ts#L54) | 0.15 | Extra cascade half-width. Wider = camera can move further before a forced re-render, but fewer texels per world unit. |
 | Shadow cache sun threshold | [`SHADOW_SUN_EPS`](../src/render/envLight.ts#L56) | 0.002 rad | Sun turn that marks cascades stale. Raise it if a slowly moving sun re-renders too often. |
 | Shadow refreshes per frame | [`SHADOW_BUDGET`](../src/render/envLight.ts#L58) | 1 | Stale (not view-forced) cascade re-renders per frame. |
 | Shadow caster coalescing | [`CASTER_REFRESH_MS`](../src/render/envLight.ts#L63) | 250 ms | Caster changes (houses, trees, banners, river props) apply at most this often. Lower = new shadows appear sooner, more re-renders at high game speed. |
 | Early refresh point | [`SOFT_MOVE`](../src/render/shadowCache.ts#L27) | 0.5 | Fraction of the margin after which a cascade becomes a budgeted refresh candidate. |
-| Grade | `uShadowTint`, `uHighTint`, `uVignette` in [`createPostPipeline`](../src/render/postPipeline.ts#L84) | |
+| Grade | `uShadowTint`, `uHighTint`, `uVignette` in [`createPostPipeline`](../src/render/postPipeline.ts#L88) | |
 
 There is no automatic day/night cycle in the game. To animate the sun, call `view.setSunAngles(az, el)` from the frame loop
 (the render preview animates `view.sun.position` directly).
@@ -206,7 +206,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `Q` / `F` / `E` / `R` / `X` | Recall / Expand / Defend / Attack / Cancel | `onKey` in [`createCommandBar`](../src/ui/commandBar.ts#L75) |
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L95) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
-| `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L193) |
+| `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L223) |
 | `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L124) |
 
 Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` default 90 ms.
@@ -216,7 +216,8 @@ Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` defa
 | Key | Written by | Content | Reset |
 |---|---|---|---|
 | `gg.renderSettings` | settings panel ([`SETTINGS_STORAGE_KEY`](../src/ui/settingsPanelLogic.ts#L8)) | Full `RenderSettings` JSON | Delete the key, or `ui-preview.html?fresh=1`. |
+| `gg.lookSettings` | dev Look panel ([`LOOK_STORAGE_KEY`](../src/ui/lookPanelLogic.ts#L5)) | Dev-only `LookSettings` JSON (`#83`, ignored in production unless `?look`) | Click **Reset** in Look, delete the key, or `ui-preview.html?fresh=1`. |
 | `gg.debugPanel` | debug panel ([`STORAGE_KEY`](../src/ui/debugPanel.ts#L43) in debugPanel.ts) | `{ "open": bool, "speed": number }` | Delete the key. `ui-preview.html?open=1` writes `{open: true, speed: 1}`. |
-| `gg.settingsPanelOpen` | settings panel ([`OPEN_KEY`](../src/ui/settingsPanel.ts#L39) in settingsPanel.ts) | `'1'` or `'0'` | Delete the key. |
+| `gg.settingsPanelOpen` | settings panel ([`OPEN_KEY`](../src/ui/settingsPanel.ts#L55) in settingsPanel.ts) | `'1'` or `'0'` | Delete the key. |
 
 In the browser console: `localStorage.removeItem('gg.renderSettings')`.

@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, PRESETS } from './render/settings';
 import {
   createCameraController, startingCameraFor, createPicker, attachInput, createHud,
   createPowerBar, createDebugPanel, advanceClock,
-  createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
+  createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel, isLookEnabled,
   createCommandBar, createGameOverOverlay, createAlertFeed,
   createLoadingScreen, nextPaint, createInspectTooltip,
   type PowerSource, type PickResult,
@@ -140,6 +140,9 @@ async function boot(): Promise<void> {
     initial: DEFAULT_SETTINGS,
     presets: PRESETS,
     onChange: (patch) => view.applySettings(patch),
+    look: isLookEnabled(import.meta.env.DEV, location.search)
+      ? { initial: view.getLook(), onChange: (patch) => view.applyLook(patch) }
+      : undefined,
     getFps: () => fps,
     getBackend: () => view.backend(),
   });

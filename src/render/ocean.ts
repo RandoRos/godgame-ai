@@ -8,6 +8,7 @@ import {
 } from 'three/tsl';
 import type { TerrainUniforms } from './terrainLook';
 import type { RenderSettings } from './settings';
+import { DEFAULT_LOOK, seaWaterPalette, type LookSettings } from './look';
 import { computeShoreDistance, makeFoamTexture, makeWaterNormalTexture } from './oceanTextures';
 import { makeSpectrum, WAVE_COUNT } from './oceanWaves';
 import type { WaveSpectrum } from './oceanWaves';
@@ -52,6 +53,8 @@ export interface Ocean {
   setSize(width: number, height: number): void;
   /** Apply the ocean subset of the render settings. Cheap; resizes the reflection target if needed. */
   applySettings(s: OceanSettings): void;
+  /** Dev-only Look water colour override (shallow/deep/subsurface scatter + adaptive absorption, #83). */
+  applyLook(look: Pick<LookSettings, 'seaWaterColor'>): void;
   /** Top-level scene objects whose name starts with one of these are skipped in the reflection pass. */
   reflectionCull: string[];
   dispose(): void;
@@ -161,7 +164,17 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const uWaveH = uniform(1);
   const uChop = uniform(1);
   const uWind = uniform(new THREE.Vector2(Math.cos(windAngle), Math.sin(windAngle)));
-  const uAbsorb = uniform(new THREE.Vector3(2.2, 0.42, 0.3));
+  const defaultSeaPal = seaWaterPalette(DEFAULT_LOOK.seaWaterColor);
+  const absorbBase = new THREE.Vector3(...defaultSeaPal.absorb);
+  let curClarity = 0.7;
+  const uAbsorb = uniform(absorbBase.clone());
+  const syncAbsorb = (): void => {
+    const murk = THREE.MathUtils.lerp(2.0, 0.6, THREE.MathUtils.clamp(curClarity, 0, 1));
+    uAbsorb.value.copy(absorbBase).multiplyScalar(murk);
+  };
+  const uShallowCol = uniform(new THREE.Vector3(...defaultSeaPal.shallow));
+  const uDeepCol = uniform(new THREE.Vector3(...defaultSeaPal.deep));
+  const uSubsurfaceCol = uniform(new THREE.Vector3(...defaultSeaPal.subsurface));
   const uFoamAmt = uniform(1);
 
   const heightTexNode = texture(hf.uHeightTex.value);
@@ -194,7 +207,6 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   };
   const surfShape = (u: Node<'float'>) =>
     select(u.greaterThan(0.86), smoothstep(0.86, 1.0, u), pow(float(1.0).sub(u.div(0.86)), 2.2));
-  const lin = (c: Node<'vec3'>) => pow(c, vec3(2.2));
 
   // Vertex displacement: Gerstner sum + shore breakers (uses unmodified `positionGeometry` so
   // `uGridOrigin` is applied exactly once and not doubled when `positionNode` updates `positionLocal`).
@@ -344,11 +356,11 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const ambient = mix(uZenith, uHorizon, 0.4).mul(0.9);
     const sunFacing = clamp(dot(N, L).div(max(L.y, 0.2)), 0.0, 2.0);
     const light = sunIrr.mul(float(0.35).add(sunFacing.mul(0.65))).add(ambient.mul(float(0.7).add(N.y.mul(0.3))));
-    const deepAlb = mix(lin(vec3(0.08, 0.68, 0.66)).mul(1.2), lin(vec3(0.032, 0.21, 0.36)).mul(1.25), smoothstep(0.45, 3.2, depth));
+    const deepAlb = mix(uShallowCol, uDeepCol, smoothstep(0.45, 3.2, depth));
     const crest = clamp(vHeight.div(max(uWavePeak, 1e-4)), 0.0, 1.0);
     const back = pow(clamp(dot(V.negate(), L).mul(0.5).add(0.5), 0.0, 1.0), 2.0);
     const scatter = deepAlb.mul(light).add(
-      lin(vec3(0.2, 0.8, 0.65)).mul(uSunColor).mul(crest).mul(crest).mul(float(0.03).add(back.mul(0.12))).mul(sunUp).mul(att),
+      uSubsurfaceCol.mul(uSunColor).mul(crest).mul(crest).mul(float(0.03).add(back.mul(0.12))).mul(sunUp).mul(att),
     );
 
     // Beer-Lambert absorption + seabed caustics.
@@ -554,9 +566,17 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     uWavePeak.value = spectrum.peak;
     uWaveH.value = height;
     uChop.value = chop;
-    const murk = THREE.MathUtils.lerp(2.0, 0.6, THREE.MathUtils.clamp(s.waterClarity, 0, 1));
-    uAbsorb.value.set(2.2, 0.42, 0.3).multiplyScalar(murk);
+    curClarity = s.waterClarity;
+    syncAbsorb();
     uFoamAmt.value = THREE.MathUtils.clamp(s.foam, 0, 2);
+  }
+  function applyLook(look: Pick<LookSettings, 'seaWaterColor'>): void {
+    const pal = seaWaterPalette(look.seaWaterColor);
+    uShallowCol.value.set(...pal.shallow);
+    uDeepCol.value.set(...pal.deep);
+    uSubsurfaceCol.value.set(...pal.subsurface);
+    absorbBase.set(...pal.absorb);
+    syncAbsorb();
   }
   applySettings({ reflections: true, reflectionScale: 0.5, waveHeight: 1, waveChoppiness: 1, waterClarity: 0.7, foam: 1 });
 
@@ -579,6 +599,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       resizeRefl();
     },
     applySettings,
+    applyLook,
     dispose() {
       geo.dispose();
       mat.dispose();

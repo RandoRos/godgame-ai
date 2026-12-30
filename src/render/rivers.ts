@@ -11,6 +11,7 @@ import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { createFreshwater } from './freshwater';
 import type { FreshwaterLightUniforms } from './freshwater';
+import type { LookSettings } from './look';
 import { buildFreshField, buildSurfaceGrid, estuaryMask, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
 import { createRiverPropsLayer } from './riverProps';
 import type { BankRock, RiverPropPlacement, WaterwheelSlot } from './riverProps';
@@ -26,6 +27,8 @@ export interface RiverLayer {
   animate(timeSec: number): void;
   /** Freshwater clarity and foam (the ocean's `waterClarity` / `foam` settings). */
   applySettings(s: { waterClarity: number; foam: number }): void;
+  /** Dev-only Look freshwater colour override (#83). */
+  applyLook(look: Pick<LookSettings, 'riverWaterColor'>): void;
   /** Bumped on every rebuild (river props cast shadows). */
   readonly version: number;
   dispose(): void;
@@ -1066,6 +1069,9 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     },
     applySettings(s) {
       fresh.applySettings(s);
+    },
+    applyLook(look) {
+      fresh.applyLook(look);
     },
     get version() { return version; },
     dispose() {

@@ -1,6 +1,11 @@
-// Visual settings panel: live-tune RenderSettings. Plain DOM + injected CSS + inline SVG.
+// Visual settings panel: live-tune RenderSettings (plus optional dev-only Look colour pickers, #83). Plain DOM + injected CSS + inline SVG.
 import type { QualityPreset, RenderSettings } from '../render/settings';
+import type { LookSettings } from '../render/look';
 import { acquireTheme, createPanel, injectCss, releaseTheme, svgEl } from './theme';
+import {
+  LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, serializeLook,
+  type ColorSpec, type LookController,
+} from './lookPanelLogic';
 import {
   PRESET_LABEL, PRESET_ORDER, SETTINGS_STORAGE_KEY, SETTING_GROUPS, SETTING_SPECS,
   createPatchThrottle, diffSettings, formatSettingValue, fpsTier, isEnabled, matchPreset,
@@ -8,12 +13,23 @@ import {
   type ChoiceSpec, type RangeSpec, type SettingGroup, type SettingSpec,
 } from './settingsPanelLogic';
 
+export interface LookPanelOptions {
+  /** Initial dev Look values (stored `gg.lookSettings` overrides these on load). */
+  initial: LookSettings;
+  /** Target of Look "Reset". Default `initial`. */
+  defaults?: LookSettings;
+  /** Called with only the changed Look colour fields. */
+  onChange(patch: Partial<LookSettings>): void;
+}
+
 export interface SettingsPanelOptions {
   /** Settings the renderer currently runs with. Stored settings (if any) are restored over these. */
   initial: RenderSettings;
   presets: Record<QualityPreset, RenderSettings>;
   /** Called with only the changed fields. Sliders are throttled to ~30 Hz. */
   onChange(patch: Partial<RenderSettings>): void;
+  /** Optional dev-only Look section (#83); omitted in production unless `?look` is set. */
+  look?: LookPanelOptions;
   /** Polled 4x a second while open for the FPS readout and sparkline. */
   getFps?(): number;
   /** Optional active GPU backend reporter ('webgpu' | 'webgl2') shown as a badge in the FPS bar. */
@@ -53,6 +69,7 @@ const GEAR_SVG = `<svg viewBox="0 0 32 32" aria-hidden="true">
 </svg>`;
 
 const COPY_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v6A1.5 1.5 0 0 0 4 10.5h.5"/></svg>';
+const LOOK_ICON = '<path d="M10 3a7 7 0 1 0 0 14c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H14a3 3 0 0 0 3-3A5.5 5.5 0 0 0 10 3z"/><circle cx="6.8" cy="9.2" r=".9" fill="currentColor"/><circle cx="9.6" cy="6.8" r=".9" fill="currentColor"/><circle cx="13" cy="8.2" r=".9" fill="currentColor"/>';
 
 /** Small line icons per group, drawn in currentColor. */
 const GROUP_ICON: Record<SettingGroup, string> = {
@@ -153,12 +170,25 @@ const CSS = `
 .gg-set-copy.ok svg{stroke:#8ff0a0}
 .gg-set-copy.ok{border-color:#8ff0a0;color:#c9ffd2;box-shadow:0 0 calc(8 * var(--u)) rgba(120,240,150,.45)}
 .gg-set-hint{padding-right:calc(4 * var(--u));color:#93a3ad;font-size:calc(10 * var(--u));display:flex;align-items:center;gap:calc(4 * var(--u));white-space:nowrap}
+
+.gg-look-group{box-shadow:inset 0 0 0 calc(1 * var(--u)) rgba(110,220,255,.32)}
+.gg-look-tag{padding:calc(1 * var(--u)) calc(5 * var(--u));border-radius:calc(3 * var(--u));font-size:calc(8.5 * var(--u));font-weight:700;letter-spacing:.1em;color:#9fe8ff;background:rgba(70,190,255,.16);border:calc(1 * var(--u)) solid rgba(110,220,255,.45)}
+.gg-look-pick{display:flex;align-items:center;gap:calc(6 * var(--u))}
+.gg-look-hex{font:600 calc(10.5 * var(--u))/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#dce6ec;text-transform:uppercase;min-width:calc(54 * var(--u));text-align:right}
+.gg-look-color{-webkit-appearance:none;appearance:none;width:calc(28 * var(--u));height:calc(18 * var(--u));padding:0;border-radius:calc(4 * var(--u));border:calc(1 * var(--u)) solid #9a7c42;background:transparent;cursor:pointer;overflow:hidden}
+.gg-look-color::-webkit-color-swatch-wrapper{padding:0}
+.gg-look-color::-webkit-color-swatch{border:0;border-radius:calc(3 * var(--u))}
+.gg-look-color::-moz-color-swatch{border:0;border-radius:calc(3 * var(--u))}
+.gg-look-color:hover,.gg-look-color:focus-visible{border-color:#f3d488;box-shadow:0 0 calc(7 * var(--u)) rgba(110,220,255,.55);outline:none}
+.gg-look-actions{display:grid;grid-template-columns:1fr 1fr auto;gap:calc(4 * var(--u));margin-top:calc(6 * var(--u));padding-top:calc(6 * var(--u));border-top:calc(1 * var(--u)) solid rgba(110,220,255,.2)}
+.gg-look-status{min-height:calc(13 * var(--u));margin-top:calc(4 * var(--u));font-size:calc(10 * var(--u));color:#9fe8ff;text-align:center}
+.gg-look-status.err{color:#ff8f85}
 `;
 
 function isTypingTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   return !!el && (el.isContentEditable || /^(TEXTAREA|SELECT)$/.test(el.tagName ?? '')
-    || (el.tagName === 'INPUT' && !/^(range|checkbox|button)$/.test((el as HTMLInputElement).type)));
+    || (el.tagName === 'INPUT' && !/^(range|checkbox|button|color)$/.test((el as HTMLInputElement).type)));
 }
 function readStore(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -287,6 +317,118 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     for (const spec of SETTING_SPECS.filter((s) => s.group === g)) rows.push(buildRow(spec, gb));
     grp.append(gh, gb);
     scroll.append(grp);
+  }
+
+  // Optional dev-only Look section (#83): colour pickers, JSON copy/paste, own localStorage key.
+  let lookStatusTimer: ReturnType<typeof setTimeout> | null = null;
+  let lookCtrl: LookController | null = null;
+  if (opts.look) {
+    const lookOpts = opts.look;
+    const grp = el('section', 'gg-set-group gg-look-group');
+    grp.dataset.open = 'true';
+    grp.dataset.lookPanel = 'true';
+    const gh = el('button', 'gg-set-ghead');
+    gh.type = 'button';
+    noFocusSteal(gh);
+    gh.setAttribute('aria-expanded', 'true');
+    gh.append(
+      svgEl(`<svg viewBox="0 0 20 20" aria-hidden="true">${LOOK_ICON}</svg>`),
+      'Look',
+      el('span', 'gg-look-tag', 'DEV'),
+      el('span', 'gg-set-chev', '▾'),
+    );
+    gh.addEventListener('click', () => {
+      const o = grp.dataset.open !== 'true';
+      grp.dataset.open = String(o);
+      gh.setAttribute('aria-expanded', String(o));
+    });
+    const gb = el('div', 'gg-set-gbody');
+
+    const status = el('div', 'gg-look-status', '');
+    status.setAttribute('role', 'status');
+    const flashLookStatus = (msg: string, isErr = false): void => {
+      status.textContent = msg;
+      status.classList.toggle('err', isErr);
+      if (lookStatusTimer !== null) clearTimeout(lookStatusTimer);
+      lookStatusTimer = setTimeout(() => { status.textContent = ''; status.classList.remove('err'); }, 2400);
+    };
+
+    const lookRows: Array<{ render(): void }> = [];
+    const lookResetBtn = button('gg-set-btn gg-set-reset', '↺ Reset', () => ctrl.reset(), 'Reset Look values to code defaults');
+    const renderLook = (): void => {
+      for (const r of lookRows) r.render();
+      lookResetBtn.disabled = !ctrl.isModified();
+    };
+
+    const ctrl = createLookController({
+      initial: lookOpts.initial,
+      defaults: lookOpts.defaults,
+      readStore: () => readStore(LOOK_STORAGE_KEY),
+      writeStore: (raw) => writeStore(LOOK_STORAGE_KEY, raw),
+      onChange: (patch) => lookOpts.onChange(patch),
+      onRender: renderLook,
+    });
+    lookCtrl = ctrl;
+
+    const buildColorRow = (spec: ColorSpec): void => {
+      const row = el('div', 'gg-set-row');
+      if (spec.hint) row.title = `${spec.hint} Double-click to reset.`;
+      const line = el('div', 'gg-set-line');
+      const label = el('span', undefined, spec.label);
+      const pick = el('div', 'gg-look-pick');
+      const initialVal = ctrl.get()[spec.key];
+      const hex = el('span', 'gg-look-hex', initialVal);
+      const input = el('input', 'gg-look-color');
+      input.type = 'color';
+      input.value = initialVal;
+      input.setAttribute('aria-label', spec.label);
+      input.addEventListener('input', () => ctrl.commit({ [spec.key]: input.value }));
+      row.addEventListener('dblclick', () => ctrl.commit({ [spec.key]: ctrl.defaults[spec.key] }));
+      pick.append(hex, input);
+      line.append(label, pick);
+      row.append(line);
+      gb.append(row);
+      lookRows.push({
+        render() {
+          const v = ctrl.get()[spec.key];
+          if (input.value.toLowerCase() !== v) input.value = v;
+          hex.textContent = v;
+          row.classList.toggle('changed', v !== ctrl.defaults[spec.key]);
+        },
+      });
+    };
+
+    for (const spec of LOOK_SPECS) buildColorRow(spec);
+
+    const actions = el('div', 'gg-look-actions');
+    const lookCopyBtn = button('gg-set-btn', 'Copy values', () => {
+      void copyText(serializeLook(ctrl.get())).then((ok) => {
+        flashLookStatus(ok ? 'Copied Look JSON' : 'Copy failed', !ok);
+      });
+    }, 'Copy Look values as JSON to clipboard');
+    const lookPasteBtn = button('gg-set-btn', 'Paste values', () => {
+      void (async () => {
+        let raw: string | null = null;
+        try {
+          raw = await navigator.clipboard.readText();
+        } catch {
+          raw = window.prompt('Paste Look JSON:');
+        }
+        if (raw === null) return;
+        const res = ctrl.pasteText(raw);
+        if (!res.ok) {
+          flashLookStatus(res.error, true);
+          return;
+        }
+        flashLookStatus(res.message);
+      })();
+    }, 'Paste Look JSON from clipboard');
+    actions.append(lookCopyBtn, lookPasteBtn, lookResetBtn);
+    gb.append(actions, status);
+    grp.append(gh, gb);
+    scroll.append(grp);
+
+    renderLook();
   }
 
   // Footer.
@@ -494,6 +636,8 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
       throttle.dispose();
       stopFps();
       if (saveTimer !== null) { clearTimeout(saveTimer); writeStore(SETTINGS_STORAGE_KEY, serializeSettings(cur)); }
+      lookCtrl?.dispose();
+      if (lookStatusTimer !== null) clearTimeout(lookStatusTimer);
       if (copyTimer !== null) clearTimeout(copyTimer);
       gear.remove();
       root.remove();
