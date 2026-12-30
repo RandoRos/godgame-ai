@@ -83,7 +83,9 @@ function fakeTimers() {
   return { timers, live, fire: () => [...live.values()].forEach((f) => f()) };
 }
 
-function setup(opts: { selected?: PowerId | null; affordable?: boolean; terrain?: TerrainMode; canEdit?: boolean } = {}) {
+function setup(opts: {
+  selected?: PowerId | null; affordable?: boolean; terrain?: TerrainMode; canEdit?: boolean | ((op: 'raise' | 'lower') => boolean);
+} = {}) {
   const t = fakeTimers();
   let now = 0;
   const emitted: PlayerAction[] = [];
@@ -98,7 +100,7 @@ function setup(opts: { selected?: PowerId | null; affordable?: boolean; terrain?
       selected: () => state.selected,
       affordable: () => opts.affordable ?? true,
       terrainMode: () => state.terrain,
-      canEdit: () => opts.canEdit ?? true,
+      canEdit: (_x, _z, op) => (typeof opts.canEdit === 'function' ? opts.canEdit(op) : opts.canEdit ?? true),
     },
   });
   const ev = (x: number, z: number, pointerId = 1, button = 0, shiftKey = false): PointerLike =>
@@ -120,6 +122,16 @@ describe('createInputController', () => {
     expect(s.emitted).toEqual([]);
     s.ctl.end(1);
   });
+
+  it('asks canEdit about the edit being made (raise or lower), not both', () => {
+    const asked: string[] = [];
+    const s = setup({ terrain: 'lower', canEdit: (op) => { asked.push(op); return op === 'lower'; } });
+    expect(s.ctl.down(s.ev(2, 2))).toBe(true);
+    expect(asked).toEqual(['lower']);
+    expect(s.emitted.map((a) => a.kind)).toEqual(['lower']);
+    s.ctl.end(1);
+  });
+
   it('a second pointerdown does not leak the repeat timer', () => {
     const s = setup();
     expect(s.ctl.down(s.ev(1, 1))).toBe(true);
