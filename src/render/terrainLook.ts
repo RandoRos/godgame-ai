@@ -3,7 +3,7 @@ import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
   Fn, struct, attribute, reference, texture, vec2, vec3, float, int, floor, fract, dot, mix, smoothstep,
-  max, abs, pow, sin, cos, exp, step, length, normalize, select, positionWorld, normalWorld,
+  max, abs, pow, sin, cos, exp, step, length, normalize, select, positionWorld, normalWorld, cameraPosition,
   transformNormalToView, dFdx, dFdy,
 } from 'three/tsl';
 import type { TerrainMeshUniforms } from './terrainMesh';
@@ -17,7 +17,7 @@ export interface TerrainSurfaceMaterial extends MeshStandardNodeMaterial {
 }
 
 /** World-space texture frequency of the photo layers (repeats per world unit = per tile). */
-export const PHOTO_SCALE = { grass: 0.6, dirt: 0.55 } as const;
+export const PHOTO_SCALE = { grass: 1.05, dirt: 0.6 } as const;
 
 export interface TerrainUniforms {
   uHeightTex: { value: THREE.Texture };
@@ -182,7 +182,7 @@ export function makeTerrainSurfaceMaterial(
 
       // Grass base + meadow warmth + moisture biome modulation (emerald river valleys vs sun-dried ridges).
       const G = photo.grass ? sampleAT(P.xz, PHOTO_SCALE.grass, 0, 0.19) : sample2(P.xz, 0.34, 0, 0.45);
-      const meadow = smoothstep(0.5, 0.8, macro);
+      const meadow = smoothstep(0.45, 0.82, macro);
       const tint = mix(vec3(1.1, 1.12, 0.62), vec3(1.5, 1.22, 0.4), meadow.mul(0.7)).toVar();
       tint.assign(mix(tint, vec3(0.72, 0.95, 0.62), smoothstep(0.62, 0.2, m2).mul(0.35)));
       // Lush emerald tint in moist river valleys; warmer dry grass on arid highlands.
@@ -190,13 +190,23 @@ export function makeTerrainSurfaceMaterial(
       tint.assign(mix(tint, vec3(1.25, 1.05, 0.56), smoothstep(0.28, 0.1, moist).mul(0.38)));
       tint.assign(mix(tint, vec3(0.85, 0.86, 0.66), smoothstep(6.0, 10.0, P.y).mul(0.6)));
       tint.mulAssign(float(0.9).add(m3.mul(0.28)));
-      // The procedural grass is authored dark and blue-ish and relies on the tint; the photo is already a natural
-      // meadow green, so it takes the tint's relative variation only (normalised by the base tint), at 80%.
-      const grassTint = photo.grass ? mix(vec3(1.0), tint.div(vec3(1.1, 1.12, 0.62)), 0.8).mul(vec3(1.04, 1.02, 0.9)) : tint;
+      // Photo grass is pre-graded to a natural meadow green, so it uses a clean macro variation tint (sunlit
+      // warm-green meadow patches, deep emerald valleys, subtle high-ground shift) plus a gentle distance lift
+      // so wide/high mipmaps stay lush instead of darkening to olive (#89).
+      const camDist = length(cameraPosition.sub(P));
+      const distFade = smoothstep(18.0, 52.0, camDist);
+      const photoTint = mix(vec3(1.0, 1.13, 0.94), vec3(1.3, 1.25, 0.72), meadow.mul(0.72)).toVar();
+      photoTint.assign(mix(photoTint, vec3(0.82, 1.02, 0.84), smoothstep(0.64, 0.2, m2).mul(0.4)));
+      photoTint.assign(mix(photoTint, vec3(0.78, 1.2, 0.8), smoothstep(0.45, 0.92, moist).mul(0.52)));
+      photoTint.assign(mix(photoTint, vec3(1.18, 1.08, 0.82), smoothstep(0.28, 0.1, moist).mul(0.32)));
+      photoTint.assign(mix(photoTint, vec3(0.94, 1.0, 0.88), smoothstep(6.0, 10.0, P.y).mul(0.45)));
+      photoTint.mulAssign(float(0.93).add(m3.mul(0.2)));
+      photoTint.mulAssign(mix(vec3(1.0), vec3(1.06, 1.1, 1.03), distFade));
+      const grassTint = photo.grass ? photoTint : tint;
 
       const Lc = G.c.mul(grassTint).toVar();
       const Lh = G.h.toVar();
-      const Ln = G.n.toVar();
+      const Ln = (photo.grass ? G.n.mul(mix(1.0, 0.55, distFade)) : G.n).toVar();
       const Lr = G.r.toVar();
       const Lao = G.ao.toVar();
 

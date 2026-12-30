@@ -13,8 +13,8 @@ import { createCloudLayer } from './envClouds'; // [landscape]
 // [render-builder wiring] High-res terrain, procedural textures, 5-tier entities and vegetation.
 import { makeTerrainSurfaceMaterial } from './terrainLook';
 import { createTerrainRenderer, groundY, TERRAIN_SUB } from './terrainMesh';
-import { createTerrainTextures } from './texturesTerrain';
-import { loadPhotoLayers, NO_PHOTO, type PhotoLayers } from './terrainPhoto';
+import { createTerrainTextures, TERRAIN_LAYERS } from './texturesTerrain';
+import { loadPhotoLayers, NO_PHOTO, PHOTO_LAYERS, type PhotoLayers } from './terrainPhoto';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createEffectsLayer } from './effects';
@@ -143,7 +143,10 @@ export function createWorldView(container: HTMLElement): WorldView {
   let terrainSize = -1;
   let terrainHash = 0;
   let terrainChanged = false;
-  const terrainTextures = createTerrainTextures();
+  const skipProcedural = DEFAULT_SETTINGS.terrainPhotoTextures
+    ? new Set<number>(PHOTO_LAYERS.map((l) => TERRAIN_LAYERS[l]))
+    : undefined;
+  const terrainTextures = createTerrainTextures(undefined, skipProcedural);
   let terrainSurfaceMat: TerrainSurfaceMaterial | null = null;
   const terrainR = createTerrainRenderer((u) => {
     terrainSurfaceMat = makeTerrainSurfaceMaterial({ ...u, uWaterY: hfUniforms.uWaterY }, terrainTextures);

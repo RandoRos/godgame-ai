@@ -18,6 +18,10 @@ export interface TerrainTextures {
   readonly size: number;
   /** Copies of one layer's albedo and detail bytes (RGBA8, size² texels each). */
   readLayer(layer: number): { albedo: Uint8Array; detail: Uint8Array };
+  /** True once `layer` holds valid pixels (either generated at startup or written via `writeLayer`). */
+  isPopulated(layer: number): boolean;
+  /** Generates and returns one procedural layer's bytes on demand (for skipped layers or photo->procedural toggle). */
+  bakeProcedural(layer: number): { albedo: Uint8Array; detail: Uint8Array };
   /** Overwrites one layer (RGBA8, size² texels each) and flags both textures for upload (mips are rebuilt). */
   writeLayer(layer: number, albedo: Uint8Array, detail: Uint8Array): void;
   dispose(): void;
@@ -354,46 +358,62 @@ function toSrgbByte(c: number): number {
   return Math.round(255 * Math.pow(v, 1 / 2.2));
 }
 
-/** Generates all layers. Takes ~0.3-0.6 s at 512^2 on Apple Silicon. */
-export function createTerrainTextures(N = TERRAIN_TEX_SIZE): TerrainTextures {
-  const layers = [grassLayer(N), dirtLayer(N), sandLayer(N), rockLayer(N), snowLayer(N)];
-  const strength = [1.4, 2.2, 1.2, 3.2, 1.0];
+const LAYER_GENERATORS: readonly ((N: number) => Layer)[] = [grassLayer, dirtLayer, sandLayer, rockLayer, snowLayer];
+const LAYER_STRENGTH = [1.4, 2.2, 1.2, 3.2, 1.0] as const;
+
+function packProceduralLayer(L: Layer, N: number, strength: number): { albedo: Uint8Array; detail: Uint8Array } {
   const px = N * N;
-  const alb = new Uint8Array(px * 4 * LAYER_COUNT);
-  const det = new Uint8Array(px * 4 * LAYER_COUNT);
-  layers.forEach((L, li) => {
-    const o = li * px * 4;
-    // Normalise heights to 0..1 per layer for blending.
-    let lo = Infinity, hi = -Infinity;
-    for (let k = 0; k < px; k++) {
-      if (L.h[k] < lo) lo = L.h[k];
-      if (L.h[k] > hi) hi = L.h[k];
+  const albedo = new Uint8Array(px * 4);
+  const detail = new Uint8Array(px * 4);
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < px; k++) {
+    if (L.h[k] < lo) lo = L.h[k];
+    if (L.h[k] > hi) hi = L.h[k];
+  }
+  const span = hi - lo || 1;
+  const s = strength * (N / 256);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const k = y * N + x;
+      const xl = y * N + ((x + N - 1) % N), xr = y * N + ((x + 1) % N);
+      const yl = ((y + N - 1) % N) * N + x, yr = ((y + 1) % N) * N + x;
+      const dx = ((L.h[xr] - L.h[xl]) / span) * s;
+      const dy = ((L.h[yr] - L.h[yl]) / span) * s;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const hn = (L.h[k] - lo) / span;
+      // Cavity: lower than neighbours -> darker ambient.
+      const avg = (L.h[xl] + L.h[xr] + L.h[yl] + L.h[yr]) / 4;
+      const cav = sat(0.85 + ((L.h[k] - avg) / span) * 6 + hn * 0.15);
+      albedo[k * 4] = toSrgbByte(L.r[k]);
+      albedo[k * 4 + 1] = toSrgbByte(L.g[k]);
+      albedo[k * 4 + 2] = toSrgbByte(L.b[k]);
+      albedo[k * 4 + 3] = Math.round(hn * 255);
+      detail[k * 4] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+      detail[k * 4 + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+      detail[k * 4 + 2] = Math.round(sat(L.rough[k]) * 255);
+      detail[k * 4 + 3] = Math.round(cav * 255);
     }
-    const span = hi - lo || 1;
-    const s = strength[li] * (N / 256);
-    for (let y = 0; y < N; y++) {
-      for (let x = 0; x < N; x++) {
-        const k = y * N + x;
-        const xl = y * N + ((x + N - 1) % N), xr = y * N + ((x + 1) % N);
-        const yl = ((y + N - 1) % N) * N + x, yr = ((y + 1) % N) * N + x;
-        const dx = ((L.h[xr] - L.h[xl]) / span) * s;
-        const dy = ((L.h[yr] - L.h[yl]) / span) * s;
-        const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
-        const hn = (L.h[k] - lo) / span;
-        // Cavity: lower than neighbours -> darker ambient.
-        const avg = (L.h[xl] + L.h[xr] + L.h[yl] + L.h[yr]) / 4;
-        const cav = sat(0.85 + ((L.h[k] - avg) / span) * 6 + hn * 0.15);
-        alb[o + k * 4] = toSrgbByte(L.r[k]);
-        alb[o + k * 4 + 1] = toSrgbByte(L.g[k]);
-        alb[o + k * 4 + 2] = toSrgbByte(L.b[k]);
-        alb[o + k * 4 + 3] = Math.round(hn * 255);
-        det[o + k * 4] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
-        det[o + k * 4 + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
-        det[o + k * 4 + 2] = Math.round(sat(L.rough[k]) * 255);
-        det[o + k * 4 + 3] = Math.round(cav * 255);
-      }
-    }
-  });
+  }
+  return { albedo, detail };
+}
+
+/**
+ * Generates procedural terrain layers. Pass `skipLayers` to defer layers that will be overwritten by photo
+ * textures at boot; call `bakeProcedural(layer)` later if a photo layer fails to load or is toggled off.
+ */
+export function createTerrainTextures(N = TERRAIN_TEX_SIZE, skipLayers?: ReadonlySet<number>): TerrainTextures {
+  const px = N * N;
+  const layerBytes = px * 4;
+  const alb = new Uint8Array(layerBytes * LAYER_COUNT);
+  const det = new Uint8Array(layerBytes * LAYER_COUNT);
+  const populated = new Array<boolean>(LAYER_COUNT).fill(false);
+  for (let li = 0; li < LAYER_COUNT; li++) {
+    if (skipLayers?.has(li)) continue;
+    const packed = packProceduralLayer(LAYER_GENERATORS[li]!(N), N, LAYER_STRENGTH[li]!);
+    alb.set(packed.albedo, li * layerBytes);
+    det.set(packed.detail, li * layerBytes);
+    populated[li] = true;
+  }
   const mk = (data: Uint8Array, srgb: boolean): THREE.DataArrayTexture => {
     const t = new THREE.DataArrayTexture(data, N, N, LAYER_COUNT);
     t.format = THREE.RGBAFormat;
@@ -409,20 +429,29 @@ export function createTerrainTextures(N = TERRAIN_TEX_SIZE): TerrainTextures {
   };
   const albedo = mk(alb, true);
   const detail = mk(det, false);
-  const layerBytes = px * 4;
   return {
     albedo,
     detail,
     size: N,
     readLayer(layer) {
+      if (layer < 0 || layer >= LAYER_COUNT) throw new RangeError(`terrain layer ${layer} out of range`);
       const o = layer * layerBytes;
       return { albedo: alb.slice(o, o + layerBytes), detail: det.slice(o, o + layerBytes) };
+    },
+    isPopulated(layer) {
+      if (layer < 0 || layer >= LAYER_COUNT) throw new RangeError(`terrain layer ${layer} out of range`);
+      return populated[layer]!;
+    },
+    bakeProcedural(layer) {
+      if (layer < 0 || layer >= LAYER_COUNT) throw new RangeError(`terrain layer ${layer} out of range`);
+      return packProceduralLayer(LAYER_GENERATORS[layer]!(N), N, LAYER_STRENGTH[layer]!);
     },
     writeLayer(layer, a, d) {
       if (layer < 0 || layer >= LAYER_COUNT) throw new RangeError(`terrain layer ${layer} out of range`);
       if (a.length !== layerBytes || d.length !== layerBytes) throw new RangeError('terrain layer size mismatch');
       alb.set(a, layer * layerBytes);
       det.set(d, layer * layerBytes);
+      populated[layer] = true;
       albedo.needsUpdate = true;
       detail.needsUpdate = true;
     },
