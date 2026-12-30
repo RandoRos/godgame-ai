@@ -47,7 +47,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L79), [`raidLevelDefence`](../src/sim/pacing.ts#L81), [`captureMinStrength`](../src/sim/pacing.ts#L86) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. Keep `captureMinStrength` above `maxStrength` (8). |
 | Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
 | Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
-| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L181) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L503) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
+| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L181) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L513) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
 | Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L183) | 8 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L25) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
@@ -69,7 +69,7 @@ See [orders](sim/orders.md).
 | Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L154), [`bridgeMinSpacing`](../src/sim/pacing.ts#L156) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
 | Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L158) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
 | Stranded walkers | [`strandedRescueRadius`](../src/sim/pacing.ts#L28) | 3 tiles (Chebyshev) | A walker left on a lake or deep river moves to dry land this close, or drowns. |
-| Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L637) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
+| Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L638) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
 
 See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 
@@ -106,7 +106,7 @@ See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L17) | 95 / 255 | Density for the timber bonus. |
 | Ecology publish cadence | [`ECO_PUBLISH_PERIOD`](../src/sim/ecology.ts#L26) | 60 ticks (6 s) | How often visible forest/road changes bump `ecoVersion` (at most 100 bumps per 10-minute game). Lower = forest and roads show up sooner in the renderer, more vegetation re-scatters. Keep it a multiple of `ECO_PERIOD`; the check runs inside `stepEcology`. Terrain-edit forest clearing ignores it. Render only: sim results don't depend on it. See [ecology](sim/ecology.md#publishing-cadence). |
 | Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L182) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
-| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L619) | 0.85×..1.35× | Growth speed from soil moisture. |
+| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L620) | 0.85×..1.35× | Growth speed from soil moisture. |
 | Springs | [`seedSprings`](../src/sim/hydrology.ts#L129) | great springs + lake springs + 1..4 streams (1 on 64 with 2 great rivers), avg height ≥ 3 | Number and spacing of streams. |
 | Great river size | [`GREAT_RIVER_DISCHARGE`](../src/sim/hydrology.ts#L59) | 6 | Flow of each great river; `riverWidth(6)` = 3.1 tiles, and the wet footprint covers sloped banks from flow 4. |
 | Flow → width | [`riverWidth`](../src/sim/hydrology.ts#L76) | `0.6 + 0.5 × (flow − 1)`, 0.6..4 tiles | Channel width renderers draw; also sets the wet footprint. |

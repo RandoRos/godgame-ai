@@ -19,7 +19,7 @@
 | [`mulberry32`](../../src/sim/terrain.ts#L7) | `(seed) => () => number` | Seeded PRNG in [0, 1). The only randomness source allowed in the sim. |
 | [`raiseTile`](../../src/sim/terrain.ts#L81) | `(t, tx, tz) => boolean` | Raise the tile's lowest corners by one level. |
 | [`lowerTile`](../../src/sim/terrain.ts#L86) | `(t, tx, tz) => boolean` | Lower the tile's highest corners by one level. |
-| [`tileEditFootprint`](../../src/sim/terrain.ts#L119) | `(t, tx, tz, dir, out?) => number[]` | Vertex indices `raiseTile` (`dir` 1) or `lowerTile` (`dir` −1) would change, propagation included, without editing. |
+| [`tileEditFootprint`](../../src/sim/terrain.ts#L119) | `(t, tx, tz, dir, out?, outHeights?) => number[]` | Vertex indices `raiseTile` (`dir` 1) or `lowerTile` (`dir` −1) would change, propagation included, without editing; optional `outHeights` receives the simulated post-edit heights. |
 | [`tileCornerHeights`](../../src/sim/terrain.ts#L55) | `(t, x, z) => [h00, h10, h01, h11]` | The four corner heights. |
 | [`isWaterTile`](../../src/sim/terrain.ts#L68) | `(t, x, z) => boolean` | Water when all four corners are ≤ `WATER_LEVEL`. Off-grid counts as water. |
 | [`MIN_HEIGHT`](../../src/sim/terrain.ts#L3), [`MAX_HEIGHT`](../../src/sim/terrain.ts#L4) | `-4`, `12` | Height limits. |

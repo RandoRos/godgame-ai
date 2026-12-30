@@ -21,7 +21,7 @@
 | [`stepAI`](../../src/sim/ai.ts#L36) | `(world, tribe, rng, allowPower = true, allowEarthquake = true)` | One decision step. |
 | [`aiMayCastPower`](../../src/sim/ai.ts#L55) | `(tick) => boolean` | `tick ≥ aiPowerGraceTicks` and `(tick − grace) % aiPowerPeriodTicks === 0`. |
 | [`aiMayCastEarthquake`](../../src/sim/ai.ts#L60) | `(tick) => boolean` | `tick ≥ aiEarthquakeGraceTicks`. |
-| [`densestSpot`](../../src/sim/ai.ts#L317) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
+| [`densestSpot`](../../src/sim/ai.ts#L298) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
 | [`aiDominance`](../../src/sim/ai.ts#L76) | `(world, tribe) => number` | `(own population / opponent population) / aiAttackStrengthRatio`, clamped to `0..aiMaxDominance`. ≥ 1 = strong enough to attack. |
 | [`aiMayAttack`](../../src/sim/ai.ts#L65) | `(world, tribe) => boolean` | Grace period over (or provoked) and wave cooldown over. |
 | [`attackTarget`](../../src/sim/ai.ts#L140) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
@@ -64,14 +64,15 @@ grace periods as well as the attack grace.
 - The edit is on or reaches [enemy territory](sculpt-cost-and-territory.md#propagation-and-territory): `isEnemyTerritory`
   for the tile, or [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L55), which counts corners moved by propagation
   (fixed in #80, [#57](https://github.com/RandoRos/godgame-ai/issues/57)).
-- [`riskyEdit`](../../src/sim/ai.ts#L277) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
+- [`riskyEdit`](../../src/sim/ai.ts#L258) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
   It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L119) and refuses the edit when a moved vertex is a corner of any
   house tile (either tribe), or when the edit reshapes a river or its banks while one of the rival's own houses lies
   within [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) (4, Chebyshev).
-- [`wouldFloodTiles`](../../src/sim/hydrology.ts#L503) is true (fixed in [#86](https://github.com/RandoRos/godgame-ai/issues/86)).
-  Before queueing each selected edit (and when checking a second edit on top of the first), the AI runs a trial
-  `routeWater` pass on scratch arrays and rejects any edit that would route freshwater (`flow > 0`) onto any of its own
-  houses at any distance, catching far-away watershed reroutes without mutating terrain or ecology.
+- [`wouldFloodTiles`](../../src/sim/hydrology.ts#L513) is true (fixed in [#86](https://github.com/RandoRos/godgame-ai/issues/86)).
+  Before queueing a selected edit, the AI runs a trial `routeWater` pass on a scratch copy of `terrain.heights`
+  (capped at `AI_MAX_HYDRO_TRIALS` = 3 trials per step) and rejects any edit that would route freshwater (`flow > 0`)
+  onto any of its own houses at any distance, catching far-away watershed reroutes without mutating `terrain` or
+  `ecology`.
 
 ## Grace period and provocation
 

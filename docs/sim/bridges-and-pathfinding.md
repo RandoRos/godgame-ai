@@ -9,7 +9,7 @@ The barrier and bridge rules live in [`hydrology.ts`](../../src/sim/hydrology.ts
 
 ## Which water blocks
 
-[`isWaterBlocked`](../../src/sim/hydrology.ts#L666)`(world, tx, tz)` is the single walkability test for freshwater:
+[`isWaterBlocked`](../../src/sim/hydrology.ts#L667)`(world, tx, tz)` is the single walkability test for freshwater:
 
 | Tile | Blocks? |
 |---|---|
@@ -30,7 +30,7 @@ What this means on the default map:
 Sea tiles ([`isWaterTile`](../../src/sim/terrain.ts#L68)) are a separate rule: walkers never step onto them, and a walker
 standing on one drowns. Freshwater never drowns anyone.
 
-[`isLakeTile`](../../src/sim/hydrology.ts#L653) (`flow > 0` and `flowDir < 0`) and [`isRiverTile`](../../src/sim/hydrology.ts#L630)
+[`isLakeTile`](../../src/sim/hydrology.ts#L654) (`flow > 0` and `flowDir < 0`) and [`isRiverTile`](../../src/sim/hydrology.ts#L631)
 (`flow > 0`) are the related tests. Walkers can't found a house on any river tile, and a house whose tile becomes a river or
 lake tile is destroyed ([people and houses](people-and-houses.md#steppeopleworld-rng-in-order)).
 
@@ -49,15 +49,15 @@ drowns (`walkerDied`, cause `drown`). A stranded walker no longer stays on the w
 
 `WorldEcology.bridges` ([`types.ts`](../../src/sim/types.ts#L122)) is a `Uint8Array` per tile: 0 = none, 1 = east-west crossing
 (along X), 2 = north-south crossing (along Z). [`createEmptyEcology`](../../src/sim/hydrology.ts#L39) allocates it, so every
-game world has it. Hand-built ecologies may omit it; [`buildBridgeSpan`](../../src/sim/hydrology.ts#L758) allocates it on first use.
+game world has it. Hand-built ecologies may omit it; [`buildBridgeSpan`](../../src/sim/hydrology.ts#L759) allocates it on first use.
 
 | Function | What it does |
 |---|---|
-| [`bridgeAxisAt`](../../src/sim/hydrology.ts#L640)`(world, tx, tz)` | 0, 1 or 2. |
-| [`isBridgeTile`](../../src/sim/hydrology.ts#L648)`(world, tx, tz)` | `bridgeAxisAt > 0`. |
-| [`canTileHoldBridge`](../../src/sim/hydrology.ts#L678)`(world, tx, tz)` | Not sea, flowing (`flow > 0`, `flowDir ≥ 0`, so not a lake) and [`tileSlope`](../../src/sim/hydrology.ts#L30) ≤ [`BRIDGE_MAX_SLOPE`](../../src/sim/hydrology.ts#L637) (1.0), so no cascades. |
-| [`findBridgeSpan`](../../src/sim/hydrology.ts#L694)`(world, bx, bz, dx, dz)` | From a dry bank tile, the river tiles a bridge would cover in an orthogonal direction, or `null`. |
-| [`buildBridgeSpan`](../../src/sim/hydrology.ts#L758)`(world, span, axis)` | Writes `axis` on every span tile, bumps `hydroVersion` and emits `riversUpdated`. It doesn't re-run routing. |
+| [`bridgeAxisAt`](../../src/sim/hydrology.ts#L641)`(world, tx, tz)` | 0, 1 or 2. |
+| [`isBridgeTile`](../../src/sim/hydrology.ts#L649)`(world, tx, tz)` | `bridgeAxisAt > 0`. |
+| [`canTileHoldBridge`](../../src/sim/hydrology.ts#L679)`(world, tx, tz)` | Not sea, flowing (`flow > 0`, `flowDir ≥ 0`, so not a lake) and [`tileSlope`](../../src/sim/hydrology.ts#L30) ≤ [`BRIDGE_MAX_SLOPE`](../../src/sim/hydrology.ts#L638) (1.0), so no cascades. |
+| [`findBridgeSpan`](../../src/sim/hydrology.ts#L695)`(world, bx, bz, dx, dz)` | From a dry bank tile, the river tiles a bridge would cover in an orthogonal direction, or `null`. |
+| [`buildBridgeSpan`](../../src/sim/hydrology.ts#L759)`(world, span, axis)` | Writes `axis` on every span tile, bumps `hydroVersion` and emits `riversUpdated`. It doesn't re-run routing. |
 
 ### Span rules (`findBridgeSpan`)
 
@@ -103,7 +103,7 @@ their counter, then the snapshot is refreshed. A sculpt or power elsewhere on th
 
 ### Validation
 
-`validateBridges` runs inside [`recomputeHydrology`](../../src/sim/hydrology.ts#L541), right after routing:
+`validateBridges` runs inside [`recomputeHydrology`](../../src/sim/hydrology.ts#L542), right after routing:
 
 1. Every bridge tile that can no longer hold a bridge (dried up, became a lake or sea, steepened past `BRIDGE_MAX_SLOPE`)
    clears its whole contiguous run along its axis.

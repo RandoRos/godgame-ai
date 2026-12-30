@@ -222,50 +222,31 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
   const budget = Math.min(AI_EDITS_PER_STEP, edits.length, Math.floor(world.mana[tribe] / SCULPT_COST));
   if (budget <= 0) return;
 
-  // Trial-hydrology guard (#86): test each selected edit (and edit #2 on top of edit #1) with `wouldFloodTiles`
-  // so no AI terrain edit can reroute a river or lake onto any of its own houses, even far downstream.
+  // Trial-hydrology guard (#86): test candidates in rank order with `wouldFloodTiles` so no AI terrain edit can
+  // reroute a river or lake onto any of its own houses, even far downstream. Cap trials per step to bound spike cost.
   const ownHouseTiles: number[] = [];
   if (world.ecology && world.ecology.springs.length > 0) {
     for (const h of world.houses) {
       if (h.tribe === tribe) ownHouseTiles.push(Math.floor(h.z) * t.size + Math.floor(h.x));
     }
   }
-  const appliedVerts: number[] = [];
-  const appliedSaved: number[] = [];
   let queued = 0;
-  try {
-    for (let k = 0; k < edits.length && queued < budget; k++) {
-      const e = edits[k]!;
-      const dir = e.kind === 'raise' ? 1 : -1;
-      tileEditFootprint(t, e.x, e.z, dir, fpScratch, fpNewHScratch);
-      if (fpScratch.length === 0) continue;
-      if (queued > 0) {
-        // Re-check propagation safety on top of the already-queued edit.
-        let hitsHouse = false;
-        for (const v of fpScratch) {
-          const vx = v % n, vz = (v - vx) / n;
-          if (houseCorner(vx, vz)) { hitsHouse = true; break; }
-        }
-        if (hitsHouse || editTouchesEnemyTerritory(world, tribe, e.x, e.z, e.kind)) continue;
-      }
-      if (ownHouseTiles.length > 0 && wouldFloodTiles(world, fpScratch, fpNewHScratch, ownHouseTiles)) continue;
-      queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
-      queued++;
-      if (queued < budget) {
-        // Temporarily apply this edit so the next edit in the same step is verified on top of it.
-        for (let j = 0; j < fpScratch.length; j++) {
-          const v = fpScratch[j]!;
-          appliedVerts.push(v);
-          appliedSaved.push(t.heights[v]!);
-          t.heights[v] = fpNewHScratch[j]!;
-        }
-      }
+  let trials = 0;
+  for (let k = 0; k < edits.length && queued < budget; k++) {
+    const e = edits[k]!;
+    if (ownHouseTiles.length > 0) {
+      if (trials >= AI_MAX_HYDRO_TRIALS) break;
+      trials++;
+      tileEditFootprint(t, e.x, e.z, e.kind === 'raise' ? 1 : -1, fpScratch, fpNewHScratch);
+      if (fpScratch.length === 0 || wouldFloodTiles(world, fpScratch, fpNewHScratch, ownHouseTiles)) continue;
     }
-  } finally {
-    for (let j = appliedVerts.length - 1; j >= 0; j--) t.heights[appliedVerts[j]!] = appliedSaved[j]!;
+    queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
+    queued++;
   }
 }
 
+/** Maximum trial hydrology checks per `flattenStep` (caps worst-case tick spike when every candidate floods). */
+const AI_MAX_HYDRO_TRIALS = 3;
 const fpScratch: number[] = [];
 const fpNewHScratch: number[] = [];
 
