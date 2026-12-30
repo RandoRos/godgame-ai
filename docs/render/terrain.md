@@ -87,7 +87,7 @@ The **grass** and **dirt** layers can come from the art texture sheets instead o
   so it reads painterly at god-game distance instead of noisy.
 - **Fallback.** A failed fetch or decode logs `[terrain] photo texture "<layer>" failed to load (...); using the procedural layer`
   and keeps the procedural bytes. Loading never rejects.
-- **Toggle.** Photo and procedural bytes are both kept in CPU memory (2 layers × 2 textures × 1 MB), so the setting swaps
+- **Toggle.** Photo and procedural bytes are both kept in CPU memory (2 layers × 2 textures × 1 MB per set, about 8 MB for both sets; GPU memory is unchanged), so the setting swaps
   live via `writeLayer`; the material rebuilds its node graph once (`setPhotoLayers`), which is a short shader-compile hitch.
 - **Anti-tiling** (`sampleAT` in terrainLook.ts, after Quilez's "texture variation"): a low-frequency noise picks one of 8
   variants per patch; each variant is rotated (golden-angle steps) and offset; the two nearest variants are blended with a
