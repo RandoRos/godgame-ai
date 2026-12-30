@@ -11,7 +11,8 @@ import { layoutSettlements } from '../src/render/props';
 import { ChunkedInstances } from '../src/render/instanceChunks';
 import { riverDetailKey, riverReach } from '../src/render/rivers';
 import { writeEcologySplat } from '../src/render/terrainMesh';
-import { createPerfProbe } from '../src/render/perfHarness';
+import { classifyPass, createPerfProbe, exclusivePassTotals, summarizePasses, PASS_KINDS } from '../src/render/perfHarness';
+import type { PassKind, PassSample } from '../src/render/perfHarness';
 import type { WebGPURenderer } from 'three/webgpu';
 
 describe('shadow cascade cache policy', () => {
@@ -271,6 +272,92 @@ describe('perf harness', () => {
     expect(r.frames).toBeGreaterThan(0);
     expect(r.calls).toBe(3);
     probe.dispose();
+  });
+
+  it('reports GPU fields as n/a when the backend has no timestamps', async () => {
+    const renderer = {
+      backend: { isWebGPUBackend: false, hasTimestamp: false },
+      info: { render: { drawCalls: 5, triangles: 7 } },
+      getPixelRatio: () => 1,
+      domElement: { width: 1, height: 1 },
+    } as unknown as WebGPURenderer;
+    const probe = createPerfProbe(renderer, new THREE.Scene(), new THREE.PerspectiveCamera());
+    const done = probe.run(3, 0, { maxMs: 1000 });
+    for (let i = 0; i < 5; i++) probe.frame(() => {}, () => {});
+    const r = await done;
+    expect(r.gpuTimer).toBe(false);
+    expect(r.gpuAvgMs).toBe('n/a');
+    expect(r.gpuP95Ms).toBe('n/a');
+    expect(r.gpuFrames).toBe(0);
+    expect(r.passes.frame).toEqual({ gpuMs: 'n/a', calls: 5, triangles: 7 });
+    expect(r).not.toHaveProperty('sync');
+    probe.dispose();
+  });
+
+  it('classifies renders by scene and target names', () => {
+    expect(classifyPass('Shadow Map / ID 7', 'Shadow / Map', true)).toBe('shadows');
+    expect(classifyPass('', 'Ocean / Reflection', true)).toBe('reflection');
+    expect(classifyPass('AO', 'GTAO / AO', false)).toBe('gtao');
+    expect(classifyPass('Bloom / Blur / Mip 2 / Vertical', '', false)).toBe('bloom');
+    expect(classifyPass('TRAA', 'TRAA / Resolve', false)).toBe('traa');
+    expect(classifyPass('Render Pipeline', '', false)).toBe('output');
+    expect(classifyPass('', 'output', true)).toBe('scene');
+    expect(classifyPass('', '', false)).toBe('other');
+  });
+
+  const sample = (kind: PassKind, parent: number, gpuMs: number | null, calls: number, extra: Partial<PassSample> = {}): PassSample =>
+    ({ kind, parent, gpuMs, calls, triangles: calls * 10, ...extra });
+
+  it('subtracts nested renders from their parent without timestamps (durations only)', () => {
+    const t = exclusivePassTotals([
+      sample('output', -1, 10, 20),
+      sample('scene', 0, 6, 15),
+      sample('shadows', 1, 2, 4),
+      sample('bloom', 0, 1.5, 2),
+      sample('bloom', 0, 0.5, 2),
+    ]);
+    expect(t.gpu).not.toBeNull();
+    expect(t.gpu!.output).toBeCloseTo(2);
+    expect(t.gpu!.scene).toBeCloseTo(4);
+    expect(t.gpu!.shadows).toBeCloseTo(2);
+    expect(t.gpu!.bloom).toBeCloseTo(2);
+    expect(t.calls).toMatchObject({ output: 1, scene: 11, shadows: 4, bloom: 4 });
+    expect(t.triangles.scene).toBe(110);
+  });
+
+  it('attributes time along the GPU timeline when timestamps exist (early pass begin times)', () => {
+    // Every pass reports a begin time of 0 (tile-based GPUs timestamp the begin before the pass runs).
+    const t = exclusivePassTotals([
+      sample('reflection', -1, 1, 6, { start: 0, end: 1 }),
+      sample('output', -1, 9, 3, { start: 0, end: 9 }),
+      sample('scene', 1, 5, 1, { start: 0, end: 5 }),
+      sample('gtao', 1, 6, 1, { start: 0, end: 6 }),
+      sample('bloom', 1, 8, 1, { start: 0, end: 8 }),
+    ]);
+    expect(t.gpu).toMatchObject({ reflection: 1, scene: 4, gtao: 1, bloom: 2, output: 1 });
+    // Idle GPU time before a pass starts is not counted.
+    const gap = exclusivePassTotals([sample('scene', -1, 1, 1, { start: 0, end: 1 }), sample('traa', -1, 1, 1, { start: 3, end: 4 })]);
+    expect(gap.gpu).toMatchObject({ scene: 1, traa: 1 });
+  });
+
+  it('marks a frame untimed when any timer failed', () => {
+    expect(exclusivePassTotals([sample('scene', -1, 1, 1), sample('bloom', -1, null, 1)]).gpu).toBeNull();
+  });
+
+  it('summarizes per-pass GPU ms and lists only passes that ran', () => {
+    const zero = Object.fromEntries(PASS_KINDS.map((k) => [k, 0])) as Record<PassKind, number>;
+    const f1 = { ...zero, scene: 4, bloom: 1 };
+    const f2 = { ...zero, scene: 6, bloom: 1 };
+    const counts = { calls: { ...zero, scene: 200, bloom: 12 }, triangles: { ...zero, scene: 1e6, bloom: 12 } };
+    const s = summarizePasses([f1, f2], counts, { calls: 212, triangles: 1e6 + 12 }, true);
+    expect(s.gpuAvgMs).toBe(6);
+    expect(s.gpuP95Ms).toBe(7);
+    expect(Object.keys(s.passes)).toEqual(['frame', 'scene', 'bloom']);
+    expect(s.passes.scene).toEqual({ gpuMs: 5, calls: 200, triangles: 1e6 });
+    expect(s.passes.frame.gpuMs).toBe(6);
+    const untimed = summarizePasses([], counts, { calls: 212, triangles: 1 }, false);
+    expect(untimed.gpuAvgMs).toBe('n/a');
+    expect(untimed.passes.scene.gpuMs).toBe('n/a');
   });
 });
 
