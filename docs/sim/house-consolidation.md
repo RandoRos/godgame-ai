@@ -6,7 +6,7 @@ growing a castle.
 
 ## When it runs
 
-In [`stepPeople`](../../src/sim/people.ts#L1186), after raids and before the house update, on ticks where `tick > 0`,
+In [`stepPeople`](../../src/sim/people.ts#L1204), after raids and before the house update, on ticks where `tick > 0`,
 `tick % houseMergePeriodTicks === 0` ([`houseMergePeriodTicks`](../../src/sim/pacing.ts#L116) = 300, every 30 s) and there are
 at least two houses. It applies to both tribes.
 

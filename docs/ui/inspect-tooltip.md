@@ -21,7 +21,7 @@ element shows a short red warning when the hovered tile can't be sculpted.
 [`inspectTile`](../../src/ui/inspectLogic.ts#L60)`(world, tx, tz)` returns a [`TileInspect`](../../src/ui/inspectLogic.ts#L46), checking in order:
 
 1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L10), built from the sim's read-only
-   [`houseUpgradeInfo`](../../src/sim/people.ts#L403).
+   [`houseUpgradeInfo`](../../src/sim/people.ts#L421).
 2. Otherwise the walker with the highest fighting strength (people + veteran bonus) on the tile →
    [`WalkerInspect`](../../src/ui/inspectLogic.ts#L27) (`strength` = people, `veteran` = [combat-only bonus](../sim/veterans-and-soldiers.md#veteran-bonus), `raider`, `soldier`).
 3. Otherwise a bridge → [`BridgeInspect`](../../src/ui/inspectLogic.ts#L39) (tile and axis).

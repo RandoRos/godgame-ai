@@ -23,13 +23,14 @@ Every event has `tick`.
 | `stanceChanged` | `tribe, stance` | actions | worldView (banner colour), alerts (rival attack) |
 | `bannerPlaced` | `tribe, x, z` | actions | worldView (banner, bounce, effects), alerts (rival war banner) |
 | `bannerCleared` | `tribe` | actions, people (banner on water) | worldView |
-| `houseBuilt` / `houseUpgraded` / `houseDowngraded` | `id, tribe, x, z, level` or `from, to` | people | worldView (house layout) |
+| `houseBuilt` / `houseUpgraded` / `houseDowngraded` | `id, tribe, x, z, level` or `from, to` | people (`houseDowngraded` also from Earthquake casualties) | worldView (house layout) |
 | `houseDestroyed` | `id, tribe, x, z, level` | people (tile no longer flat, or flooded by a river or lake; a house absorbed by [consolidation](house-consolidation.md)) | worldView, effects |
-| `houseDamaged` | `id, tribe, x, z, remainingPop` | raids | effects, alerts (player house) |
+| `houseDamaged` | `id, tribe, x, z, remainingPop` | raids, Earthquake casualties | effects, alerts (player house; a quake hit also reads "under attack" at this commit) |
 | `houseCaptured` | `id, fromTribe, toTribe, x, z, level` | raids | worldView, effects, alerts |
 | `walkerSpawned` | `id, tribe, x, z, strength, reason` | people (`release`; `evict` for destroyed houses and consolidation overflow) | (none in render at this commit) |
 | `walkerMerged` | `survivorId, absorbedId, tribe, x, z, strength` | merge pass | (none) |
-| `walkerDied` | `id, tribe, x, z, cause` | people | effects (colour by cause) |
+| `walkerDied` | `id, tribe, x, z, cause` (`drown`, `swamp`, `combat`, `quake`) | people, Earthquake casualties | effects (colour by cause; `quake` has no colour of its own yet) |
+| `disasterCasualties` | `cause` (`quake`), `x, z, killed: [player, rival]` | [`applyDisasterCasualties`](../../src/sim/disasters.ts#L35), once per quake that killed anyone | (none yet) |
 | `combatHit` | `attackerId, defenderId, attackerTribe, x, z, damage, highGround` | combat, raids | effects (gold sparks on high ground) |
 | `swampCreated` / `swampConsumed` | `tribe, x, z` (+ `reason`) | powers, people | worldView (swamp mesh) |
 | `riversUpdated` | | hydrology (recompute after edits and powers; a finished settler bridge) | (render watches `ecology.hydroVersion` instead) |
