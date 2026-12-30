@@ -468,26 +468,81 @@ function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boo
 const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const targetScratch = new Int32Array(2);
 
-/** Per-ecology bank construction progress toward settler-built bridges (reset on hydrology rebuilds). */
+/**
+ * Per-ecology bank construction progress toward settler-built bridges. When hydrology is recomputed, progress is
+ * kept on sites whose surroundings (river flow, flow direction, bridges and terrain within BRIDGE_SITE_RADIUS) are
+ * unchanged and reset elsewhere (#62), so an edit far away doesn't wipe every bridge in progress.
+ */
 interface BridgeWorkStore {
   hydroVersion: number;
   work: Uint8Array;
+  /** Snapshots taken at the last check, compared per site on the next hydroVersion change. */
+  flow: Float32Array;
+  flowDir: Int8Array;
+  bridges: Uint8Array;
+  heights: Float32Array;
 }
 const bridgeWorkMap = new WeakMap<NonNullable<WorldState['ecology']>, BridgeWorkStore>();
+/** Chebyshev radius around a bank tile that covers every span findBridgeSpan can choose from it, plus its far bank. */
+const BRIDGE_SITE_RADIUS = PACING.bridgeMaxSpan + 1;
+
+function snapshotBridgeSites(world: WorldState, store: BridgeWorkStore): void {
+  const eco = world.ecology!;
+  store.flow.set(eco.flow);
+  store.flowDir.set(eco.flowDir);
+  if (eco.bridges && eco.bridges.length === store.bridges.length) store.bridges.set(eco.bridges);
+  else store.bridges.fill(0);
+  store.heights.set(world.terrain.heights);
+}
+
+/** True when the river, bridges or terrain around bank tile (bx, bz) differ from the store's snapshot. */
+function bridgeSiteChanged(world: WorldState, store: BridgeWorkStore, bx: number, bz: number): boolean {
+  const eco = world.ecology!;
+  const size = eco.size, n = size + 1, r = BRIDGE_SITE_RADIUS;
+  const bridges = eco.bridges && eco.bridges.length === store.bridges.length ? eco.bridges : null;
+  const heights = world.terrain.heights;
+  for (let z = Math.max(0, bz - r); z <= Math.min(size - 1, bz + r); z++)
+    for (let x = Math.max(0, bx - r); x <= Math.min(size - 1, bx + r); x++) {
+      const t = z * size + x;
+      if (eco.flow[t] !== store.flow[t] || eco.flowDir[t] !== store.flowDir[t]) return true;
+      if ((bridges ? bridges[t]! : 0) !== store.bridges[t]) return true;
+    }
+  for (let z = Math.max(0, bz - r); z <= Math.min(size, bz + r + 1); z++)
+    for (let x = Math.max(0, bx - r); x <= Math.min(size, bx + r + 1); x++)
+      if (heights[z * n + x] !== store.heights[z * n + x]) return true;
+  return false;
+}
 
 function getBridgeWork(world: WorldState): Uint8Array | null {
   const eco = world.ecology;
   if (!eco) return null;
   let store = bridgeWorkMap.get(eco);
   const tiles = eco.size * eco.size;
-  if (!store || store.work.length !== tiles) {
-    store = { hydroVersion: eco.hydroVersion, work: new Uint8Array(tiles) };
+  if (!store || store.work.length !== tiles || store.heights.length !== world.terrain.heights.length) {
+    store = {
+      hydroVersion: eco.hydroVersion, work: new Uint8Array(tiles), flow: new Float32Array(tiles),
+      flowDir: new Int8Array(tiles), bridges: new Uint8Array(tiles), heights: new Float32Array(world.terrain.heights.length),
+    };
+    snapshotBridgeSites(world, store);
     bridgeWorkMap.set(eco, store);
   } else if (store.hydroVersion !== eco.hydroVersion) {
     store.hydroVersion = eco.hydroVersion;
-    store.work.fill(0);
+    const work = store.work;
+    for (let t = 0; t < tiles; t++) {
+      if (work[t] === 0) continue;
+      const x = t % eco.size;
+      if (bridgeSiteChanged(world, store, x, (t - x) / eco.size)) work[t] = 0;
+    }
+    snapshotBridgeSites(world, store);
   }
   return store.work;
+}
+
+/** Bridge construction progress in [0, 1] worked from bank tile (tx, tz); 0 without ecology or work. */
+export function bridgeProgress(world: WorldState, tx: number, tz: number): number {
+  const work = getBridgeWork(world);
+  if (!work || !inBounds(world, tx, tz)) return 0;
+  return Math.min(1, work[tz * world.terrain.size + tx]! / PACING.bridgeBuildEffort);
 }
 
 /**
