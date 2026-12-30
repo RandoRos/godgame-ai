@@ -49,20 +49,31 @@ grace periods as well as the attack grace.
    multiples of `2 × AI_PERIOD`, so it saves up for powers. Otherwise it picks one of its houses or walkers with the rng.
    Around it (radius 1, or radius 2 for a cottage-or-better house after `aiBigYardAfterTick` = 8 min) it computes a target
    height: the house tile's height, or for a walker the rounded average of nearby vertices (at least `WATER_LEVEL + 1`). It
-   lists tile edits that move corners toward the target, skips any that would move a corner of a house tile or that lie on
-   [enemy territory](sculpt-cost-and-territory.md), sorts by deviation (largest first), and queues the first
-   `min(AI_EDITS_PER_STEP, floor(mana / SCULPT_COST))`. Each edit pays `SCULPT_COST` when it applies, like the player's.
+   lists tile edits that move corners toward the target and drops unsafe ones (see [flattening safety](#flattening-safety)),
+   sorts by deviation (largest first), and queues the first `min(AI_EDITS_PER_STEP, floor(mana / SCULPT_COST))`. Each edit
+   pays `SCULPT_COST` when it applies, like the player's.
 2. **Stance** (attack waves, see below).
 3. **Power** (only when `allowPower`): with chance `AI_POWER_CHANCE`, cast the first power in `AI_POWERS` it can afford
    with `AI_MANA_SPARE_FACTOR` × cost (Earthquake skipped while `allowEarthquake` is false), aimed at the player's densest spot.
 
-Known problems with flattening:
+### Flattening safety
 
-- It checks territory only for the edited tile, so the step rule can still move corners inside the player's territory
-  ([#57](https://github.com/RandoRos/godgame-ai/issues/57)).
-- It doesn't check rivers. Edits next to a river can reroute water onto the rival's own house tiles, which destroys them
-  (`removeInvalidHouses`); on the default seeds this costs the rival houses from the first minutes on
-  ([#61](https://github.com/RandoRos/godgame-ai/issues/61)).
+`flattenStep` drops a candidate edit when any of these holds:
+
+- One of the clicked tile's own moved corners is a house corner.
+- The edit is on or reaches [enemy territory](sculpt-cost-and-territory.md#propagation-and-territory): `isEnemyTerritory`
+  for the tile, or [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L55), which counts corners moved by propagation
+  (fixed in #80, [#57](https://github.com/RandoRos/godgame-ai/issues/57)).
+- [`riskyEdit`](../../src/sim/ai.ts#L236) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
+  It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L118) and refuses the edit when a moved vertex is a corner of any
+  house tile (either tribe), or when the edit reshapes a river or its banks (some tile within 1 of a tile touching a moved
+  vertex has `ecology.flow > 0`) while one of the rival's own houses lies within
+  [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) (4, Chebyshev) of the edited area. It only looks at the
+  footprint; it doesn't run hydrology.
+
+**Remaining problem (#86).** The guard is local. An AI edit more than 4 tiles from its houses can still reroute a whole
+river through them: on seed (10,3) an edit at (21,19) at 17.8 min washes away rival houses 9+ tiles away, and a larger
+`aiRiverGuardRadius` doesn't help. See [#86](https://github.com/RandoRos/godgame-ai/issues/86).
 
 ## Grace period and provocation
 
@@ -111,4 +122,11 @@ dominance, which lengthens the next wave and shortens the cooldown) and late-gam
 | Power use | `aiPowerGraceTicks`, `aiEarthquakeGraceTicks`, `aiPowerPeriodTicks`, `aiPowerChance`, `aiManaSpareFactor`, `AI_POWERS`. |
 | Bigger AI towns earlier | `aiBigYardAfterTick`. |
 
-Tests: `tests/ai.test.ts`, `tests/aiPacing.test.ts` (grace, provocation, waves, the default game where the rival beats a passive player within 45 min), `tests/combat.test.ts`, `tests/pacing.test.ts` (rival AI pacing).
+Tests: `tests/ai.test.ts`, `tests/aiPacing.test.ts` (grace, provocation, waves, the default game where the rival beats a passive player within 45 min), `tests/combat.test.ts`, `tests/pacing.test.ts` (rival AI pacing),
+`tests/aiRivers.test.ts` (seeds (1,1) and (7,11): no rival house washed away in 20 min, #61), `tests/territory.test.ts`
+(the AI never moves a corner of player territory, #57).
+
+Balance runs: `tests/balance.test.ts` plays a passive player on 6 seeds (`BALANCE_SEEDS` in `tests/helpers/balanceRun.ts`)
+for 30 game minutes each, or 60 with `BALANCE_LONG=1`, and checks for capture ping-pong, trapped walkers and unprovoked
+early waves, plus determinism. `BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts` prints the passive-player
+table (the number is game minutes).

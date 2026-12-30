@@ -20,7 +20,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Mana income | [`manaPerPop`](../src/sim/pacing.ts#L144), [`manaPerWalker`](../src/sim/pacing.ts#L146) | 0.00065, 0.0001 per tick | Income per housed person / walker strength (10 housed people = 0.065 mana/s). | Pacing test windows for Swamp/Earthquake/Flood. |
 | Starting mana | [`startMana`](../src/sim/pacing.ts#L132) | 5 | Mana per tribe at the start. | Enough for 5 edits. |
 | Sculpt cost | [`sculptCost`](../src/sim/pacing.ts#L134) | 1 mana per edit | Charged when a raise/lower moves a corner. | The power bar pill and inspect warning read `SCULPT_COST`. See [sculpt cost](sim/sculpt-cost-and-territory.md). |
-| Enemy territory | [`enemyHouseProtectRadius`](../src/sim/pacing.ts#L136), [`territoryRadius`](../src/sim/pacing.ts#L138) | 2, 4 tiles (Chebyshev) | No edits near enemy houses (4 unless your house is strictly closer, 2 always). | Only the clicked tile is checked ([#57](https://github.com/RandoRos/godgame-ai/issues/57)). |
+| Enemy territory | [`enemyHouseProtectRadius`](../src/sim/pacing.ts#L136), [`territoryRadius`](../src/sim/pacing.ts#L138) | 2, 4 tiles (Chebyshev) | No edits near enemy houses (4 unless your house is strictly closer, 2 always). | Checks every corner the edit moves, including step-rule propagation (`editTouchesEnemyTerritory`, fixed in #80). |
 | Mana cap | [`maxMana`](../src/sim/pacing.ts#L148) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
 
 ## Powers
@@ -47,6 +47,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L79), [`raidLevelDefence`](../src/sim/pacing.ts#L81), [`captureMinStrength`](../src/sim/pacing.ts#L86) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. Keep `captureMinStrength` above `maxStrength` (8). |
 | Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
 | Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
+| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L181) | 4 tiles (Chebyshev) | The AI doesn't reshape a river or its banks with one of its houses this close (`riskyEdit`). Far-away reroutes are still possible ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
 | Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L183) | 8 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L24) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
@@ -56,7 +57,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 |---|---|---|---|
 | Defend area | [`defendAggroRadius`](../src/sim/pacing.ts#L51), [`defendLeashRadius`](../src/sim/pacing.ts#L53) | 8, 10 tiles | Intercept range around each defender, and the leash around the Defend banner. |
 | Recall | [`recallDurationTicks`](../src/sim/pacing.ts#L55), [`recallHomeRadius`](../src/sim/pacing.ts#L57) | 450 (45 s), 5 tiles | How long and from how far walkers march home after Recall. |
-| Expand | [`expandSettleRadius`](../src/sim/pacing.ts#L59), [`expandMinPioneers`](../src/sim/pacing.ts#L61), [`expandMaxPioneers`](../src/sim/pacing.ts#L63) | 4 tiles, 3, 4 | Where pioneers start settling, and pioneer counts ([#63](https://github.com/RandoRos/godgame-ai/issues/63)). |
+| Expand | [`expandSettleRadius`](../src/sim/pacing.ts#L59), [`expandMinPioneers`](../src/sim/pacing.ts#L61), [`expandMaxPioneers`](../src/sim/pacing.ts#L63) | 4 tiles, 3, 4 | Where pioneers start settling, the walker count below which everyone goes, and the cap on flagged pioneers. |
 
 See [orders](sim/orders.md).
 
@@ -66,7 +67,8 @@ See [orders](sim/orders.md).
 |---|---|---|---|
 | Which water blocks walkers | [`riverBlockFlow`](../src/sim/pacing.ts#L152) | 1.5 flow | Flowing water at or above it blocks unless bridged; lakes always block. A single mountain stream (flow 1) is a ford. |
 | Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L154), [`bridgeMinSpacing`](../src/sim/pacing.ts#L156) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
-| Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L158) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets on any hydrology change ([#62](https://github.com/RandoRos/godgame-ai/issues/62)). |
+| Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L158) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
+| Stranded walkers | [`strandedRescueRadius`](../src/sim/pacing.ts#L28) | 3 tiles (Chebyshev) | A walker left on a lake or deep river moves to dry land this close, or drowns. |
 | Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L583) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
 
 See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
@@ -80,7 +82,7 @@ See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 | Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L95), [`yardFromLevel`](../src/sim/pacing.ts#L101), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L24) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
 | Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L120) | 50 (5 s) | Grace before a house loses a level after its land changes. |
 | Consolidation | [`houseMergePeriodTicks`](../src/sim/pacing.ts#L116), [`houseMergeBuildBonus`](../src/sim/pacing.ts#L118) | 300 (30 s), 100 | How often cottages/manors absorb a crowding friendly house, and the build bonus per absorb ([consolidation](sim/house-consolidation.md)). |
-| Veteran strength | [`houseVeteranTicks`](../src/sim/pacing.ts#L126), [`houseMaxBonus`](../src/sim/pacing.ts#L128), [`maxStrength`](../src/sim/pacing.ts#L21) | 1200 (2 min), `[0, 1, 2, 3, 4, 5]`, 8 | +1 walker/garrison strength per 2 min standing, capped by tier ([veterans](sim/veterans-and-soldiers.md)). | The bonus adds people ([#58](https://github.com/RandoRos/godgame-ai/issues/58)). |
+| Veteran strength | [`houseVeteranTicks`](../src/sim/pacing.ts#L126), [`houseMaxBonus`](../src/sim/pacing.ts#L128), [`maxStrength`](../src/sim/pacing.ts#L21) | 1200 (2 min), `[0, 1, 2, 3, 4, 5]`, 8 | +1 combat-only walker/garrison strength per 2 min standing, capped by tier; adds no people ([veterans](sim/veterans-and-soldiers.md)). |
 | Names | [`HOUSE_LEVEL_NAMES`](../src/ui/debugPanelLogic.ts#L12) | Tent..Castle | Debug panel labels. |
 | Model size per tier | [`TIER_SCALE`](../src/render/models.ts#L25) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Render only. |
 
