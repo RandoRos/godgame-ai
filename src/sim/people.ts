@@ -117,6 +117,14 @@ function stanceOf(world: WorldState, w: Walker): TribeStance {
 }
 
 /**
+ * True when `w` may start fights and raid houses (#56): it acts on an Attack order (a raider, for a partial-wave
+ * tribe) or a Defend order. Settlers never start fights; they only fight back when a hostile walker is next to them.
+ */
+function isHostile(world: WorldState, w: Walker): boolean {
+  return stanceOf(world, w) !== 'settle';
+}
+
+/**
  * Under an Attack order, a partial-wave tribe drafts a fixed budget per wave: musterShare of its people (taken
  * when the first raiders are drafted) and at most aiWaveMaxRaiders walkers, counted over the whole wave.
  * Walkers already out are called up first (array order); houses muster the rest. Fallen raiders are not
@@ -677,6 +685,24 @@ function homeHub(world: WorldState, tribe: TribeId, tx: number, tz: number): [nu
   return hxBest >= 0 ? [hxBest, hzBest] : null;
 }
 
+/** Rally point of a Defend ('gather') order: the tribe's banner, else its home hub nearest (tx, tz); null if none. */
+function defendAnchor(world: WorldState, tribe: TribeId, tx: number, tz: number): [number, number] | null {
+  const banner = world.banners[tribe];
+  return banner ? [banner.x, banner.z] : homeHub(world, tribe, tx, tz);
+}
+
+/**
+ * True when an enemy walker that may start fights (`isHostile`) stands on or orthogonally next to (tx, tz).
+ * Settlers use it to stand and fight back instead of wandering off or settling mid-fight (#56).
+ */
+function hostileEnemyAdjacent(world: WorldState, tribe: TribeId, tx: number, tz: number): boolean {
+  for (const o of world.walkers) {
+    if (o.tribe === tribe || o.strength <= 0) continue;
+    if (Math.abs(Math.floor(o.x) - tx) + Math.abs(Math.floor(o.z) - tz) <= 1 && isHostile(world, o)) return true;
+  }
+  return false;
+}
+
 /** True when tile (tx, tz) is within `radius` Manhattan tiles of any house belonging to `tribe`. */
 function nearOwnHouse(world: WorldState, tribe: TribeId, tx: number, tz: number, radius: number): boolean {
   for (const h of world.houses) {
@@ -716,10 +742,8 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
   const stance = stanceOf(world, w);
   const banner = world.banners[w.tribe];
   if (stance === 'settle') {
-    // Local auto-engage (#48): settlers spotting nearby enemies or enemy houses engage instead of ignoring them.
-    const ed = findNearbyEnemy(world, w.tribe, tx, tz, PACING.settleAggroRadius);
-    if (ed <= 1) return -1;
-    if (ed <= PACING.settleAggroRadius) return 2.8;
+    // Settlers don't seek fights (#56), but hold their ground to fight back when a hostile walker is next to them.
+    if (hostileEnemyAdjacent(world, w.tribe, tx, tz)) return -1;
     // Recall Home: call distant settlers/troops back to their home village without settling mid-map.
     if (isRecallingHome(world, w, tx, tz)) {
       const home = homeHub(world, w.tribe, tx, tz);
@@ -740,13 +764,8 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
   if (stance === 'gather') {
     // Defend stance (#48): rally & merge at the banner (or strongest house), and sally out to intercept
     // enemies threatening the defended area within defendAggroRadius / defendLeashRadius.
-    let gx = -1, gz = -1;
-    if (banner) {
-      gx = banner.x; gz = banner.z;
-    } else {
-      const home = homeHub(world, w.tribe, tx, tz);
-      if (home) { gx = home[0]; gz = home[1]; }
-    }
+    const anchor = defendAnchor(world, w.tribe, tx, tz);
+    const gx = anchor ? anchor[0] : -1, gz = anchor ? anchor[1] : -1;
     const ed = findNearbyEnemy(
       world, w.tribe, tx, tz, PACING.defendAggroRadius,
       gx, gz, gx >= 0 ? PACING.defendLeashRadius : Infinity,
@@ -894,7 +913,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
     if ((stance !== 'settle' || world.banners[w.tribe] === null) && (w as WalkerState).pioneer) (w as WalkerState).pioneer = false;
-    const nearEnemy = stance === 'settle' && findNearbyEnemy(world, w.tribe, tx, tz, PACING.settleAggroRadius) <= PACING.settleAggroRadius;
+    const nearEnemy = stance === 'settle' && hostileEnemyAdjacent(world, w.tribe, tx, tz);
     const recalling = stance === 'settle' && isRecallingHome(world, w, tx, tz);
     const expBanner = stance === 'settle' && world.stances[w.tribe] === 'settle' ? world.banners[w.tribe] : null;
     const expandingAway = expBanner !== null && isExpandPioneer(world, w) &&
@@ -1062,7 +1081,8 @@ const tileIndexOf = (ix: SimIndex, w: Walker) => {
 
 /**
  * Resolve melee clashes between opposing walkers within Manhattan distance 1 (same or adjacent tile).
- * Any opposing walkers that meet fight automatically (#48) — no Attack banner required.
+ * A pair fights only when at least one side may start fights (`isHostile`: Attack or Defend order); settlers
+ * fight back when attacked but two settlers pass each other in peace (#56).
  */
 function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
@@ -1088,6 +1108,7 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
       if (b.tribe !== 1) continue;
       const bx = Math.floor(b.x), bz = Math.floor(b.z);
       if (Math.abs(ax - bx) + Math.abs(az - bz) > 1) continue;
+      if (!isHostile(world, a) && !isHostile(world, b)) continue; // settlers pass each other in peace
       fought[i] = 1;
       fought[j] = 1;
       const hA = world.terrain.heightAt(ax, az);
@@ -1116,11 +1137,11 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
   if (anyDead) compactMarked(walkers, dead);
 }
 
-/** Total strength of `tribe`'s walkers standing orthogonally adjacent to house tile (hx, hz). */
+/** Total strength of `tribe`'s walkers that may raid house tile (hx, hz) standing orthogonally next to it. */
 function siegeStrength(world: WorldState, tribe: TribeId, hx: number, hz: number): number {
   let s = 0;
   for (const w of world.walkers) {
-    if (w.tribe !== tribe || w.strength <= 0) continue;
+    if (w.tribe !== tribe || w.strength <= 0 || !mayRaid(world, w, hx, hz)) continue;
     const dx = Math.abs(Math.floor(w.x) - hx), dz = Math.abs(Math.floor(w.z) - hz);
     if (dx + dz === 1) s += w.strength;
   }
@@ -1128,9 +1149,22 @@ function siegeStrength(world: WorldState, tribe: TribeId, hx: number, hz: number
 }
 
 /**
- * Resolve raids by walkers standing orthogonally adjacent to an enemy house (#48: settlers and
- * defenders also attack adjacent enemy houses); empty houses are captured only when adjacent
- * strength meets `PACING.captureMinStrength`.
+ * True when walker `w` may raid the enemy house on tile (hx, hz) (#56): walkers under an Attack order always,
+ * Defend squads only within defendLeashRadius of their rally point (the houses they are sent to intercept).
+ * Settlers never raid.
+ */
+function mayRaid(world: WorldState, w: Walker, hx: number, hz: number): boolean {
+  const stance = stanceOf(world, w);
+  if (stance === 'attack') return true;
+  if (stance !== 'gather') return false;
+  const anchor = defendAnchor(world, w.tribe, Math.floor(w.x), Math.floor(w.z));
+  return !anchor || Math.abs(hx - anchor[0]) + Math.abs(hz - anchor[1]) <= PACING.defendLeashRadius;
+}
+
+/**
+ * Resolve raids by walkers allowed to raid (`mayRaid`: Attack orders, Defend squads near their rally point)
+ * standing orthogonally adjacent to an enemy house; empty houses are captured only when adjacent raiding
+ * strength meets `PACING.captureMinStrength`. Only captures under an Attack order count as provocation.
  */
 function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
@@ -1139,6 +1173,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
   let anyDead = false;
   for (let i = 0; i < n; i++) {
     const w = walkers[i]!;
+    if (!isHostile(world, w)) continue; // settlers never raid (#56)
     const wx = Math.floor(w.x), wz = Math.floor(w.z);
     for (let d = 0; d < DIRS.length; d++) {
       const nx = wx + DIRS[d]![0], nz = wz + DIRS[d]![1];
@@ -1147,7 +1182,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
       for (const h of world.houses) {
         if (h.tribe !== w.tribe && Math.floor(h.x) === nx && Math.floor(h.z) === nz) { target = h; break; }
       }
-      if (!target) continue;
+      if (!target || !mayRaid(world, w, nx, nz)) continue;
       const hs = state(target);
       const dh = world.terrain.heightAt(wx, wz) - world.terrain.heightAt(nx, nz);
       const attPow = combatPower(w.strength, dh);
@@ -1159,7 +1194,7 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
         hs.pop = lastStand ? 1 : Math.max(0, hs.pop - 1);
         if (hs.pop < 1) {
           const fromTribe = target.tribe;
-          noteProvocation(world, fromTribe);
+          if (stanceOf(world, w) === 'attack') noteProvocation(world, fromTribe); // settler/defender captures never provoke
           target.tribe = w.tribe;
           hs.pop = 1;
           hs.build = 0;

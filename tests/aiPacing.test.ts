@@ -218,45 +218,95 @@ describe('local auto-engage & defend stance (#48)', () => {
   /** No tile is flat on a checkerboard, so walkers wander and never settle. */
   const bumpy = () => fakeTerrain(16, (x, z) => 1 + ((x + z) & 1));
 
-  it('settlers automatically engage nearby rival walkers without an Attack banner', () => {
+  // #56 replaced the #48 settler auto-engage: settlers never start fights or raid, they only fight back.
+  it('settlers of both tribes pass each other in peace (#56)', () => {
     const w = mkWorld(bumpy());
     w.stances = ['settle', 'settle'];
-    const a = addWalker(w, 0, 6, 8, 4);
-    const b = addWalker(w, 1, 9, 8, 3); // 3 tiles apart = within settleAggroRadius
+    addWalker(w, 0, 6, 8, 4);
+    addWalker(w, 1, 7, 8, 3); // adjacent
     const rng = mulberry32(6);
     let hits = 0;
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 600; i++) {
       tickWorld(w, rng);
       for (const e of w.events) if (e.kind === 'combatHit') hits++;
       w.events.length = 0;
-      if (!w.walkers.includes(a) || !w.walkers.includes(b)) break;
     }
-    expect(hits).toBeGreaterThan(0);
-    expect(w.walkers.length).toBeLessThan(2);
+    expect(hits).toBe(0);
+    expect(w.walkers.length).toBe(2);
   });
 
-  it('settlers spotting an adjacent enemy house damage it, while capture still requires a siege', () => {
-    const w = mkWorld(flat(16));
-    w.houses.push({ id: 1, tribe: 1, x: 8.5, z: 8.5, level: 1 });
-    const lone = addWalker(w, 0, 6, 8, PACING.maxStrength); // 2 tiles away, within settleAggroRadius
-    const rng = mulberry32(5);
-    let damaged = 0;
-    for (let i = 0; i < 300; i++) {
-      lone.strength = PACING.maxStrength;
-      w.walkers = w.walkers.filter((k) => k === lone);
+  it('a settler attacked by a walker under an Attack order stands and fights back (#56)', () => {
+    const w = mkWorld(bumpy());
+    w.stances = ['attack', 'settle']; // set directly: the player attacks, the rival settles
+    const a = addWalker(w, 0, 6, 8, 3);
+    const b = addWalker(w, 1, 9, 8, 3);
+    const rng = mulberry32(6);
+    let hits = 0, returned = 0, bMovedWhileAdjacent = false;
+    for (let i = 0; i < 400 && w.walkers.includes(a) && w.walkers.includes(b); i++) {
+      const adjacent = Math.abs(Math.floor(a.x) - Math.floor(b.x)) + Math.abs(Math.floor(a.z) - Math.floor(b.z)) <= 1;
+      const bx = b.x, bz = b.z;
       tickWorld(w, rng);
-      for (const e of w.events) if (e.kind === 'houseDamaged') damaged++;
+      if (adjacent && (b.x !== bx || b.z !== bz)) bMovedWhileAdjacent = true;
+      for (const e of w.events) if (e.kind === 'combatHit') { hits++; if (e.attackerTribe === 1) returned++; }
       w.events.length = 0;
     }
-    expect(damaged).toBeGreaterThan(0);
-    expect(w.houses[0]!.tribe).toBe(1); // lone settler cannot capture below captureMinStrength
+    expect(hits).toBeGreaterThan(0);
+    expect(returned).toBeGreaterThan(0); // the settler lands blows too
+    expect(bMovedWhileAdjacent).toBe(false);
+    expect(w.walkers.length).toBe(1);
+  });
+
+  it('settlers never raid an adjacent enemy house, walkers under an Attack order do (#56)', () => {
+    const run = (stance: 'settle' | 'attack') => {
+      const w = mkWorld(flat(16));
+      w.stances = [stance, 'settle'];
+      w.houses.push({ id: 1, tribe: 1, x: 8.5, z: 8.5, level: 1 });
+      const lone = addWalker(w, 0, 7, 8, PACING.maxStrength);
+      const rng = mulberry32(5);
+      let damaged = 0;
+      for (let i = 0; i < 300; i++) {
+        lone.strength = PACING.maxStrength;
+        lone.x = 7.5; lone.z = 8.5; // pinned next to the house
+        w.walkers = w.walkers.filter((k) => k === lone);
+        w.houses = w.houses.filter((h) => h.id === 1);
+        tickWorld(w, rng);
+        for (const e of w.events) if (e.kind === 'houseDamaged' || e.kind === 'houseCaptured') damaged++;
+        w.events.length = 0;
+      }
+      return { damaged, w };
+    };
+    const peace = run('settle');
+    expect(peace.damaged).toBe(0);
+    expect(peace.w.houses[0]!.tribe).toBe(1);
+    const war = run('attack');
+    expect(war.damaged).toBeGreaterThan(0);
+    expect(war.w.houses[0]!.tribe).toBe(1); // a lone raider cannot capture below captureMinStrength
+  });
+
+  it('a capture by a Defend squad does not provoke the rival (#56)', () => {
+    const w = mkWorld(flat(24));
+    w.stances = ['gather', 'settle'];
+    w.houses.push({ id: 1, tribe: 0, x: 8.5, z: 12.5, level: 1 });
+    w.houses.push({ id: 2, tribe: 1, x: 12.5, z: 12.5, level: 1 });
+    w.houses.push({ id: 3, tribe: 1, x: 22.5, z: 22.5, level: 1 });
+    const rng = mulberry32(4);
+    for (let i = 0; i < 1500 && w.houses.find((h) => h.id === 2)!.tribe === 1; i++) {
+      w.walkers = w.walkers.filter((k) => k.tribe === 0);
+      if (w.walkers.length === 0) { addWalker(w, 0, 11, 12, 5); addWalker(w, 0, 13, 12, 5); }
+      for (const k of w.walkers) k.strength = 5;
+      w.walkers[0]!.x = 11.5; w.walkers[0]!.z = 12.5;
+      if (w.walkers[1]) { w.walkers[1].x = 13.5; w.walkers[1].z = 12.5; }
+      tickWorld(w, rng);
+    }
+    expect(w.houses.find((h) => h.id === 2)!.tribe).toBe(0);
     expect(isProvoked(w, 1)).toBe(false);
   });
 
   it('defend (gather) squads sally out to intercept approaching attackers and stay within defendLeashRadius', () => {
-    const w = mkWorld(flat(32));
+    const w = mkWorld(fakeTerrain(32, (x, z) => 1 + ((x + z) & 1)));
     w.stances = ['gather', 'settle'];
     w.banners[0] = { x: 10, z: 16 };
+    // Bumpy land so the settling foe can't found a tent and keeps wandering into the defenders' range.
     // Defender starts at the Defend banner; enemy approaches within defendAggroRadius & defendLeashRadius.
     const def = addWalker(w, 0, 10, 16, 6);
     const foe = addWalker(w, 1, 16, 16, 2); // 6 tiles east (< defendAggroRadius=8, < defendLeashRadius=10)
