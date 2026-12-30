@@ -47,9 +47,9 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L79), [`raidLevelDefence`](../src/sim/pacing.ts#L81), [`captureMinStrength`](../src/sim/pacing.ts#L86) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. Keep `captureMinStrength` above `maxStrength` (8). |
 | Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
 | Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
-| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L181) | 4 tiles (Chebyshev) | The AI doesn't reshape a river or its banks with one of its houses this close (`riskyEdit`). Far-away reroutes are still possible ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
+| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L181) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L503) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
 | Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L183) | 8 min | From then on it flattens 5×5 yards around cottages. |
-| Which powers | [`AI_POWERS`](../src/sim/ai.ts#L24) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
+| Which powers | [`AI_POWERS`](../src/sim/ai.ts#L25) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
 ## Orders and auto-engage
 
@@ -69,7 +69,7 @@ See [orders](sim/orders.md).
 | Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L154), [`bridgeMinSpacing`](../src/sim/pacing.ts#L156) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
 | Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L158) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
 | Stranded walkers | [`strandedRescueRadius`](../src/sim/pacing.ts#L28) | 3 tiles (Chebyshev) | A walker left on a lake or deep river moves to dry land this close, or drowns. |
-| Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L583) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
+| Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L637) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
 
 See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 
@@ -106,19 +106,19 @@ See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 | Woodland threshold | [`FOREST_THRESHOLD`](../src/sim/ecology.ts#L17) | 95 / 255 | Density for the timber bonus. |
 | Ecology publish cadence | [`ECO_PUBLISH_PERIOD`](../src/sim/ecology.ts#L26) | 60 ticks (6 s) | How often visible forest/road changes bump `ecoVersion` (at most 100 bumps per 10-minute game). Lower = forest and roads show up sooner in the renderer, more vegetation re-scatters. Keep it a multiple of `ECO_PERIOD`; the check runs inside `stepEcology`. Terrain-edit forest clearing ignores it. Render only: sim results don't depend on it. See [ecology](sim/ecology.md#publishing-cadence). |
 | Timber bonus | [`timberMultiplier`](../src/sim/ecology.ts#L182) | up to +20% with ≥ 5 woodland tiles within 3 | Upgrade speed. |
-| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L565) | 0.85×..1.35× | Growth speed from soil moisture. |
+| Fertility | [`fertilityMultiplier`](../src/sim/hydrology.ts#L619) | 0.85×..1.35× | Growth speed from soil moisture. |
 | Springs | [`seedSprings`](../src/sim/hydrology.ts#L129) | great springs + lake springs + 1..4 streams (1 on 64 with 2 great rivers), avg height ≥ 3 | Number and spacing of streams. |
 | Great river size | [`GREAT_RIVER_DISCHARGE`](../src/sim/hydrology.ts#L59) | 6 | Flow of each great river; `riverWidth(6)` = 3.1 tiles, and the wet footprint covers sloped banks from flow 4. |
 | Flow → width | [`riverWidth`](../src/sim/hydrology.ts#L76) | `0.6 + 0.5 × (flow − 1)`, 0.6..4 tiles | Channel width renderers draw; also sets the wet footprint. |
 | Lake springs | [`LAKE_SPRING_DISCHARGE`](../src/sim/hydrology.ts#L61) | 1.5 | Outflow stream of each off-river lake. |
 | Wetted banks | [`RIVER_BANK_TOLERANCE`](../src/sim/hydrology.ts#L63) | 0.5 levels | How far up sloped banks a wide river reaches. Higher = wider wet strips, less land. |
-| Great rivers per island | [`GREAT_RIVER_COUNT`](../src/sim/terrain.ts#L291) | 2 | 0 disables valleys. Maps under [`GREAT_RIVER_MIN_SIZE`](../src/sim/terrain.ts#L289) (48) get none. |
-| Valley depth | [`RIVER_VALLEY_DEPTH`](../src/sim/terrain.ts#L310) | 1 level | Deeper = more dramatic valleys and fewer flat tiles (2 cost about another 10% of flat land and stalled villages in tests). |
-| Valley floor width | [`RIVER_FLOOR_HALF_WIDTH`](../src/sim/terrain.ts#L306) | 2.2 tiles | Flat, buildable floodplain each side of the channel. |
-| Bank steepness | [`RIVER_BANK_RUN`](../src/sim/terrain.ts#L308) | 1.2 tiles per level | Higher = gentler, wider banks. |
-| Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L312), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L314) | 2.6, 13 tiles | Sideways swing and bend spacing. |
-| Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L316), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L318) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
-| Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L320), [`RIVER_LAKE`](../src/sim/terrain.ts#L322), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L324)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L325) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
+| Great rivers per island | [`GREAT_RIVER_COUNT`](../src/sim/terrain.ts#L303) | 2 | 0 disables valleys. Maps under [`GREAT_RIVER_MIN_SIZE`](../src/sim/terrain.ts#L301) (48) get none. |
+| Valley depth | [`RIVER_VALLEY_DEPTH`](../src/sim/terrain.ts#L322) | 1 level | Deeper = more dramatic valleys and fewer flat tiles (2 cost about another 10% of flat land and stalled villages in tests). |
+| Valley floor width | [`RIVER_FLOOR_HALF_WIDTH`](../src/sim/terrain.ts#L318) | 2.2 tiles | Flat, buildable floodplain each side of the channel. |
+| Bank steepness | [`RIVER_BANK_RUN`](../src/sim/terrain.ts#L320) | 1.2 tiles per level | Higher = gentler, wider banks. |
+| Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L324), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L326) | 2.6, 13 tiles | Sideways swing and bend spacing. |
+| Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L328), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L330) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
+| Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L332), [`RIVER_LAKE`](../src/sim/terrain.ts#L334), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L336)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L337) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
 | Start sites | [`START_MIN_FLAT`](../src/sim/world.ts#L28), [`START_SITE_RADIUS`](../src/sim/world.ts#L23) | 35 flat tiles within 4 | Higher = roomier starts but fewer candidates. The fixed-seed pacing tests are sensitive to it (30, 38, 40, 42 and 45 each failed one of them). |
 
 Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
