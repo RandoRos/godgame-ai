@@ -1,0 +1,30 @@
+# Art references
+
+Concept art and texture sheets for the look of the game. All of these are AI-generated references, not shipped assets. Visual work is tracked in [#78](https://github.com/RandoRos/godgame-ai/issues/78), and the rendering plan is in [graphics-spec.md](../render/graphics-spec.md).
+
+## Target views
+
+| File | What it shows |
+|---|---|
+| `reference-target-3.jpg` | Current main target: village close-up, lighting, terrain, water ([#78](https://github.com/RandoRos/godgame-ai/issues/78)). |
+| `reference-target-2.jpg` | Closer in-game view of an earlier target. |
+| `reference-target.jpg` | First overall target. |
+| `reference-water.jpg` | Sea, shallows and surf. |
+| `reference-fire.jpg`, `reference-fire-sequence.jpg` | Burning houses ([#77](https://github.com/RandoRos/godgame-ai/issues/77)). |
+
+## Detail sheets
+
+| File | Topic | Callouts |
+|---|---|---|
+| `reference-terrain-detail.jpg` | Terrain splatting and cliff detail | Meadow grass with tonal variation; worn dirt footpaths between buildings; contact shadows and AO under buildings; overhanging grass lip with roots on cliff tops; stratified triplanar rock with scree and boulders at the cliff base. |
+| `reference-riverbanks.jpg` | Riverbanks, water and waterfall | Recessed, depth-tinted riverbed with caustics; dark wet banks with rocks and reeds; foam rings at bridge piers; foam ribbons down the waterfall against dark wet rock; tight mist and surf at the waterfall base. |
+| `reference-architecture.jpg` | Building materials | Layered thatch with ridge binding and a stone chimney; half-timbered wattle and daub on a stone plinth; dressed mossy stone with crenellations and wooden walkways; sharpened-log palisade with a gate, walkway and stakes. |
+
+## Texture sheets
+
+These sheets are the source for terrain surface textures. The panels are not seamless and include baked lighting, so they need cropping, making tileable and de-lighting before they can be used.
+
+| File | Panels |
+|---|---|
+| `reference-grass-textures.jpg` | 01 lush meadow grass (base turf), 02 wild clover and herb meadow, 03 short terraced turf (high ground), 04 mossy forest grass (shade and undergrowth). |
+| `reference-terrain-textures.jpg` | 01 stratified cliff rock (triplanar walls), 02 worn dirt footpath, 03 village cobblestone (plazas), 04 coastal sand and pebbles (shores and riverbeds). |
