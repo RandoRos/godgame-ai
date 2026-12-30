@@ -5,12 +5,20 @@ this page covers data layout, the spatial index design and benchmarks.
 
 ## Data layout
 
-`WorldState` (`src/sim/types.ts`) is the only simulation state, and a snapshot of it is a full save:
+`WorldState` (`src/sim/types.ts`) holds the simulation state. A snapshot of it is almost a full save; the exceptions are listed
+below the list:
 
 - `terrain.heights`: a `Float32Array` of `(size+1)²` vertex heights, row-major (`z * (size+1) + x`).
 - `walkers`, `houses`, `swamps`: plain arrays of small objects (array of structs). Houses also carry
-  sim-private fields (`pop`, `build`, `decay`) that are added lazily in `people.ts`.
+  sim-private fields (`pop`, `build`, `decay`, `age`) and walkers the optional flags `raider`, `soldier`, `pioneer`,
+  all added in `people.ts`.
 - `actions`: the FIFO of player/AI intents, drained at the start of `tickWorld`.
+- `ecology`: hydrology and ecology arrays, including the settler `bridges`.
+
+State kept in per-world (or per-ecology) `WeakMap`s instead, and therefore lost by a clone or a JSON round trip: the id counter,
+the AI memory (provocation, wave timing and draft, recall window; `aiState.ts`), bridge construction progress and the per-tribe
+flow fields (`people.ts`). Of these only the flow fields are rebuilt from `WorldState`; a clone continues with a fresh AI
+memory and no bridge progress.
 
 Array order matters: walkers are processed in array order and each one draws from the seeded rng. Removals
 therefore use in-place, order-preserving compaction (`compactMarked` in `spatial.ts`) rather than swap-remove.
@@ -23,7 +31,7 @@ of `WorldState`, and it never decides anything that the world arrays don't alrea
 
 | Grid | Type | Per tile | Maintained |
 |---|---|---|---|
-| `houseCount` | `Int32Array(size²)` | houses on the tile | rebuilt by `syncIndex`, then `+1` per new house in `stepPeople` |
+| `houseCount` | `Int32Array(size²)` | houses on the tile | rebuilt by `syncIndex`, then `+1` per new house and `−1` per house absorbed by consolidation in `stepPeople` |
 | `swampCount` | `Int32Array(size²)` | swamps on the tile | rebuilt by `syncIndex`, `+1/-1` on cast / trigger |
 | `yardCover` | `Int32Array(size²)` | claimed 5x5 yards covering the tile | recomputed once per `stepPeople` |
 | `flatGen`/`flatH` | `Int32Array`/`Float32Array` | memoised `isFlat ? height : NaN` | lazily filled, invalidated per pass by a generation counter |
@@ -36,7 +44,8 @@ How the cache is kept valid:
   O(houses + swamps) and never O(tiles). Code outside the sim (render preview, tests) may therefore keep pushing
   into `world.houses` / `world.swamps` directly.
 - **Incremental inside a tick.** Within `stepPeople`, new houses and consumed swamps update the grids in place.
-  Houses are only removed in `removeInvalidHouses`, which runs a sync right after it compacts the array.
+  Houses are removed in `removeInvalidHouses`, which runs a sync right after it compacts the array, and by house
+  consolidation, which decrements the tile with `removeHouseTile`.
 - **Flatness memo.** Terrain never changes inside `stepPeople`, so each call starts a new flatness pass. Every
   `isFlat` + `heightAt` pair is then computed at most once per tile per tick.
 - **Determinism.** The index stores only counts and per-pass scratch data. Every query returns the same answer
@@ -51,11 +60,16 @@ and the walker merge (an `Int32Array` slot instead of a `Map` with string keys).
 
 The per-tick paths no longer build filtered arrays, `Set`s, `Map`s or string keys. What remains per tick is
 `removeInvalidHouses`' (usually empty) result array and a 2-element counter. Other allocations happen only when
-something does: a house is evicted, founded, or releases a walker, or the AI steps (every `PACING.aiPeriod` = 75 ticks
-at the time of writing; it was 60 when this section was measured).
+something does: a house is evicted, founded, or releases a walker, or the AI steps (every `PACING.aiPeriod`, now 50 ticks;
+it was 60 when this section was measured).
+
+Since #53 there is a new quadratic path: `findNearbyEnemy` in people.ts scans every enemy walker and house for each
+settling walker every tick, and again on each move. On one late-game state (75 houses, 158 walkers) the last 15 game
+minutes cost 239–282 µs/tick against 131–153 µs/tick before #53. The per-tribe flow-field cache also rebuilds often
+when walkers have different goals. Both are tracked in [#60](https://github.com/RandoRos/godgame-ai/issues/60).
 
 `densestSpot` (AI targeting) is still O(E²). It runs when the AI considers a power (at most once per
-`PACING.aiPowerPeriodTicks`, 3 minutes) and when the AI switches to attack or re-places its banner (~1 ms at
+`PACING.aiPowerPeriodTicks`, now 1 minute) and when the AI switches to attack or re-places its banner (~1 ms at
 800 entities), so it was left alone.
 
 ## Benchmark
@@ -73,9 +87,10 @@ perf comparison. A profile of the late game shows `houseLevelFor` (25 tile reads
 per house per tick) as the main remaining cost, followed by the flatness memo misses.
 
 A third scenario, "war game", covers ecology and combat: the default 64×64 map (terrain and world seed 1) run to
-`PACING.aiAttackGraceTicks` (20 min), then both tribes ordered to `attack`, measured over 800 ticks of fighting. The test asserts
-combat hits happen and more than 20 walkers are out, and logs the number of `ecoVersion` bumps. One run on this machine while
-writing this page: 42.9 µs/tick, up to 43 walkers, 96 combat hits, 15 `ecoVersion` bumps in 800 ticks (early game 27.1, late
+`PACING.aiAttackGraceTicks` (now 8 min; 20 min when the numbers below were taken), then both tribes ordered to `attack`, measured
+over 800 ticks of fighting. The test asserts combat hits happen and more than 20 walkers are out, and logs the number of
+`ecoVersion` bumps. The benchmark tables on this page predate #47 and #53 (water barriers, bridges, auto-engage); they were not
+re-measured for this revision. One run on this machine while writing this page: 42.9 µs/tick, up to 43 walkers, 96 combat hits, 15 `ecoVersion` bumps in 800 ticks (early game 27.1, late
 game 346.2 in the same run; these vary between runs). The late-game and war-game cases fail only above 16 000 µs/tick.
 
 Scaling, same layout and flat map, 100 ticks each:

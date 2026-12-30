@@ -7,25 +7,36 @@ and the mana orb.
 
 | Button | Id | Hotkey | Cost |
 |---|---|---|---|
-| Raise | terrain tool | `1` | |
-| Lower | terrain tool | `2` | |
+| Raise | terrain tool | `1` | `SCULPT_COST` (1) per edit |
+| Lower | terrain tool | `2` | `SCULPT_COST` (1) per edit |
 | Swamp | `swamp` | `3` | `POWER_COST.swamp` (25) |
 | Earthquake | `earthquake` | `4` | `POWER_COST.earthquake` (60) |
 | Flood | `flood` | `5` | `POWER_COST.flood` (300) |
 | Volcano, Knight, Armageddon | locked | | never selectable |
 
-Selecting a power or switching the terrain tool disarms any armed Gather/Attack order (`disarmOrder` in `main.ts`).
+No tool is selected at start: the bar starts in the neutral [inspect cursor](inspect-tooltip.md) (`terrainMode()` is `null`).
+Clicking Raise or Lower (or pressing `1`/`2`) arms it; doing it again returns to the inspect cursor
+([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L67)). `Esc` deselects both a power and a terrain tool. Selecting a power clears
+the terrain tool (firing `onMode(null)`), and selecting a terrain tool clears the power.
+
+With `terrain.cost` set (`main.ts` passes `SCULPT_COST`), Raise and Lower show a mana-drop cost pill, turn grey (`gg-poor`)
+while mana is below the cost, and their tooltip says "1 mana · not enough". The sim still decides per tile
+([sculpt cost](../sim/sculpt-cost-and-territory.md)).
+
+Arming a terrain tool disarms any armed Expand/Defend/Attack order (`onMode` → `disarmOrder` in `main.ts`, only for a non-null mode);
+arming an order calls `clearAll()`.
 
 ## API
 
-[`createPowerBar`](../../src/ui/powerBar.ts#L133)`(container, opts)` returns a [`PowerBar`](../../src/ui/powerBar.ts#L43):
+[`createPowerBar`](../../src/ui/powerBar.ts#L141)`(container, opts)` returns a [`PowerBar`](../../src/ui/powerBar.ts#L45):
 `update(world)` (affordability and mana orb from tribe 0 mana, once per frame), `selected()`, `select(id | null)`,
-`affordable(id)`, `terrainMode()`, `setTerrainMode(mode)`, `element`, `dispose()`.
+`affordable(id)`, `terrainMode()`, `setTerrainMode(mode | null)`, `affordableTerrain()`, `hasActiveTool()` (a power or a
+terrain tool is armed), `clearAll()` (deselect both), `element`, `dispose()`.
 
-Options ([`PowerBarOptions`](../../src/ui/powerBar.ts#L32)): `powers` ([`PowerDef`](../../src/ui/powerBar.ts#L7): `id, label, cost, key, description?`),
-`onSelect`, `terrain` (`raiseKey`, `lowerKey`, `onMode`), `locked` ([`LockedPowerDef`](../../src/ui/powerBar.ts#L17)), `showMana` (default true).
+Options ([`PowerBarOptions`](../../src/ui/powerBar.ts#L34)): `powers` ([`PowerDef`](../../src/ui/powerBar.ts#L7): `id, label, cost, key, description?`),
+`onSelect`, `terrain` (`raiseKey`, `lowerKey`, `cost`, `onMode`), `locked` ([`LockedPowerDef`](../../src/ui/powerBar.ts#L17)), `showMana` (default true).
 
-Keys: the terrain keys switch tools; [`matchHotkey`](../../src/ui/inputLogic.ts#L70) handles power keys and `Escape` (deselect).
+Keys: the terrain keys toggle tools; [`matchHotkey`](../../src/ui/inputLogic.ts#L76) handles power keys and `Escape` (deselect everything).
 Keys are ignored while typing in an input. The mana orb ring shows progress toward the cheapest unaffordable power
 ([`manaRing`](../../src/ui/hudLogic.ts#L22)).
 

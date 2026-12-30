@@ -75,12 +75,18 @@ rule holds. `raiseTile`/`lowerTile` are unchanged. Everything is deterministic p
    their ends are sea inlets (estuary).
 9. **River lake** ([`RIVER_LAKE`](../../src/sim/terrain.ts#L258)): on the first river with a stretch of constant floor ≥ 2
    in the middle 30..70% of its length, a bowl of radius [`LAKE_RADIUS_MIN`](../../src/sim/terrain.ts#L260)..[`LAKE_RADIUS_MAX`](../../src/sim/terrain.ts#L261)
-   (2.5..3.5): flat at the floor level at the rim, one level deeper per tile inward (never down to sea level).
-   Hydrology fills it to the floor level, so it reads as a widening of the river.
+   (2.5..3.5), carved by `carveBowl` (below). Hydrology fills it to the floor level, so it reads as a widening of the river.
 10. **Off-river lakes** ([`LAKE_COUNT`](../../src/sim/terrain.ts#L256), up to 2): bowls on ground at least level 2 that
     varies by at most 2 levels, at least radius + 5 tiles from every river and mouth, and apart from other lakes.
     Sites with fewer flat tiles under the bowl are preferred (rng breaks ties), so lakes take rolling ground rather
     than building land. Each gets a small spring in hydrology, so its outflow forms a stream.
+
+`carveBowl(cx, cz, radius, level)` (since #37): an organic basin one level deep. The effective radius varies with angle,
+`radius × (1 + e1 cos(2θ + p1) + e2 sin(3θ + p2))` with `e1` 0.2..0.34, `e2` 0.12..0.22 and phases hashed from the centre, so
+shores are elongated and wobbly. Vertices inside `0.78 ×` that radius (and the centre vertex) drop to `max(WATER_LEVEL + 1, level − 1)`;
+a shoulder out to radius + 1.1 is lowered to `level`, so no cliff stands right at the water's edge. The springhead pool (step 7)
+is separate code and still a small round pit. On the generated default map lakes can still read as near-rectangular basins
+with a cliff wall ([#64](https://github.com/RandoRos/godgame-ai/issues/64)).
 
 [`TerrainFeatures`](../../src/sim/terrain.ts#L286) records what was carved: per river the springhead tile, the
 centreline, the delta apex tile and each mouth as 8-connected tiles out to sea

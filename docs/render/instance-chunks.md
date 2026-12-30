@@ -31,7 +31,10 @@ this to re-scatter one dirty chunk at a time ([vegetation](vegetation.md#increme
 
 ## Who uses it
 
-Vegetation (one per kind), houses (10 layers), walkers (2), animals and windmill sails. Static settlement props use
-`BatchedMesh` instead ([models and props](models-and-props.md)).
+Vegetation (one per kind), houses (10 layers), walkers (3, one per variant), animals and windmill sails. Static settlement
+props use one plain `InstancedMesh` per kind instead ([models and props](models-and-props.md#settlement-props-propsts)).
+
+When a chunk grows, the replaced per-instance extra attributes (for example `aWalk`) are disposed explicitly, and `dispose()`
+frees them too (since #32); the shared wrapper geometries are kept, because other chunks' vertex arrays still use their base buffers.
 
 Tests: `tests/renderLod.test.ts`; partial rebuild in `tests/renderPerf.test.ts`.

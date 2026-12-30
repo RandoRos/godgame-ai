@@ -9,6 +9,6 @@ around a gilded crest, with hanging tribe banners showing house counts.
 | [`barFractions`](../../src/ui/hudLogic.ts#L7) | `(a, b) => [fa, fb]`: the leader fills its bar, the other is proportional. |
 | [`manaRing`](../../src/ui/hudLogic.ts#L22) | `(mana, costs) => { fraction, nextCost }`: progress toward the cheapest power not yet affordable (used by the power bar orb). |
 
-Population comes from [`tribePopulation`](../../src/sim/people.ts#L63) (house population + walker strength); mana from `world.mana`.
+Population comes from [`tribePopulation`](../../src/sim/people.ts#L75) (house population + walker strength); mana from `world.mana`.
 
 Tests: `tests/uiLogic.test.ts`.

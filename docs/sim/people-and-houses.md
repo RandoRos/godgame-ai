@@ -2,90 +2,111 @@
 
 **Purpose.** Walkers wander, settle free flat land as tents, merge, and fight. Houses grow population,
 upgrade through five tiers while the flat land around them allows it, downgrade when it doesn't, and
-release walkers when full. Combat and raids are documented in [combat, stances, banners](combat-stances-banners.md).
+release walkers when full. Related pages: [combat, stances, banners](combat-stances-banners.md),
+[orders](orders.md), [veteran houses and soldiers](veterans-and-soldiers.md), [house consolidation](house-consolidation.md),
+and [water barriers and bridges](bridges-and-pathfinding.md).
 
 ## House tiers
 
-[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L150)). Names come from
+[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L190)). Names come from
 [`HOUSE_LEVEL_NAMES`](../../src/ui/debugPanelLogic.ts#L12) in the UI.
 
-| Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L248)) | Capacity | Build time from previous | Growth per person |
+| Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L274)) | Capacity | Build time from previous | Growth per person |
 |---|---|---|---|---|---|
 | 1 | Tent | The tile itself is flat. | 3 | (founded) | 600 ticks (60 s) |
 | 2 | Hut | ≥ `hutFree3x3` (7) free tiles in the 3×3. | 5 | 450 (45 s) | 500 (50 s) |
-| 3 | Cottage | Whole 3×3 free (`cottageFree3x3` = 9). | 8 | 900 (1.5 min) | 400 (40 s) |
-| 4 | Manor | Cottage, plus ≥ `manorFree5x5` (24) free in the 5×5. | 12 | 1800 (3 min) | 320 (32 s) |
-| 5 | Castle | Whole 5×5 free (`castleFree5x5` = 25). | 18 | 2400 (4 min) | 250 (25 s) |
+| 3 | Cottage | Whole 3×3 free (`cottageFree3x3` = 9). | 8 | 850 (1 min 25 s) | 400 (40 s) |
+| 4 | Manor | Cottage, plus ≥ `manorFree5x5` (24) free in the 5×5. | 12 | 1500 (2.5 min) | 320 (32 s) |
+| 5 | Castle | Whole 5×5 free (`castleFree5x5` = 25). | 18 | 1800 (3 min) | 250 (25 s) |
 
-A neighbouring tile is "free" when it is flat at the same height as the house tile and has no swamp and no other house.
+A neighbouring tile is "free" when it is flat at the same height as the house tile and has no swamp, no river and no other
+house. A house tile that is a river or lake tile supports level 0.
 All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacing.md).
 
 ## Exports
 
 | Symbol | Signature / value | Notes |
 |---|---|---|
-| [`stepPeople`](../../src/sim/people.ts#L434) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
-| [`houseLevelFor`](../../src/sim/people.ts#L248) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
-| [`housePopulation`](../../src/sim/people.ts#L46) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
-| [`houseCapacity`](../../src/sim/people.ts#L51) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
-| [`houseBuildProgress`](../../src/sim/people.ts#L56) | `(house) => [0, 1)` | Progress toward the next level. |
-| [`tribePopulation`](../../src/sim/people.ts#L63) | `(world, tribe) => number` | House population plus walker strength. Used by the HUD and AI. |
-| [`addWalker`](../../src/sim/people.ts#L143) | `(world, tribe, tx, tz, strength = 1) => Walker` | Spawns at the tile centre. |
-| [`allocId`](../../src/sim/people.ts#L132) | `(world) => number` | Id counter kept in a `WeakMap`, seeded from existing ids. |
-| [`removeInvalidHouses`](../../src/sim/people.ts#L183) | `(world) => number[]` | Destroys houses on tiles that are no longer flat; returns their ids. |
-| [`combatPower`](../../src/sim/people.ts#L308) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
-| [`swampAt`](../../src/sim/people.ts#L156) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
-| [`MAX_STRENGTH`](../../src/sim/people.ts#L18) | 5 | `PACING.maxStrength`. |
-| [`MIN_HOUSE_SPACING`](../../src/sim/people.ts#L19) | 2 | `PACING.minHouseSpacing`. |
-| [`HOUSE_YARD_RADIUS`](../../src/sim/people.ts#L21) | 2 | Chebyshev radius of a claimed yard (5×5). |
-| [`HOUSE_EVICT_RADIUS`](../../src/sim/people.ts#L175) | 2 | Search radius for a land tile when a house is destroyed. |
+| [`stepPeople`](../../src/sim/people.ts#L873) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
+| [`houseLevelFor`](../../src/sim/people.ts#L274) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
+| [`housePopulation`](../../src/sim/people.ts#L58) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
+| [`houseCapacity`](../../src/sim/people.ts#L63) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
+| [`houseBuildProgress`](../../src/sim/people.ts#L68) | `(house) => [0, 1)` | Progress toward the next level. |
+| [`tribePopulation`](../../src/sim/people.ts#L75) | `(world, tribe) => number` | House population plus walker strength. Used by the HUD and AI. |
+| [`addWalker`](../../src/sim/people.ts#L166) | `(world, tribe, tx, tz, strength = 1) => Walker` | Spawns at the tile centre. |
+| [`allocId`](../../src/sim/people.ts#L155) | `(world) => number` | Id counter kept in a `WeakMap`, seeded from existing ids. |
+| [`houseUpgradeInfo`](../../src/sim/people.ts#L337) | `(world, house) => HouseUpgradeInfo` | Read-only snapshot for the [inspect tooltip](../ui/inspect-tooltip.md): level, supported level, population, capacity, progress, `remainingTicks`, free tiles in the 3×3/5×5 and what the next tier needs, timber and fertility multipliers, `downgrading`, veteran bonus and time to the next one. |
+| [`houseStrengthBonus`](../../src/sim/people.ts#L51) | `(house) => number` | [Veteran](veterans-and-soldiers.md) strength bonus. |
+| [`isRaider`](../../src/sim/people.ts#L96), [`isSoldier`](../../src/sim/people.ts#L101), [`isPioneer`](../../src/sim/people.ts#L106) | `(walker) => boolean` | Sim-private walker flags: drafted into a partial wave, released by a castle, sent to an Expand banner. |
+| [`removeInvalidHouses`](../../src/sim/people.ts#L206) | `(world) => number[]` | Destroys houses on tiles that are no longer flat or that carry river or lake water; returns their ids. |
+| [`combatPower`](../../src/sim/people.ts#L620) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
+| [`swampAt`](../../src/sim/people.ts#L179) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
+| [`MAX_STRENGTH`](../../src/sim/people.ts#L20) | 8 | `PACING.maxStrength`. |
+| [`MIN_HOUSE_SPACING`](../../src/sim/people.ts#L21) | 2 | `PACING.minHouseSpacing`. |
+| [`HOUSE_YARD_RADIUS`](../../src/sim/people.ts#L23) | 2 | Chebyshev radius of a claimed yard (5×5). |
+| [`HOUSE_EVICT_RADIUS`](../../src/sim/people.ts#L198) | 2 | Search radius for a land tile when a house is destroyed. |
 
-Houses carry three sim-private fields that `types.ts` does not declare ([`HouseState`](../../src/sim/people.ts#L28)):
-`pop` (fractional people), `build` (ticks of upgrade progress), `decay` (ticks on land that no longer supports the level).
-They are added lazily, so a hand-built house starts with one person.
+Houses carry four sim-private fields that `types.ts` does not declare ([`HouseState`](../../src/sim/people.ts#L30)):
+`pop` (fractional people), `build` (ticks of upgrade progress), `decay` (ticks on land that no longer supports the level)
+and `age` (ticks standing on land that supports its level, for the [veteran bonus](veterans-and-soldiers.md)).
+They are added lazily, so a hand-built house starts with one person and age 0. Walkers carry the optional flags `raider`,
+`soldier` and `pioneer` the same way.
 
 ## `stepPeople(world, rng)` in order
 
-0. **Cleanup.** [`removeInvalidHouses`](../../src/sim/people.ts#L183): houses whose tile is no longer `isFlat` are removed
-   (`houseDestroyed`). Their people come out as one walker (strength = population, 1..5) on the nearest
-   land tile without a house within 2 rings (`walkerSpawned` with reason `evict`), or die if there is none.
-   Swamps on water tiles are removed (`swampConsumed`, reason `flooded`); banners on water are cleared.
-   Then the spatial index is synced, the flatness memo starts a new pass, and yards are claimed
+0. **Cleanup.** [`removeInvalidHouses`](../../src/sim/people.ts#L206): houses whose tile is no longer `isFlat`, or is a river or
+   lake tile (`isRiverTile`, since #42), are removed (`houseDestroyed`). Their people come out as one walker
+   (strength = population + [veteran bonus](veterans-and-soldiers.md), 1..8; a soldier if the house was a castle) on the
+   nearest tile within 2 rings that is not sea, not a river tile and has no house (`walkerSpawned` with reason `evict`), or die
+   if there is none. Swamps on water tiles are removed (`swampConsumed`, reason `flooded`); banners on water are cleared.
+   Then `recruitRaiders` drafts walkers for a partial attack wave, the flatness memo starts a new pass, and yards are claimed
    (houses at `yardFromLevel` or above, or whose land supports level ≥ 4).
 1. **Walkers**, in array order:
-   - Off-grid or on a water tile: dies (`walkerDied`, cause `drown`).
+   - Off-grid or on a sea tile: dies (`walkerDied`, cause `drown`). Freshwater never drowns.
    - On an enemy swamp: the swamp is consumed and the walker dies (cause `swamp`).
-   - Stance `settle` and the tile is a valid site: with chance `settleChance` founds a tent with
-     `min(strength, 3)` people (`houseBuilt`); leftover strength keeps walking.
-     A valid site (`canSettle`) is flat, has no swamp, is not a river tile, is outside every claimed yard,
-     and has no house within Chebyshev distance 1.
-   - Otherwise it steps when `(tick + id) % movePeriod === 0` (period from `walkerMoveTicks` or `marchMoveTicks`,
-     ×0.75 on road tiles, minimum 4). The step is one of four orthogonal neighbours, chosen by `chooseStep`:
-     never water, a house, or the walker's own swamp; enemy swamps are not avoided. Each candidate gets
-     `rng() × noise` (1.5 when settling, 0.45 otherwise) plus, when settling, +2 for a flat tile, +1 for a building site,
-     +0.4 per flat neighbour, and `moisture × 0.45`; under `attack`, +0.25 for higher ground; +0.35 for a road tile;
-     plus a pull toward the stance goal. The step is recorded as foot traffic ([ecology](ecology.md)).
+   - Raider and pioneer flags clear when the tribe left `attack`, or left `settle`/removed its banner.
+   - Stance `settle`, no enemy within `settleAggroRadius`, not recalling, not an Expand pioneer more than
+     `expandSettleRadius` from the banner, and the tile is a valid site: with chance `settleChance` founds a tent with
+     `min(strength, 3)` people (`houseBuilt`); leftover strength keeps walking. Otherwise it waits on the site.
+     A valid site (`canSettle`) is flat, has no swamp, is not a river tile, is not directly in front of a bridge end, is outside
+     every claimed yard, and has no house within Chebyshev distance 1.
+   - Otherwise it acts when `(tick + id) % movePeriod === 0`. The period is `walkerMoveTicks` for a plain settler and
+     `marchMoveTicks` for everyone else (orders, auto-engage, recall, expand), ×0.75 on road tiles, minimum 4.
+     First it may spend the turn [building a bridge](bridges-and-pathfinding.md#construction-trybuildbridge). Else it steps to
+     one of four orthogonal neighbours, chosen by `chooseStep`: never sea, a house, a [blocked water](bridges-and-pathfinding.md#which-water-blocks)
+     tile, or the walker's own swamp; enemy swamps are not avoided. Each candidate gets `rng() × noise` (1.5 when settling with
+     pull < 2, 0.45 otherwise) plus, when settling, +2 for a flat tile, +1 for a building site, +0.4 per flat neighbour, and
+     `moisture × 0.45`; under `attack`, +0.25 for higher ground; +0.35 for a road tile; then either the pull toward the
+     [stance goal](orders.md) or, without a goal, +0.45 for a bridge tile. The step is recorded as foot traffic ([ecology](ecology.md)).
 2. **Merge.** Same-tribe walkers on one tile combine with chance `mergeChance` (`gatherMergeChance` under `gather`)
-   if the sum stays ≤ 5 (`walkerMerged`).
+   if the sum stays ≤ 8 (`walkerMerged`). A survivor that absorbs a soldier becomes a soldier.
 3. **Combat** every `combatPeriodTicks`, **raids** every `raidPeriodTicks` ([combat](combat-stances-banners.md)).
-4. **Houses**, for each house:
+4. **Consolidation** every `houseMergePeriodTicks` (300) ([house consolidation](house-consolidation.md)).
+5. **Houses**, for each house:
+   - `age` grows by 1 while the land supports at least the current level.
    - If the land supports a higher level, `build += timberMultiplier` (1.0..1.2) per tick; at
      `upgradeTicks[level + 1]` the house goes up one level (`houseUpgraded`).
-   - If the land supports less, `decay` counts up; at `downgradeTicks` it drops one level and loses build progress (`houseDowngraded`).
+   - If the land supports less, `decay` counts up; at `downgradeTicks` it drops one level and loses half its build progress (`houseDowngraded`).
    - People above the new capacity move out as walkers.
    - Population grows by `fertilityMultiplier / growthTicks[level]` per tick up to capacity.
-   - A full house releases a walker with `max(1, floor(capacity / 2))` people (capped at 5) unless the tribe already has
+   - A full house releases a walker with `max(1, floor(capacity / 2))` people unless the tribe already has
      `maxWalkersPerTribe` walkers out.
-   - Otherwise, under `gather`/`attack`, a house with ≥ 2 people musters `floor((pop − 1) / 2)` (min 1) fighters
+   - Otherwise, under `gather`/`attack`, a house with ≥ 2 people musters `floor((pop − 1) / 2)` (min 1) people as one fighter
      every `musterPeriodTicks`, while the tribe has fewer than `musterMaxWalkers` out and its walkers carry less than
      `musterShare[tribe]` of its people. Under `attack`, a tribe with `musterShare` below 1 (the rival) instead drafts
      against its fixed wave budget ([attack waves](combat-stances-banners.md#attack-waves-partial-musters)).
+   - Otherwise, under `settle` with a banner (Expand), a house with ≥ 3 people sends `min(2, pop − 2)` people as one pioneer
+     on the same phase, while fewer than `expandMaxPioneers` walkers count as pioneers ([orders](orders.md#expand)).
+   - Every release adds the house's veteran bonus to the walker's strength (capped at 8) and marks walkers from a castle as
+     soldiers ([veterans](veterans-and-soldiers.md); the bonus creates people, [#58](https://github.com/RandoRos/godgame-ai/issues/58)).
 
 ## How it connects
 
 - Reads [`PACING`](../../src/sim/pacing.ts#L6), the [spatial index](spatial-index.md), [`isWaterTile`](../../src/sim/terrain.ts#L68),
-  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L526)/[`isRiverTile`](../../src/sim/hydrology.ts#L537), and
-  [`timberMultiplier`](../../src/sim/ecology.ts#L178)/[`isRoadTile`](../../src/sim/ecology.ts#L168)/[`recordRoadStep`](../../src/sim/ecology.ts#L138).
+  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L565)/[`isRiverTile`](../../src/sim/hydrology.ts#L576), the bridge helpers
+  ([`isWaterBlocked`](../../src/sim/hydrology.ts#L612), [`findBridgeSpan`](../../src/sim/hydrology.ts#L640), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L704), [`bridgeAxisAt`](../../src/sim/hydrology.ts#L586)),
+  the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L33): wave draft, recall window), and
+  [`timberMultiplier`](../../src/sim/ecology.ts#L182)/[`isRoadTile`](../../src/sim/ecology.ts#L172)/[`recordRoadStep`](../../src/sim/ecology.ts#L142).
 - Emits house and walker events ([events](events.md)) that render uses to rebuild houses and spawn effects.
 
 ## What to change
@@ -97,6 +118,8 @@ They are added lazily, so a hand-built house starts with one person.
 | How fast walkers settle | `settleChance`, `walkerMoveTicks`. |
 | Walker step preferences | Score weights inside `chooseStep` (not exported; constants are inline). |
 | House spacing / yards | `minHouseSpacing`, `yardFromLevel`, `HOUSE_YARD_RADIUS`. |
+| Veteran strength | `houseVeteranTicks`, `houseMaxBonus`, `maxStrength`. |
+| Consolidation | `houseMergePeriodTicks`, `houseMergeBuildBonus`; hub levels 3..4 are literals in `stepHouseConsolidation`. |
 | Add a sixth tier | `HOUSE_LEVELS` (contract), every level-indexed `PACING` array, `levelFor`, render models (`TIER_SCALE`, house geometries) and `HOUSE_LEVEL_NAMES`. |
 
-Tests: `tests/people.test.ts`, `tests/pacing.test.ts`, `tests/combat.test.ts`.
+Tests: `tests/people.test.ts`, `tests/pacing.test.ts`, `tests/combat.test.ts`, `tests/bridges.test.ts`, `tests/rivers.test.ts` "flowing rivers destroy houses on impact".

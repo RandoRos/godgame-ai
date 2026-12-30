@@ -1,6 +1,6 @@
 # Renderer backend (`src/render/backend.ts`, `worldView.ts`)
 
-**Purpose.** The game renders with three.js r188 [`WebGPURenderer`](../../src/render/worldView.ts#L86) from `three/webgpu`. It uses
+**Purpose.** The game renders with three.js r188 [`WebGPURenderer`](../../src/render/worldView.ts#L2) from `three/webgpu`. It uses
 native WebGPU when the browser has it and falls back to WebGL2 automatically. All custom shading is written in
 TSL (Three Shading Language) node materials, which three compiles to WGSL for WebGPU and GLSL for WebGL2.
 

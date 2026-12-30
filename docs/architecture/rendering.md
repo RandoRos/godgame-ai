@@ -1,7 +1,7 @@
 # Rendering architecture
 
 `src/render/` draws a `WorldState` with three.js r188 `WebGPURenderer` (native WebGPU, automatic WebGL2 fallback) and
-TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L85) is the only entry point
+TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L87) is the only entry point
 that `main.ts`, the previews and the UI use.
 
 This page is the summary. Each module has its own page under [`docs/render/`](../render/):
@@ -48,7 +48,8 @@ are cached and re-rendered only when the view leaves a 15% margin, the sun turns
 
 - **Chunked terrain with LOD**: per-chunk index buffers for strides 1, 2, 5, 10 with crack-free curtains; flat tiles drawn as one quad.
 - **Chunked instancing**: `ChunkedInstances` per kind with frustum culling, distance LOD and draw-distance culling.
-- **BatchedMesh props**: static settlement props in three `BatchedMesh` buckets.
+- **Per-kind instanced props**: static settlement props and riverside props use one frustum-culled `InstancedMesh` per kind.
+  They replaced `BatchedMesh` buckets in #32, because `BatchedMesh` expanded into many draw calls on WebGPU.
 - **Far LODs** for houses (40 units), villagers (18), trees and bushes (26); grass hidden beyond 34.
 - **Coarse reflection pass**: terrain LOD 2, far houses and trees, small objects culled by name prefix.
 - **Lazy post**: the pipeline is built only when needed, and GTAO, bloom and TRAA leave the node graph when off.
@@ -128,7 +129,8 @@ That fits the budget easily, and the main remaining CPU lever is listed below.
   about 0.13 units of error at stride 2, so most chunks stay at full resolution. Per-tile strides
   with curtains only where neighbours differ would cut terrain triangles further.
 - House LOD: tier 4–5 houses are 10–30k triangles each, with no far variant yet.
-- Draw calls: `BatchedMesh` (multi-draw) could merge all vegetation kinds into one draw per chunk.
+- Draw calls: `BatchedMesh` (multi-draw) could merge all vegetation kinds into one draw per chunk. (Later, #32 moved the props
+  away from `BatchedMesh` because it expanded into many draws on WebGPU.)
 - The ocean reflection pass (owned by the ocean module) re-renders the whole scene at reflection
   resolution. A layer mask for small objects (grass, walkers, props) would make it cheaper.
 

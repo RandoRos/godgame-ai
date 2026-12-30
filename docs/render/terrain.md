@@ -42,13 +42,13 @@ colour, normal, roughness and AO come from one evaluated struct. Layers and thei
 - **Sand** below `WATER_Y + 0.45..0.7` and only on gentle slopes, so steep coasts show rock; wet darkening near the waterline.
 - **Wet river banks** from `uSettle.a`.
 - **Freshwater beds** from the freshwater splat `uFresh` (RGBA half float, one texel per tile, written by
-  [`writeFreshSplat`](../../src/render/freshwaterField.ts#L389) on hydrology changes):
+  [`writeFreshSplat`](../../src/render/freshwaterField.ts#L459) on hydrology changes):
 
   | Channel | Meaning | Used for |
   |---|---|---|
   | R | Water surface height (absolute; dry tiles take the nearest wet surface within 2 tiles, else ground − 3) | Depth under water: pebble and silt bed tint, dark wet band just under the waterline. |
   | G | Wet mask (1 wet tile, 0 dry), filtered across tile borders | Bed outline (noisy edge near 0.5), darker soaked mud toward the edge. |
-  | B | Sandbar 0..1 ([`computeSandbars`](../../src/render/freshwaterField.ts#L311)): inner bends, pool shores, delta bars and bars between braided mouths | Pale sand. |
+  | B | Sandbar 0..1 ([`computeSandbars`](../../src/render/freshwaterField.ts#L364)): inner bends, pool shores, delta bars and bars between braided mouths | Pale sand. |
   | A | Flow / 12, clamped to 1 | More pebbles on fast reaches, silt in slow water. |
 - **Rock / strata** on cliffs (`slope` 0.36..0.56): triplanar rock texture plus procedural sedimentary bands, streaks,
   grooves and cracks. A **grass lip** bends the normal up at the top of each step.

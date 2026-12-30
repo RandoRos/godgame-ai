@@ -45,12 +45,16 @@ of rules for all of them.
 
 - **One worktree and branch per agent** under `/Users/rrostok/Development/godgame-ai-worktrees/<branch>`. Agents stay inside their
   module folder and report needed changes elsewhere instead of making them.
-- **Integration.** The orchestrator merges branches into `integration` in the `verify` worktree (dev server on port 5181),
-  then `integration` into `main` after review and tests pass. No force pushes, no rewriting `main`.
+- **Integration.** The orchestrator merges branches into `integration` (or a round branch such as `next`) in the `verify`
+  worktree (dev server on port 5181). Changes reach `main` only through a reviewed pull request that the user merges; a GitHub
+  ruleset enforces it (no direct push, no force push, no deletion).
+- **Verification scope.** AGENTS.md lists what to verify per kind of change: render work through `preview.html` scenes with
+  fixed-spec before/after screenshots on WebGPU and WebGL2, UI through `ui-preview.html`, sim work through long headless Vitest
+  runs over several seeds plus one short browser smoke. The tester runs one full playtest per round.
 - **Custom agents** (configs in `~/.kiro/agents/`): `godgame-builder` (code and design, one module per worktree),
   `godgame-tester` (edits only `tests/**`, browser smoke checks), `godgame-runner` (installs, typecheck, test, build, git chores; no code edits),
   `godgame-art-director` (render look and models), `godgame-ui-designer` (HUD, icons, camera framing), plus a `semantic_reviewer` that reads diffs
-  and returns findings by severity. Models per role are listed in AGENTS.md.
+  and returns findings by severity. AGENTS.md assigns each role a model tier (top, mid, fast) and says when to escalate.
 - **Definition of done for builders:** `pnpm typecheck && pnpm test` pass, new sim behaviour has tests, work committed on the branch,
   and a report of files, public API, test results, open concerns and what was not verified.
 - **Browser checks** use the agent browser at `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`, with screenshots in `/tmp`.

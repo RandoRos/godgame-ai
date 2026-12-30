@@ -26,7 +26,10 @@ normal and foam textures. Both waters therefore shift together with time of day 
 
 `uniforms.uFreshMask` holds the estuary mask written by `rivers.ts` (freshwaterField `estuaryMask`, RG half-float, one texel per
 tile). The ocean multiplies its alpha by `1 − R` (fresh share), so it steps aside over inland channels and fades across a river
-mouth over `ESTUARY_TILES` = 2.5 tiles. The freshwater surface fades out by G (sea share) with break noise, and a churn foam band
+mouth over `ESTUARY_TILES` = 2.5 tiles. Since #32 the material is premultiplied (`premultipliedAlpha`), so the shader divides its
+colour by `max(alpha, 0.02)` before returning it; without that, shallows and river mouths darkened twice. An `alphaTest` of 0.01
+keeps fully faded fragments out of the depth buffer (the material writes depth), and the wave displacement is scaled by `1 − R`
+as well, so the sea surface lies flat under freshwater. The freshwater surface fades out by G (sea share) with break noise, and a churn foam band
 sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with no rivers the mask is empty and the ocean is unchanged.
 
 ## Settings → shader
@@ -48,7 +51,7 @@ sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with no ri
 | [`makeSpectrum`](../../src/render/oceanWaves.ts#L24) | `maxLen = 15`, `minLen = 0.7` | Wavelengths spaced geometrically; steepness 0.034 per component; total horizontal steepness kept below 1. |
 | `G` (oceanWaves.ts) | `9.8 × 0.32` | Game-scale gravity (one unit is a tile). |
 | `windAngle` (ocean.ts) | 0.62 rad | Wind direction for the spectrum. |
-| [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L64) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX and river mist are not reflected. |
+| [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L64) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX, river mist and river bank rocks (`river-rocks`, since #32) are not reflected. |
 | Water colours | `deepAlb` in the shader | Shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB values converted to linear) by depth 0.45..3.2. |
 
 ## Textures (`oceanTextures.ts`)

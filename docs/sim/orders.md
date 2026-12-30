@@ -1,0 +1,127 @@
+# Orders: Recall, Expand, Defend, Attack (`people.ts`, `actions.ts`, `aiState.ts`)
+
+**Purpose.** Since #53 the command bar offers four orders. They map onto the three sim stances
+([`TribeStance`](../../src/sim/types.ts#L44)) plus the tribe banner. All walker movement for them is decided in
+[`stanceGoal`](../../src/sim/people.ts#L715); fighting itself is automatic and independent of the order
+([combat](combat-stances-banners.md)).
+
+| UI order | Key | Queued actions (tribe 0) | Sim state afterwards |
+|---|---|---|---|
+| Recall | `Q` | `clearBanner`, `setStance: 'settle'` | `settle`, no banner, recall window open |
+| Expand | `F`, then click | `placeBanner(x, z)`, `setStance: 'settle'` (atomic order) | `settle` + banner |
+| Defend | `E`, then click | `placeBanner(x, z)`, `setStance: 'gather'` (atomic order) | `gather` + banner |
+| Attack | `R`, then click | `placeBanner(x, z)`, `setStance: 'attack'` (atomic order) | `attack` + banner |
+| Cancel | `X` or the button | If a power or terrain tool is selected: deselect it, nothing queued. Otherwise disarm targeting and queue the same two actions as Recall. | as Recall |
+| | `Esc`, quick right-click | Only disarm targeting and deselect tools. Nothing is queued. | unchanged |
+
+The UI side is in [command bar](../ui/command-bar.md). The rival AI uses the same actions ([rival AI](ai.md#attack-waves)).
+
+## Order state
+
+- `world.stances[tribe]` and `world.banners[tribe]` ([actions](actions.md)).
+- The recall window, `recallUntil[tribe]` in the AI memory ([`aiState.ts`](../../src/sim/aiState.ts#L27)). It lives in a
+  `WeakMap`, so a cloned world starts without one.
+  - [`triggerRecall`](../../src/sim/aiState.ts#L46) sets it to `tick + recallDurationTicks` (450 ticks, 45 s). `setStance`
+    calls it whenever the new stance is `settle` and the tribe has no banner at that moment, even if the stance was
+    already `settle`.
+  - [`clearRecall`](../../src/sim/aiState.ts#L51) sets it to 0. `setStance` calls it in every other case, and so does every
+    accepted `placeBanner`.
+
+Because Recall and Cancel queue `clearBanner` before `setStance`, both open a recall window. The rival's wave end queues the
+same pair, so its walkers recall too.
+
+## Settle (no banner): auto-engage and settling
+
+The default stance. Each walker, in this order:
+
+1. **Auto-engage.** [`findNearbyEnemy`](../../src/sim/people.ts#L631) looks for the nearest enemy walker or house within
+   [`settleAggroRadius`](../../src/sim/pacing.ts#L33) (3, Manhattan); walkers win ties against houses.
+   Adjacent (distance ≤ 1): hold position. Within 3: step toward it with pull 2.8.
+2. **Recall** (below), if the window is open.
+3. Otherwise no goal: the walker wanders by the settle scores in `chooseStep` and founds a tent with chance
+   `settleChance` per tick on a valid site.
+
+A walker that sees an enemy within 3 tiles doesn't settle and moves at `marchMoveTicks` (1 s per tile) instead of
+`walkerMoveTicks` (1.5 s).
+
+**Known problem (#56).** Auto-engage plus automatic melee and raids mean two tribes that are both in `settle` fight and
+capture houses along their border. A capture by the player's settlers also counts as provoking the rival.
+See [#56](https://github.com/RandoRos/godgame-ai/issues/56).
+
+## Recall
+
+[`isRecallingHome`](../../src/sim/people.ts#L690) is true when the tribe is in `settle` without a banner, the tick is before
+`recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L41)
+(5, Manhattan) from every one of its houses. Such a walker:
+
+- marches toward the tribe's **home hub** with pull 3.2, at `marchMoveTicks`;
+- doesn't settle on the way.
+
+The home hub ([`homeHub`](../../src/sim/people.ts#L667)) is the highest-level house of the tribe, the nearest one on ties. Once a
+walker is within 5 tiles of any of its houses it settles normally. Auto-engage still comes first.
+
+## Expand
+
+Expand is `settle` with a banner. [`isExpandPioneer`](../../src/sim/people.ts#L701) decides who goes:
+
+- walkers released as pioneers (flag `pioneer`, read with [`isPioneer`](../../src/sim/people.ts#L106));
+- every walker with an even id;
+- every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L45) (3) walkers out.
+
+A pioneer more than [`expandSettleRadius`](../../src/sim/pacing.ts#L43) (4, Manhattan) from the banner steps toward it with
+pull 2.8 at `marchMoveTicks` and doesn't settle on the way. Within 4 tiles the pull drops to 1.1 and it settles normally, so
+the new village grows around the banner. Odd-id walkers that aren't pioneers keep settling at home.
+
+Houses add pioneers: under `settle` + banner, a house with at least 3 people releases `min(2, pop − 2)` people as one pioneer
+walker when `(tick + id) % musterPeriodTicks === 0`, while the tribe has fewer than [`expandMaxPioneers`](../../src/sim/pacing.ts#L47)
+(4) walkers for which `isExpandPioneer` is true and fewer than `maxWalkersPerTribe` out.
+
+The banner stays after the village is founded; Expand lasts until Recall or Cancel. The pioneer flag clears as soon as the
+tribe leaves `settle` or the banner is removed.
+
+**Known problems (#63).** Pioneers don't check that the banner is reachable: at an unbridgeable river or a lake they wait at
+the shore and never settle. And because every even-id walker counts toward `expandMaxPioneers`, the cap mostly stops fresh
+releases from houses rather than limiting pioneers. See [#63](https://github.com/RandoRos/godgame-ai/issues/63).
+
+## Defend (`gather`)
+
+The anchor is the banner, or the home hub when there is none.
+
+1. `findNearbyEnemy` with radius [`defendAggroRadius`](../../src/sim/pacing.ts#L35) (8, Manhattan from the walker), counting
+   only enemies within [`defendLeashRadius`](../../src/sim/pacing.ts#L37) (10, Manhattan) of the anchor.
+   Adjacent: hold. Within 8: intercept with pull 3.4.
+2. Otherwise march to the anchor with pull 3.2 and hold once within distance 1 of it.
+
+Walkers merge with `gatherMergeChance` (0.55) and houses muster fighters ([people and houses](people-and-houses.md#steppeopleworld-rng-in-order)).
+
+## Attack
+
+1. The nearest enemy walker or house anywhere (walkers first in the scan). Adjacent: hold. Within
+   [`attackAggroRadius`](../../src/sim/pacing.ts#L49) (3): go for it with pull 3.4.
+2. With a banner more than 2 tiles away: march to the banner with pull 3.4.
+3. Near the banner: go for the nearest enemy anywhere with pull 3.2; with no enemy left, hold within 1 of the banner.
+4. Without a banner: the nearest enemy with pull 3.2.
+
+Under `attack`, `chooseStep` adds +0.25 for a step to higher ground. A `setStance: 'attack'` for one tribe marks the other
+as provoked ([rival AI](ai.md#grace-period-and-provocation)). For a tribe with `musterShare < 1` (the rival) only raiders
+follow the order ([partial waves](combat-stances-banners.md#attack-waves-partial-musters)).
+
+## How goals become steps
+
+`stanceGoal` returns a pull weight and writes the target tile. `chooseStep` adds `+pull` to a neighbour that brings the walker
+closer (by [flow field](bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist) when the goal is more than 3 tiles
+away, else Manhattan) and `−0.55 × pull` to one that moves away. A pull of −1 means hold: the walker doesn't move or build.
+
+## What to change
+
+| Goal | Where |
+|---|---|
+| Settler aggression | `PACING.settleAggroRadius`. |
+| Defence area | `PACING.defendAggroRadius`, `defendLeashRadius`. |
+| Recall length and "home" distance | `PACING.recallDurationTicks`, `recallHomeRadius`. |
+| Expand party size and arrival | `PACING.expandMinPioneers`, `expandMaxPioneers`, `expandSettleRadius`; `min(2, pop − 2)` in `stepPeople`. |
+| Pull weights | Literals `2.8`, `3.2`, `3.4`, `2.4`, `1.1` in `stanceGoal`. |
+
+Tests: `tests/aiPacing.test.ts` "local auto-engage & defend stance (#48)": settlers engage nearby rival walkers, settlers damage
+an adjacent enemy house but need a siege to capture, Defend squads intercept within the leash, Recall pulls distant walkers home,
+Expand sends pioneers while home keeps growing.

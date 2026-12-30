@@ -6,11 +6,11 @@
 
 | Symbol | Value | Source |
 |---|---|---|
-| [`AI_PERIOD`](../../src/sim/ai.ts#L12) | 75 ticks (7.5 s) | `PACING.aiPeriod` |
-| [`AI_TRIBE`](../../src/sim/ai.ts#L11) | 1 | |
+| [`AI_PERIOD`](../../src/sim/ai.ts#L12) | 50 ticks (5 s) | `PACING.aiPeriod` |
+| [`AI_TRIBE`](../../src/sim/ai.ts#L13) | 1 | |
 | [`AI_EDITS_PER_STEP`](../../src/sim/ai.ts#L15) | 1 | `PACING.aiEditsPerStep` |
-| [`AI_POWER_CHANCE`](../../src/sim/ai.ts#L17) | 0.4 | `PACING.aiPowerChance` |
-| [`AI_MANA_SPARE_FACTOR`](../../src/sim/ai.ts#L19) | 2.5 | `PACING.aiManaSpareFactor` |
+| [`AI_POWER_CHANCE`](../../src/sim/ai.ts#L17) | 0.6 | `PACING.aiPowerChance` |
+| [`AI_MANA_SPARE_FACTOR`](../../src/sim/ai.ts#L19) | 1.4 | `PACING.aiManaSpareFactor` |
 | [`AI_DENSITY_RADIUS`](../../src/sim/ai.ts#L21) | 4 tiles (Chebyshev) | Used by `densestSpot`. |
 | `AI_POWERS` (private) | `['earthquake', 'swamp']` | Flood is never used because it is global and hurts the AI too. |
 
@@ -21,7 +21,7 @@
 | [`stepAI`](../../src/sim/ai.ts#L35) | `(world, tribe, rng, allowPower = true, allowEarthquake = true)` | One decision step. |
 | [`aiMayCastPower`](../../src/sim/ai.ts#L54) | `(tick) => boolean` | `tick ≥ aiPowerGraceTicks` and `(tick − grace) % aiPowerPeriodTicks === 0`. |
 | [`aiMayCastEarthquake`](../../src/sim/ai.ts#L59) | `(tick) => boolean` | `tick ≥ aiEarthquakeGraceTicks`. |
-| [`densestSpot`](../../src/sim/ai.ts#L227) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
+| [`densestSpot`](../../src/sim/ai.ts#L233) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
 | [`aiDominance`](../../src/sim/ai.ts#L75) | `(world, tribe) => number` | `(own population / opponent population) / aiAttackStrengthRatio`, clamped to `0..aiMaxDominance`. ≥ 1 = strong enough to attack. |
 | [`aiMayAttack`](../../src/sim/ai.ts#L64) | `(world, tribe) => boolean` | Grace period over (or provoked) and wave cooldown over. |
 | [`attackTarget`](../../src/sim/ai.ts#L139) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
@@ -32,28 +32,41 @@ with no wave or cooldown running.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`aiMemory`](../../src/sim/aiState.ts#L31) | `(world) => AiMemory` | Per tribe: `provokedAt`, `waveStart`, `cooldownUntil`, `waveDominance` (dominance at launch), and the wave draft `draftBudget`, `draftStrength`, `draftCount` (written by `recruitRaiders` and house muster in people.ts). |
-| [`noteProvocation`](../../src/sim/aiState.ts#L44) | `(world, victim)` | Records the first tick `victim` was provoked. |
-| [`isProvoked`](../../src/sim/aiState.ts#L50) | `(world, tribe) => boolean` | |
-| [`powerProvokes`](../../src/sim/aiState.ts#L58) | `(world, caster, power, x, z) => boolean` | Flood always; Earthquake/Swamp when an enemy house is within `aiProvokeRadius`. |
+| [`aiMemory`](../../src/sim/aiState.ts#L33) | `(world) => AiMemory` | Per tribe: `provokedAt`, `waveStart`, `cooldownUntil`, `waveDominance` (dominance at launch), and the wave draft `draftBudget`, `draftStrength`, `draftCount` (written by `recruitRaiders` and house muster in people.ts), and `recallUntil` (the [Recall](orders.md#order-state) window). |
+| [`noteProvocation`](../../src/sim/aiState.ts#L56) | `(world, victim)` | Records the first tick `victim` was provoked. |
+| [`isProvoked`](../../src/sim/aiState.ts#L62) | `(world, tribe) => boolean` | |
+| [`powerProvokes`](../../src/sim/aiState.ts#L70) | `(world, caster, power, x, z) => boolean` | Flood always; Earthquake/Swamp when an enemy house is within `aiProvokeRadius`. |
 
-`tickWorld` calls `stepAI(world, 1, rng, aiMayCastPower(tick), aiMayCastEarthquake(tick))` when
-`tick % AI_PERIOD === 0` and there is no winner.
+`tickWorld` runs `stepAI(world, 1, rng, mayPower, mayQuake)` when `tick % AI_PERIOD === 0` and there is no winner, with
+`mayPower = aiMayCastPower(tick) || (provoked && tick % aiPowerPeriodTicks === 0)` and
+`mayQuake = aiMayCastEarthquake(tick) || provoked`, where `provoked = isProvoked(world, 1)`. So provocation lifts both power
+grace periods as well as the attack grace.
 
 ## One step
 
-1. **Flatten.** Picks one of its houses or walkers with the rng. Around it (radius 1, or radius 2 for a cottage-or-better
-   house after `aiBigYardAfterTick` = 9 min) it computes a target height: the house tile's height, or for a walker the
-   rounded average of nearby vertices (at least `WATER_LEVEL + 1`). It lists tile edits that move corners toward the
-   target, skips any that would move a corner of a house tile, sorts by deviation (largest first), and queues the
-   first `AI_EDITS_PER_STEP`.
+1. **Flatten** (`flattenStep`). Skipped when the rival has less than [`SCULPT_COST`](../../src/sim/actions.ts#L14) mana. Once it has
+   4 or more houses and less than `POWER_COST.swamp × AI_MANA_SPARE_FACTOR` (35) mana, it also skips every step except those on
+   multiples of `2 × AI_PERIOD`, so it saves up for powers. Otherwise it picks one of its houses or walkers with the rng.
+   Around it (radius 1, or radius 2 for a cottage-or-better house after `aiBigYardAfterTick` = 8 min) it computes a target
+   height: the house tile's height, or for a walker the rounded average of nearby vertices (at least `WATER_LEVEL + 1`). It
+   lists tile edits that move corners toward the target, skips any that would move a corner of a house tile or that lie on
+   [enemy territory](sculpt-cost-and-territory.md), sorts by deviation (largest first), and queues the first
+   `min(AI_EDITS_PER_STEP, floor(mana / SCULPT_COST))`. Each edit pays `SCULPT_COST` when it applies, like the player's.
 2. **Stance** (attack waves, see below).
 3. **Power** (only when `allowPower`): with chance `AI_POWER_CHANCE`, cast the first power in `AI_POWERS` it can afford
    with `AI_MANA_SPARE_FACTOR` × cost (Earthquake skipped while `allowEarthquake` is false), aimed at the player's densest spot.
 
+Known problems with flattening:
+
+- It checks territory only for the edited tile, so the step rule can still move corners inside the player's territory
+  ([#57](https://github.com/RandoRos/godgame-ai/issues/57)).
+- It doesn't check rivers. Edits next to a river can reroute water onto the rival's own house tiles, which destroys them
+  (`removeInvalidHouses`); on the default seeds this costs the rival houses from the first minutes on
+  ([#61](https://github.com/RandoRos/godgame-ai/issues/61)).
+
 ## Grace period and provocation
 
-The rival launches no wave before `aiAttackGraceTicks` (20 min) unless the player provoked it first. Provocation is
+The rival launches no wave before `aiAttackGraceTicks` (8 min) unless the player provoked it first. Provocation is
 recorded with `noteProvocation` and ends the grace period for good:
 
 - the player's stance changes to `attack` (in `applyAction`, `setStance`);
@@ -61,26 +74,29 @@ recorded with `noteProvocation` and ends the grace period for good:
 - a player power succeeds and `powerProvokes` is true: Flood always, Earthquake or Swamp aimed within
   `aiProvokeRadius` (6 tiles, Chebyshev) of a rival house.
 
-Settling walkers never raid or start fights ([combat](combat-stances-banners.md#melee-stepwalkercombat-every-combatperiodticks--5)), so a passive player can't
-provoke the rival by accident. AI powers have their own grace
-(`aiPowerGraceTicks` = 20 min, Earthquake 25 min).
+Since #53, settlers attack enemies within 3 tiles and raid adjacent houses on their own
+([orders](orders.md#settle-no-banner-auto-engage-and-settling)). A passive player's settlers can therefore capture a rival
+house at the border and provoke the rival by accident ([#56](https://github.com/RandoRos/godgame-ai/issues/56)). AI powers have
+their own grace (`aiPowerGraceTicks` = 6 min, Earthquake 10 min), both lifted by provocation.
 
 ## Attack waves
 
-- **Launch** (in `settle`): `aiMayAttack`, at least `aiAttackMinWalkers` (10) walkers out and `aiDominance ≥ 1` (rival
-  population ≥ 1.2 × the player's). The AI queues `placeBanner` at `attackTarget` and `setStance('attack')` back to back,
+- **Launch** (not in `attack`): `aiMayAttack`, at least `aiAttackMinWalkers` (6) walkers out and `aiDominance ≥ 1` (rival
+  population ≥ 1.05 × the player's). The AI queues `placeBanner` at `attackTarget` and `setStance('attack')` back to back,
   an [atomic order](actions.md#details). `attackTarget` never returns water, so the order is not dropped.
-- **Size**: only raiders march. A wave drafts at most `musterShare[1]` (25%) of the rival's people at its start and
-  `aiWaveMaxRaiders` (12) walkers in total; fallen raiders are not replaced. The rest keep settling
+- **Size**: only raiders march. A wave drafts at most `musterShare[1]` (35%) of the rival's people at its start and
+  `aiWaveMaxRaiders` (16) walkers in total; fallen raiders are not replaced. The rest keep settling
   ([partial musters](combat-stances-banners.md#attack-waves-partial-musters)).
 - **End**: when raiders drop to `aiRetreatWalkers` (4) or fewer (checked from two AI steps after launch, so houses
-  have time to muster), or after `aiWaveMaxTicks × dominance at launch` (1 to 1.5 min). The AI clears the banner,
-  returns to `settle` and sets a cooldown of `aiWaveCooldownTicks / dominance` (6 min down to 4 min).
+  have time to muster), or after `aiWaveMaxTicks × dominance at launch` (1 to 1.5 min). The AI queues `clearBanner` and
+  `setStance('settle')` and sets a cooldown of `aiWaveCooldownTicks / dominance` (3 min down to 2 min). Because the banner is
+  cleared first, the `settle` opens a [Recall](orders.md#recall) window: for 45 s the rival's distant walkers march home.
 - **Banner lost** while attacking (e.g. flooded): a new one is placed at `attackTarget`.
 
-A much stronger rival therefore attacks longer and more often, so a weak player still loses, while a player close to the
-rival's size sees occasional short waves. Each wave is a bounded blow: it costs the player roughly the wave's own
-size (about 40 to 60 people), and the player recovers during the cooldown. Measured results are in [pacing](pacing.md#measured-pacing-default-game).
+A stronger rival attacks longer and more often. With the values above a passive player loses on most seeds; measured
+results are in [pacing](pacing.md#measured-pacing-default-game), and whether the rival is too aggressive is an open design
+question ([#65](https://github.com/RandoRos/godgame-ai/issues/65)). That issue also notes the snowball (a successful wave raises
+dominance, which lengthens the next wave and shortens the cooldown) and late-game Earthquakes that destroy many houses per cast.
 
 ## What to change
 
@@ -93,4 +109,4 @@ size (about 40 to 60 people), and the player recovers during the cooldown. Measu
 | Power use | `aiPowerGraceTicks`, `aiEarthquakeGraceTicks`, `aiPowerPeriodTicks`, `aiPowerChance`, `aiManaSpareFactor`, `AI_POWERS`. |
 | Bigger AI towns earlier | `aiBigYardAfterTick`. |
 
-Tests: `tests/ai.test.ts`, `tests/aiPacing.test.ts` (grace, provocation, waves, default-game survival), `tests/combat.test.ts`, `tests/pacing.test.ts` (rival AI pacing).
+Tests: `tests/ai.test.ts`, `tests/aiPacing.test.ts` (grace, provocation, waves, the default game where the rival beats a passive player within 45 min), `tests/combat.test.ts`, `tests/pacing.test.ts` (rival AI pacing).

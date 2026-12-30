@@ -11,7 +11,7 @@ and riverside landmarks come from the prop kit.
 | [`freshwater.ts`](../../src/render/freshwater.ts) | [`createFreshwater`](../../src/render/freshwater.ts#L49): the shared TSL water material (rivers, lakes, ponds, veils). |
 | [`freshwaterField.ts`](../../src/render/freshwaterField.ts) | Pure helpers: the per-tile field, bank tiles, channel lift, surface grid, estuary mask, sandbars, terrain splat. No three.js. |
 | [`rivers.ts`](../../src/render/rivers.ts) | [`createRiverLayer`](../../src/render/rivers.ts#L264): builds the meshes and places props on hydrology changes. |
-| [`riverProps.ts`](../../src/render/riverProps.ts) | Landmark and rock geometry, drawn by one `BatchedMesh` and two `InstancedMesh`es. |
+| [`riverProps.ts`](../../src/render/riverProps.ts) | Landmark and rock geometry, drawn by one frustum-culled `InstancedMesh` per prop kind plus wheel and rock `InstancedMesh`es. |
 | [`freshwaterFixture.ts`](../../src/render/freshwaterFixture.ts) | A hand-built 64×64 test map with every feature, for the preview and tests. |
 
 ## Field: what water sits where
@@ -27,18 +27,23 @@ wetted bank tiles (`bank`) and a render `lift`.
 - **Lift.** The sim fills a channel to its tile's mean ground, which reads as a milky film. Flowing tiles are lifted by
   [`riverLift`](../../src/render/freshwaterField.ts#L51)`(flow) = min(0.28, 0.1 + 0.03 × max(0, flow − 1))`. The lift never
   rises downstream, is capped by neighbouring still water and fades to 0 within 0.6 of `SEA_Y`.
-- **Width.** [`riverHalfWidth`](../../src/render/freshwaterField.ts#L194)`(flow) = riverWidth(max(1, flow)) / 2`, from the sim's
+- **Width.** [`riverHalfWidth`](../../src/render/freshwaterField.ts#L247)`(flow) = riverWidth(max(1, flow)) / 2`, from the sim's
   `riverWidth` (stream 0.6 tiles, great river about 3.1, max 4).
 - Without `waterSurface` (old saves, hand-built worlds) the field falls back to ground + `FALLBACK_LIFT` (0.07) ribbons.
+- **Lake lift** (`liftPools`, since #37). With measured surfaces, each 8-connected pool raises its flat level toward its
+  dry rim, so lakes sit near the bank instead of down a pit: at most `level + 0.28`, at most 0.14 below the lowest dry
+  neighbour's ground, and at most 0.06 above any touching outflow whose surface is within 0.15 of the lake.
+- **Lake shores.** [`computeSandbars`](../../src/render/freshwaterField.ts#L364) also marks the dry tiles around pools as sandy
+  or pebbly margins (weight 0.8 orthogonal, 0.55 diagonal).
 
 ## Surface grid
 
-[`buildSurfaceGrid`](../../src/render/freshwaterField.ts#L457) builds one vertex grid (2 subdivisions per tile) over every wet
+[`buildSurfaceGrid`](../../src/render/freshwaterField.ts#L527) builds one vertex grid (2 subdivisions per tile) over every wet
 tile plus a one-tile shore ring. Rivers, lakes and their junctions share it, so tight meanders never fold. The terrain
 hides the ring: the shoreline is where the flat surface meets the ground. The ring is pulled down by
 `min(0.7, depth × 0.8 + lift × 1.2)` so lifted channels don't show a ledge.
 
-Where water sits above a lower terrace, the grid follows the cliff face (like [`fallSurface`](../../src/render/freshwaterField.ts#L204))
+Where water sits above a lower terrace, the grid follows the cliff face (like [`fallSurface`](../../src/render/freshwaterField.ts#L257))
 and the per-vertex `fade` hides the film on the sides of a fall sheet and on perched rims (soft drop ramp, no blocky tile edges).
 Each vertex carries steepness, lip and plunge churn, flow direction and speed, a still flag and an optical depth floor.
 
@@ -49,6 +54,8 @@ GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed,
 
 - **Depth** comes from the shared smoothed height texture (`uHeightTex`), so colour, clarity and shore foam follow the real ground.
 - **Flow map**: two phases of the ripple and foam textures advected along the flow direction and cross-faded; lakes drift with the wind.
+  Since #32 the advection is slower (phase rate 0.18, velocity scale 1.9; fall-face streaks 0.85 and 1.25), and surface speed
+  from steepness is `st × 1.6 + min(1, max(0, (st − 0.08) × 3.5))` in `buildSurfaceGrid`.
 - **Lighting**: analytic sky reflection, bank occlusion (two steps along the reflected ray over the height field), GGX sun glints,
   Beer–Lambert body colour over the bed, caustics in the shallows.
 - **White water**: fall-face streaks, rapids on fast reaches, chutes on sloped reaches, lip and plunge churn (`aWater.y`, reduced to
@@ -66,9 +73,9 @@ Tuning knobs are listed in [tuning](../tuning.md#water-look).
 | `rivers` | Surface grid (measured water) or fallback ribbons, plus pool discs. | 1 |
 | `river-falls` | Two layered veil sheets per fall, standing off the face, and a flat plunge-pool churn ring at the base. Same material, kind 2. | 1 |
 | `river-mist` | Rising soft quads at each fall base (spray). | 1 |
-| `river-props` | `BatchedMesh` of shrines, bridges, watermills, boulders, reeds and lily pads. | 1 |
+| `river-props` | Group of six `InstancedMesh`es, `river-shrine`, `river-bridge`, `river-watermill`, `river-boulder`, `river-reeds`, `river-lilies` (lilies cast no shadow). Since #32 they replace one `BatchedMesh`, which expanded into many draws on WebGPU. | ≤ 6 (empty kinds are hidden) |
 | `river-wheels` | `InstancedMesh` of spinning watermill wheels. | 1 |
-| `river-rocks` | `InstancedMesh` of bank rocks (3 wet stones per instance, per-instance yaw, scale and squash). | 1 |
+| `river-rocks` | `InstancedMesh` of bank rocks (3 wet stones per instance, per-instance yaw, scale and squash, and a hashed tint: cool slate, warm stone or mossy grey). Excluded from the ocean reflection. | 1 |
 
 Every mesh stays within 7 vertex buffers ([`countVertexBuffers`](../../src/render/propsKit.ts#L137)); `tests/renderFreshwater.test.ts`
 checks it on the fixture.
@@ -87,9 +94,9 @@ Lip churn sits on the 0.45 tiles above each fall, plunge churn decays over about
 
 ## Estuary
 
-[`openSeaTiles`](../../src/render/freshwaterField.ts#L217) flood-fills sea-level tiles from the map edge, so inland sea-level
-valleys don't count as sea. [`estuaryMask`](../../src/render/freshwaterField.ts#L257) writes an RG half-float texture, one texel
-per tile: R = fresh share (ramps over [`ESTUARY_TILES`](../../src/render/freshwaterField.ts#L248) = 2.5 tiles), G = sea share.
+[`openSeaTiles`](../../src/render/freshwaterField.ts#L270) flood-fills sea-level tiles from the map edge, so inland sea-level
+valleys don't count as sea. [`estuaryMask`](../../src/render/freshwaterField.ts#L310) writes an RG half-float texture, one texel
+per tile: R = fresh share (ramps over [`ESTUARY_TILES`](../../src/render/freshwaterField.ts#L301) = 2.5 tiles), G = sea share.
 `rivers.ts` uploads it and hands it to the ocean through the `estuary` option; the ocean multiplies its alpha by `1 − R`
 ([ocean](ocean.md#estuary-blend)). Between braided mouths, dry tiles near the sea with fresh water on both sides become sandbars.
 
@@ -99,15 +106,15 @@ Traced from each spring along `flowDir` (chains stop when they merge into an exi
 
 | Kind | Where |
 |---|---|
-| `shrine` | At each springhead. |
+| `shrine` | At each mountain or river springhead that is not in a pool: tried 0.45, 0.78 and 1.1 tiles behind the spring, skipping pool tiles, wet spots and ground within 0.5 of sea level. |
 | `boulder` | Flanking plunge pools, and breaking the surface in rapids. |
 | bank rocks | Both banks along steep reaches (steepness > 0.06) and for 1.6 tiles below a fall, at 0.95..1.45 × half-width; one per 0.3-tile cell, never inside a landmark. |
-| `bridge` | Where a road tile (`roads` wear) crosses a calm river tile; spaced apart. |
+| `bridge` | One per sim bridge tile (`ecology.bridges`, [settler bridges](../sim/bridges-and-pathfinding.md#bridges)), at `max(ground + 0.02, surface − 0.03)`, rotated by axis, scale 0.84 inside a multi-tile span and 0.92 alone. Only when `ecology.bridges` is missing (hand-built ecologies) are decorative bridges placed where a road crosses a calm, narrow river. |
 | `watermill` | Next to a flowing river when a level 2+ house is nearby; on a dry bank tile without a house. Its wheel spins. |
-| `reeds`, `lilies` | Calm plateau meanders, river pools, and estuary sandbars. |
+| `reeds`, `lilies` | Calm plateau meanders, river pools, lake shores and estuary sandbars. Lilies grow on pool tiles with depth 0.04..0.85; reeds on banks with depth −0.35..0.18. |
 
-Capacities: [`MAX_RIVER_PROPS`](../../src/render/riverProps.ts#L268) = 512, `MAX_WHEELS` = 32,
-[`MAX_BANK_ROCKS`](../../src/render/riverProps.ts#L270) = 768.
+Capacities per kind ([`PROP_CAPS`](../../src/render/riverProps.ts#L268)): shrine 16, bridge 64, watermill 32, boulder 192,
+reeds 256, lilies 192; `MAX_WHEELS` = 32, [`MAX_BANK_ROCKS`](../../src/render/riverProps.ts#L277) = 768. Props beyond a kind's cap are dropped.
 
 ## Rebuilds
 
@@ -117,7 +124,9 @@ Capacities: [`MAX_RIVER_PROPS`](../../src/render/riverProps.ts#L268) = 512, `MAX
   [`riverReach`](../../src/render/rivers.ts#L52) (tiles within `BRIDGE_REACH` = 2, `BLOCK_REACH` = 3 and `MILL_REACH` = 5 of a flowing tile).
 - **Detail**: [`riverDetailKey`](../../src/render/rivers.ts#L82) changed. It hashes road wear bands (≥ 40, ≥ 50) on tiles near rivers
   (bridges), level 2+ houses within `MILL_REACH` (watermills) and any house within `BLOCK_REACH`. These rebuilds are rate-limited
-  to one per `RIVER_DETAIL_INTERVAL` = 1 s.
+  to one per `RIVER_DETAIL_INTERVAL` = 1 s. In the game the road bands no longer place bridges (sim bridges replace them) but
+  are still part of the key, so road wear near rivers still triggers rebuilds. A finished sim bridge bumps `hydroVersion`, so it
+  appears with an immediate hydrology rebuild.
 
 `version` bumps on every rebuild (river props cast shadows, so the world view uses it to invalidate the shadow cache);
 `renderStats().riverRebuilds` reports it. `animate(time)` advances the shader time and spins waterwheels every frame.

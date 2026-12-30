@@ -19,8 +19,11 @@ There is also an interactive page, [`docs.html`](../docs.html), that imports the
    - Simulation: [world and tick](sim/world-and-tick.md), [pacing](sim/pacing.md),
      [terrain](sim/terrain.md), [people and houses](sim/people-and-houses.md),
      [actions](sim/actions.md), [powers](sim/powers.md), [rival AI](sim/ai.md),
-     [combat, stances, banners](sim/combat-stances-banners.md), [events](sim/events.md),
-     [hydrology](sim/hydrology.md), [ecology](sim/ecology.md), [spatial index](sim/spatial-index.md).
+     [combat, stances, banners](sim/combat-stances-banners.md), [orders: Recall, Expand, Defend, Attack](sim/orders.md),
+     [veteran houses and castle soldiers](sim/veterans-and-soldiers.md), [house consolidation](sim/house-consolidation.md),
+     [sculpt cost and enemy territory](sim/sculpt-cost-and-territory.md), [events](sim/events.md),
+     [hydrology](sim/hydrology.md), [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md),
+     [ecology](sim/ecology.md), [spatial index](sim/spatial-index.md).
      Background on data layout and sim performance: [architecture/simulation.md](architecture/simulation.md).
    - Rendering: [backend](render/backend.md), [world view](render/world-view.md),
      [terrain](render/terrain.md), [ocean](render/ocean.md), [rivers](render/rivers.md),
@@ -32,7 +35,8 @@ There is also an interactive page, [`docs.html`](../docs.html), that imports the
      Migration history: [architecture/webgpu-migration.md](architecture/webgpu-migration.md).
      Target look and technology: [render/graphics-spec.md](render/graphics-spec.md).
    - UI: [camera](ui/camera.md), [picking](ui/picking.md), [brush and feedback](ui/brush.md),
-     [input logic](ui/input-logic.md), [power bar](ui/power-bar.md), [command bar](ui/command-bar.md),
+     [input logic](ui/input-logic.md), [inspect cursor and hover card](ui/inspect-tooltip.md),
+     [power bar](ui/power-bar.md), [command bar](ui/command-bar.md),
      [HUD](ui/hud.md), [minimap](ui/minimap.md), [alerts](ui/alerts.md), [game over](ui/game-over.md),
      [cursor](ui/cursor.md), [theme and icons](ui/theme-and-icons.md), [debug panel](ui/debug-panel.md),
      [settings panel](ui/settings-panel.md), [loading screen](ui/loading-screen.md).
@@ -54,10 +58,10 @@ flowchart LR
   subgraph sim["src/sim (pure TS, deterministic, no three.js)"]
     world["world.ts<br/>createWorld, tickWorld"]
     actions["actions.ts<br/>action queue"]
-    people["people.ts<br/>walkers, houses, combat"]
+    people["people.ts<br/>walkers, houses, combat,<br/>bridges, pathfinding"]
     terrain["terrain.ts<br/>heights, raise/lower"]
     powers["powers.ts"]
-    ai["ai.ts"]
+    ai["ai.ts + aiState.ts"]
     eco["hydrology.ts + ecology.ts"]
     events["events.ts<br/>event buffer"]
     pacing["pacing.ts<br/>PACING tunables"]
@@ -69,7 +73,7 @@ flowchart LR
   end
   subgraph ui["src/ui (DOM + three.js picking)"]
     input["brush.ts / inputLogic.ts"]
-    widgets["powerBar, commandBar, hud, minimap,<br/>alerts, gameOver, debug + settings panels"]
+    widgets["powerBar, commandBar, hud, minimap, inspect tooltip,<br/>alerts, gameOver, debug + settings panels"]
     cam["camera.ts"]
   end
   main --> world
@@ -144,11 +148,11 @@ and does not start the game. Sections (each has a `#hash` URL):
 
 | Section | What it does | Code |
 |---|---|---|
-| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L187), [`renderTunables`](../src/docs/tunables.ts#L14) |
-| `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L62) |
+| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L219), [`renderTunables`](../src/docs/tunables.ts#L14) |
+| `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L69) |
 | `#presets` | `RenderSettings` across low/medium/high/ultra with differences highlighted, settings-panel ranges and hints, and your stored `gg.renderSettings` if present. | [`renderPresets`](../src/docs/presets.ts#L10) |
-| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L166) |
-| `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L45) |
+| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L181) |
+| `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L48) |
 
 To extend it: add rows in `src/docs/data.ts` (exported values are imported, private ones use `constNumber`/`matchNumber`),
 and add a one-line purpose for new files to `INFO` in `src/docs/modules.ts` (unknown files still appear, marked "no description").
