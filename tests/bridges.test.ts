@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { flat } from './helpers/fakeTerrain';
 import {
-  PACING, addWalker, bridgeAxisAt, buildBridgeSpan, createEmptyEcology, findBridgeSpan,
+  PACING, addWalker, bridgeAxisAt, bridgeProgress, buildBridgeSpan, createEmptyEcology, findBridgeSpan,
   isBridgeTile, isLakeTile, isWaterBlocked, mulberry32, recomputeHydrology, stepPeople, tickWorld,
 } from '../src/sim';
 import type { WorldState } from '../src/sim';
@@ -177,5 +177,54 @@ describe('slower mana gathering (#43)', () => {
     addWalker(w, 0, 12, 12, 2);
     tickWorld(w, mulberry32(1));
     expect(w.mana[0]).toBeCloseTo(PACING.manaPerPop * 1 + PACING.manaPerWalker * 2, 9);
+  });
+});
+
+describe('bridge progress survives unrelated hydrology changes (#62)', () => {
+  /** A 2-wide deep river along x = 9..10 and one strength-1 worker on the west bank under a Defend banner. */
+  function site(): { w: WorldState; tick: () => void } {
+    const w = mkRiverWorld(20);
+    const eco = w.ecology!;
+    for (let z = 0; z < 20; z++) for (const x of [9, 10]) { eco.flow[z * 20 + x] = 4.5; eco.flowDir[z * 20 + x] = 2; }
+    addWalker(w, 0, 8, 10, 1);
+    w.stances[0] = 'gather';
+    w.banners[0] = { x: 13, z: 10 };
+    const rng = mulberry32(7);
+    return { w, tick: () => { const k = w.walkers[0]!; k.x = 8.5; k.z = 10.5; stepPeople(w, rng); w.tick++; } };
+  }
+  const workUntil = (s: ReturnType<typeof site>, p: number) => {
+    for (let i = 0; i < 400 && bridgeProgress(s.w, 8, 10) < p; i++) s.tick();
+  };
+
+  it('keeps progress when the river changes far from the site', () => {
+    const s = site();
+    workUntil(s, 0.4);
+    const p0 = bridgeProgress(s.w, 8, 10);
+    expect(p0).toBeGreaterThan(0);
+    expect(p0).toBeLessThan(1);
+    const eco = s.w.ecology!;
+    eco.flow[2 * 20 + 2] = 1; eco.flowDir[2 * 20 + 2] = 2; // a new stream far away
+    eco.hydroVersion++;
+    expect(bridgeProgress(s.w, 8, 10)).toBe(p0);
+    workUntil(s, 1);
+    expect(isBridgeTile(s.w, 9, 10)).toBe(true);
+  });
+
+  it('resets progress when the river or banks next to the site change', () => {
+    const s = site();
+    workUntil(s, 0.4);
+    expect(bridgeProgress(s.w, 8, 10)).toBeGreaterThan(0);
+    const eco = s.w.ecology!;
+    eco.flow[12 * 20 + 9] = 2.5; // the river narrows next to the site
+    eco.hydroVersion++;
+    expect(bridgeProgress(s.w, 8, 10)).toBe(0);
+  });
+
+  it('resets progress when terrain next to the site moves', () => {
+    const s = site();
+    workUntil(s, 0.4);
+    s.w.terrain.raise(7, 11);
+    s.w.ecology!.hydroVersion++;
+    expect(bridgeProgress(s.w, 8, 10)).toBe(0);
   });
 });

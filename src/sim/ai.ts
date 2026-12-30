@@ -1,11 +1,11 @@
 // Rival AI: simple, deterministic. Queues actions only; they apply at the start of the next tick.
-import { isEnemyTerritory, queueAction, SCULPT_COST } from './actions';
+import { editTouchesEnemyTerritory, isEnemyTerritory, queueAction, SCULPT_COST } from './actions';
 import { aiMemory, isProvoked } from './aiState';
 import { PACING } from './pacing';
 import { isRaider, tribePopulation } from './people';
 import { POWER_COST } from './powers';
 import { hasHouse, syncIndex } from './spatial';
-import { isWaterTile } from './terrain';
+import { isWaterTile, tileEditFootprint } from './terrain';
 import { WATER_LEVEL, type House, type PowerId, type TribeId, type WorldState } from './types';
 
 /** tickWorld runs the AI for AI_TRIBE every AI_PERIOD ticks. */
@@ -212,7 +212,9 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
       let touchesHouse = false;
       for (let k = 0; k < 4 && !touchesHouse; k++)
         if (c[k] === moved && houseCorner(x + (k & 1), z + (k >> 1))) touchesHouse = true;
-      if (touchesHouse || isEnemyTerritory(world, tribe, x, z)) continue;
+      // #57: the same territory rule as player edits, including corners moved by propagation.
+      if (touchesHouse || isEnemyTerritory(world, tribe, x, z) || editTouchesEnemyTerritory(world, tribe, x, z, kind)) continue;
+      if (riskyEdit(world, tribe, x, z, kind, houseCorner)) continue;
       edits.push({ kind, x, z, dev: Math.abs(moved - target) });
     }
   edits.sort((a, b) => b.dev - a.dev); // stable
@@ -221,6 +223,47 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
     const e = edits[k]!;
     queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
   }
+}
+
+const fpScratch: number[] = [];
+
+/**
+ * True when the AI should skip an edit: its step-rule propagation would move a corner of any house tile, or (#61)
+ * it reshapes a river or its banks (a moved corner touches a tile within 1 of flowing or pooled freshwater) while
+ * one of the AI's own houses lies within aiRiverGuardRadius of the edited area, so hydrology could reroute the
+ * river onto the house. Checks only the edit's footprint (a few vertices), no hydrology run.
+ */
+function riskyEdit(
+  world: WorldState, tribe: TribeId, x: number, z: number, kind: 'raise' | 'lower',
+  houseCorner: (vx: number, vz: number) => boolean,
+): boolean {
+  const t = world.terrain;
+  const n = t.size + 1;
+  const fp = tileEditFootprint(t, x, z, kind === 'raise' ? 1 : -1, fpScratch);
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const v of fp) {
+    const vx = v % n, vz = (v - vx) / n;
+    if (houseCorner(vx, vz)) return true;
+    if (vx < x0) x0 = vx;
+    if (vx > x1) x1 = vx;
+    if (vz < z0) z0 = vz;
+    if (vz > z1) z1 = vz;
+  }
+  const eco = world.ecology;
+  if (!eco || fp.length === 0) return false;
+  // Tiles touching a moved vertex span x0-1..x1, z0-1..z1; one more tile out covers their river banks.
+  let river = false;
+  for (let tz = Math.max(0, z0 - 2); tz <= Math.min(t.size - 1, z1 + 1) && !river; tz++)
+    for (let tx = Math.max(0, x0 - 2); tx <= Math.min(t.size - 1, x1 + 1); tx++)
+      if (eco.flow[tz * t.size + tx]! > 0) { river = true; break; }
+  if (!river) return false;
+  const r = PACING.aiRiverGuardRadius;
+  for (const h of world.houses) {
+    if (h.tribe !== tribe) continue;
+    const hx = Math.floor(h.x), hz = Math.floor(h.z);
+    if (hx >= x0 - 1 - r && hx <= x1 + r && hz >= z0 - 1 - r && hz <= z1 + r) return true;
+  }
+  return false;
 }
 
 /** The k-th (0-based) element of `items` belonging to `tribe`, without building a filtered array. */

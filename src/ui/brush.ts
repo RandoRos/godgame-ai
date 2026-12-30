@@ -38,8 +38,8 @@ export interface PowerSource {
   affordable?(id: PowerId): boolean;
   /** Left-click terrain tool when no power is selected, or null for the neutral inspect cursor. */
   terrainMode?(): TerrainMode;
-  /** False blocks raise/lower on tile (x, z) (e.g. enemy territory or not enough mana). Missing means allowed. */
-  canEdit?(x: number, z: number): boolean;
+  /** False blocks the `op` edit on tile (x, z) (e.g. enemy territory or not enough mana). Missing means allowed. */
+  canEdit?(x: number, z: number, op: 'raise' | 'lower'): boolean;
   /** Non-null while the player is aiming an RTS Gather or Attack target click. */
   orderTarget?(): OrderTargetMode | null;
   /** Called after an RTS order click is emitted so the UI can disarm targeting. */
@@ -107,7 +107,7 @@ export function createInputController(deps: InputControllerDeps): InputControlle
     if (!active || !pos) return;
     const r = pickAt(pos);
     if (!r || !throttle.tryFire(now())) return;
-    if ((active.mode.kind === 'raise' || active.mode.kind === 'lower') && deps.powers?.canEdit && !deps.powers.canEdit(r.tile.x, r.tile.z)) {
+    if ((active.mode.kind === 'raise' || active.mode.kind === 'lower') && deps.powers?.canEdit && !deps.powers.canEdit(r.tile.x, r.tile.z, active.mode.kind)) {
       return;
     }
     deps.emit(actionFor(active.mode, r));

@@ -5,7 +5,7 @@ import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
 import { PACING } from './pacing';
 import { castPower } from './powers';
-import { isWaterTile, lowerTile, raiseTile } from './terrain';
+import { isWaterTile, lowerTile, raiseTile, tileEditFootprint } from './terrain';
 import type { PlayerAction, TribeId, TribeStance, WorldState } from './types';
 
 const VALID_STANCES: ReadonlySet<TribeStance> = new Set(['settle', 'gather', 'attack']);
@@ -41,17 +41,59 @@ export function isEnemyTerritory(world: WorldState, tribe: TribeId, tx: number, 
   return nearestEnemy <= TERRITORY_RADIUS && nearestEnemy <= nearestOwn;
 }
 
+export type TileEditOp = 'raise' | 'lower';
+
+const footprintScratch: number[] = [];
+const territoryMemo = new Map<number, boolean>();
+
+/**
+ * True when raising or lowering tile (x, z) would move a vertex inside `tribe`'s enemy territory, counting the
+ * corners moved by the step-rule propagation (#57), not just the clicked tile's own corners. A vertex is inside
+ * when every on-grid tile sharing it is enemy territory; vertices on the territory edge may move (so tiles just
+ * outside stay editable), which keeps every corner of an enemy house and its yard fixed.
+ */
+export function editTouchesEnemyTerritory(world: WorldState, tribe: TribeId, x: number, z: number, op: TileEditOp): boolean {
+  const t = world.terrain;
+  const n = t.size + 1;
+  const moved = tileEditFootprint(t, x, z, op === 'raise' ? 1 : -1, footprintScratch);
+  territoryMemo.clear();
+  const enemyTile = (tx: number, tz: number): boolean => {
+    const ti = tz * t.size + tx;
+    let v = territoryMemo.get(ti);
+    if (v === undefined) { v = isEnemyTerritory(world, tribe, tx, tz); territoryMemo.set(ti, v); }
+    return v;
+  };
+  for (const v of moved) {
+    const vx = v % n, vz = (v - vx) / n;
+    let inside = true, any = false;
+    // The (up to) four tiles sharing vertex (vx, vz).
+    for (let tz = vz - 1; tz <= vz && inside; tz++)
+      for (let tx = vx - 1; tx <= vx; tx++) {
+        if (tx < 0 || tz < 0 || tx >= t.size || tz >= t.size) continue;
+        any = true;
+        if (!enemyTile(tx, tz)) { inside = false; break; }
+      }
+    if (inside && any) return true;
+  }
+  return false;
+}
+
 /**
  * Check whether `tribe` is allowed to raise or lower tile (x, z). Shared by sim action execution and
  * UI brush feedback so both enforce the exact same bounds, territory, and mana rules.
+ * Territory (#57): the edit is refused when it would move a vertex inside enemy territory, including vertices
+ * moved by propagation (see `editTouchesEnemyTerritory`). Pass `op` for an exact answer; without it the check is conservative and
+ * reports 'territory' when either a raise or a lower would reach enemy territory.
  */
-export function canEditTile(world: WorldState, tribe: TribeId, x: number, z: number): TileEditCheck {
+export function canEditTile(world: WorldState, tribe: TribeId, x: number, z: number, op?: TileEditOp): TileEditCheck {
   if (tribe !== 0 && tribe !== 1) return { ok: false, reason: 'bounds' };
   const size = world.terrain.size;
   if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= size || z >= size) {
     return { ok: false, reason: 'bounds' };
   }
   if (isEnemyTerritory(world, tribe, x, z)) return { ok: false, reason: 'territory' };
+  if (op !== 'lower' && editTouchesEnemyTerritory(world, tribe, x, z, 'raise')) return { ok: false, reason: 'territory' };
+  if (op !== 'raise' && editTouchesEnemyTerritory(world, tribe, x, z, 'lower')) return { ok: false, reason: 'territory' };
   if (world.mana[tribe] < SCULPT_COST) return { ok: false, reason: 'mana' };
   return { ok: true };
 }
@@ -89,7 +131,7 @@ function applyActionInternal(world: WorldState, action: PlayerAction, rng: () =>
     case 'raise':
     case 'lower': {
       const { x, z, tribe } = action;
-      const check = canEditTile(world, tribe, x, z);
+      const check = canEditTile(world, tribe, x, z, action.kind);
       if (!check.ok) return { ok: false, hydroDirty: false };
       const t = world.terrain;
       const n = t.size + 1;

@@ -281,10 +281,12 @@ describe('great rivers and lakes: hydrology', () => {
     const wk = w.walkers[0]!;
     expect(isRiverTile(w, Math.floor(wk.x), Math.floor(wk.z))).toBe(false);
 
-    // Walkers standing on river tiles cannot settle there.
+    // Walkers standing on river tiles cannot settle there. A shallow ford (flow below riverBlockFlow) is used: a walker
+    // left on a deep river tile is moved to dry land instead (#59), where it could settle.
     const w2 = mkWorld(t);
     w2.ecology = createEmptyEcology(16);
-    w2.ecology.flow[8 * 16 + 8] = 3;
+    w2.ecology.flow[8 * 16 + 8] = 1;
+    w2.ecology.flowDir[8 * 16 + 8] = 0; // flowing (a pool with flowDir -1 is a lake and blocks)
     w2.walkers.push({ id: 5, tribe: 0, x: 8.5, z: 8.5, strength: 1 });
     const rng = mulberry32(1);
     for (let i = 0; i < 60; i++) {

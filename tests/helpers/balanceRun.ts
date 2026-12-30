@@ -1,0 +1,125 @@
+// Headless passive-player game runner for multi-seed balance checks (#65). The player never acts; the rival AI
+// plays normally. Collects pacing milestones and peacetime-violence counters from the event log.
+import {
+  GRID_SIZE, aiMemory, createTerrain, createWorld, drainEvents, housePopulation, isRiverTile, isWaterBlocked, mulberry32, tickWorld,
+} from '../../src/sim';
+import type { WorldState } from '../../src/sim';
+
+export const MIN = 600; // ticks per game minute at 1x
+
+/** Seed pairs (terrain seed, world seed) used by the balance checks; (1,1) is the default game in main.ts. */
+export const BALANCE_SEEDS: ReadonlyArray<readonly [number, number]> = [[1, 1], [2, 7], [42, 3], [3, 5], [7, 11], [10, 3]];
+
+export interface BalanceStats {
+  seed: readonly [number, number];
+  ticks: number;
+  /** Tick of the rival's first attack order, or null. */
+  firstWave: number | null;
+  /** Rival attack orders issued. */
+  waves: number;
+  /** Tick of the rival's first power cast, or null. */
+  firstPower: number | null;
+  /** Tick at which the passive player was eliminated, or null if alive at the end. */
+  eliminated: number | null;
+  /** Combat hits (walker or garrison) while both tribes were in 'settle'. */
+  peaceCombat: number;
+  /** House damage or capture events while both tribes were in 'settle'. */
+  peaceRaids: number;
+  peaceCaptures: number;
+  /** All house captures (any stance). */
+  captures: number;
+  /** Most captures of any single house over the run. */
+  maxCapturesPerHouse: number;
+  /** Shortest gap in ticks between two captures of the same house, or null if no house was captured twice. */
+  minRecaptureGap: number | null;
+  /** Tick at which the rival was first provoked (aiMemory.provokedAt[1]), or null if never. */
+  rivalProvoked: number | null;
+  /** Rival houses washed away by rivers (destroyed on a river tile). */
+  rivalHousesToWater: number;
+  /** Most walkers standing on blocked water at any sampled tick. */
+  maxTrapped: number;
+  /** Final people per tribe (house population + walker strength). */
+  people: [number, number];
+  houses: [number, number];
+  /** Deterministic fingerprint of the final state. */
+  hash: number;
+  usPerTick: number;
+  /** Mean tickWorld cost over the last 15 game minutes of the run (or the whole run if shorter). */
+  usPerTickLate: number;
+}
+
+function fingerprint(w: WorldState): number {
+  let h = 2166136261;
+  const mix = (v: number) => { h = Math.imul(h ^ (Math.round(v * 1000) | 0), 16777619); };
+  mix(w.tick); mix(w.mana[0]); mix(w.mana[1]);
+  for (const k of w.walkers) { mix(k.id); mix(k.x); mix(k.z); mix(k.strength); mix(k.tribe); }
+  for (const k of w.houses) { mix(k.id); mix(k.x); mix(k.z); mix(k.level); mix(k.tribe); mix(housePopulation(k)); }
+  for (let i = 0; i < w.terrain.heights.length; i++) mix(w.terrain.heights[i]!);
+  return h >>> 0;
+}
+
+export function runPassiveGame(seed: readonly [number, number], ticks: number): BalanceStats {
+  const w = createWorld(createTerrain(GRID_SIZE, seed[0]), seed[1]);
+  const rng = mulberry32(12345);
+  const s: BalanceStats = {
+    seed, ticks, firstWave: null, waves: 0, firstPower: null, eliminated: null, peaceCombat: 0, peaceRaids: 0,
+    peaceCaptures: 0, captures: 0, maxCapturesPerHouse: 0, minRecaptureGap: null, rivalProvoked: null, rivalHousesToWater: 0, maxTrapped: 0, people: [0, 0], houses: [0, 0], hash: 0, usPerTick: 0, usPerTickLate: 0,
+  };
+  let time = 0, lateTime = 0, lateTicks = 0;
+  const lateFrom = Math.max(0, ticks - 15 * MIN);
+  const captureCount = new Map<number, number>();
+  const lastCapture = new Map<number, number>();
+  while (w.tick < ticks && w.winner === null) {
+    const t0 = performance.now();
+    tickWorld(w, rng);
+    const dt = performance.now() - t0;
+    time += dt;
+    if (w.tick > lateFrom) { lateTime += dt; lateTicks++; }
+    const peace = w.stances[0] === 'settle' && w.stances[1] === 'settle';
+    for (const e of drainEvents(w)) {
+      if (e.kind === 'stanceChanged' && e.tribe === 1 && e.stance === 'attack') { s.waves++; s.firstWave ??= e.tick; }
+      else if (e.kind === 'powerCast' && e.tribe === 1) s.firstPower ??= e.tick;
+      else if (e.kind === 'gameOver' && e.winner === 1) s.eliminated = e.tick;
+      else if (e.kind === 'combatHit' && peace) s.peaceCombat++;
+      else if (e.kind === 'houseDamaged' && peace) s.peaceRaids++;
+      else if (e.kind === 'houseCaptured') {
+        if (peace) s.peaceCaptures++;
+        s.captures++;
+        const c = (captureCount.get(e.id) ?? 0) + 1;
+        captureCount.set(e.id, c);
+        if (c > s.maxCapturesPerHouse) s.maxCapturesPerHouse = c;
+        const last = lastCapture.get(e.id);
+        if (last !== undefined && (s.minRecaptureGap === null || e.tick - last < s.minRecaptureGap)) s.minRecaptureGap = e.tick - last;
+        lastCapture.set(e.id, e.tick);
+      }
+      else if (e.kind === 'houseDestroyed' && e.tribe === 1 && isRiverTile(w, Math.floor(e.x), Math.floor(e.z))) s.rivalHousesToWater++;
+    }
+    if (w.tick % 100 === 0) {
+      let trapped = 0;
+      for (const k of w.walkers) if (isWaterBlocked(w, Math.floor(k.x), Math.floor(k.z))) trapped++;
+      if (trapped > s.maxTrapped) s.maxTrapped = trapped;
+    }
+  }
+  s.ticks = w.tick;
+  const provokedAt = aiMemory(w).provokedAt[1];
+  s.rivalProvoked = provokedAt >= 0 ? provokedAt : null;
+  for (const k of w.walkers) s.people[k.tribe] += k.strength;
+  for (const k of w.houses) { s.people[k.tribe] += housePopulation(k); s.houses[k.tribe]++; }
+  s.hash = fingerprint(w);
+  s.usPerTick = (time * 1000) / Math.max(1, w.tick);
+  s.usPerTickLate = lateTicks > 0 ? (lateTime * 1000) / lateTicks : 0;
+  return s;
+}
+
+const fmtMin = (t: number | null, none: string) => (t === null ? none : (t / MIN).toFixed(1));
+
+/** One markdown table row per run. */
+export function formatBalanceTable(rows: readonly BalanceStats[]): string {
+  const head = '| Seed | Rival provoked (min) | First wave (min) | Waves | First power (min) | Player eliminated (min) | Peace combat | Peace raids | Peace captures | Captures | Max captures / house | Min recapture gap (ticks) | Rival houses to water | Max trapped | People P/R | us/tick (all / last 15 min) |';
+  const sep = '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
+  const body = rows.map((r) =>
+    `| (${r.seed[0]},${r.seed[1]}) | ${fmtMin(r.rivalProvoked, 'never')} | ${fmtMin(r.firstWave, 'none')} | ${r.waves} | ${fmtMin(r.firstPower, 'none')} | ` +
+    `${fmtMin(r.eliminated, `alive at ${(r.ticks / MIN).toFixed(0)}`)} | ${r.peaceCombat} | ${r.peaceRaids} | ${r.peaceCaptures} | ` +
+    `${r.captures} | ${r.maxCapturesPerHouse} | ${r.minRecaptureGap ?? '-'} | ${r.rivalHousesToWater} | ${r.maxTrapped} | ${r.people[0]}/${r.people[1]} | ${r.usPerTick.toFixed(0)} / ${r.usPerTickLate.toFixed(0)} |`);
+  return [head, sep, ...body].join('\n');
+}
