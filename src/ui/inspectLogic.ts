@@ -1,4 +1,5 @@
 // Pure hover-inspection logic for buildings and walkers. No DOM or three.js, runs in Vitest.
+import { bridgeAxisAt } from '../sim/hydrology';
 import { houseUpgradeInfo, isRaider, isSoldier, type HouseUpgradeInfo } from '../sim/people';
 import type { House, TribeId, Walker, WorldState } from '../sim/types';
 
@@ -30,7 +31,14 @@ export interface WalkerInspect {
   soldier: boolean;
 }
 
-export type TileInspect = HouseInspect | WalkerInspect | null;
+export interface BridgeInspect {
+  kind: 'bridge';
+  x: number;
+  z: number;
+  axis: 1 | 2;
+}
+
+export type TileInspect = HouseInspect | WalkerInspect | BridgeInspect | null;
 
 /** Format sim ticks (10 ticks = 1 s at 1x speed) as m:ss. */
 export function formatSimCountdown(ticks: number): string {
@@ -101,6 +109,10 @@ export function inspectTile(world: WorldState, tx: number, tz: number): TileInsp
   }
   if (best) {
     return { kind: 'walker', walker: best, tribe: best.tribe, strength: best.strength, raider: isRaider(best), soldier: isSoldier(best) };
+  }
+  const axis = bridgeAxisAt(world, tx, tz);
+  if (axis === 1 || axis === 2) {
+    return { kind: 'bridge', x: tx, z: tz, axis };
   }
   return null;
 }

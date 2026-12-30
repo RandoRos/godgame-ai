@@ -47,6 +47,10 @@ const CSS = `
 `;
 
 function renderInspectHtml(data: Exclude<TileInspect, null>): string {
+  if (data.kind === 'bridge') {
+    const dir = data.axis === 1 ? 'East–West' : 'North–South';
+    return `<div class="gg-insp-hd"><span class="gg-insp-title">Wooden Bridge</span><span class="gg-insp-lvl">${dir}</span></div><div class="gg-insp-req">Built by settlers · Walkers can cross</div>`;
+  }
   const tribeName = data.tribe === 0 ? 'Your' : 'Rival';
   if (data.kind === 'walker') {
     const role = data.soldier ? (data.raider ? 'Soldier (Raider)' : 'Soldier') : data.raider ? 'Raider' : 'Follower';

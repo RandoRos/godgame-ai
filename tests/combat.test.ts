@@ -202,7 +202,7 @@ describe('calmer mana cap & staggered AI earthquake grace', () => {
   it('caps mana at MAX_MANA', () => {
     const w = mkWorld(flat(16));
     w.houses.push({ id: 1, tribe: 0, x: 8.5, z: 8.5, level: 5 });
-    w.mana[0] = MAX_MANA - 0.001;
+    w.mana[0] = MAX_MANA - PACING.manaPerPop * 0.5;
     tickWorld(w, mulberry32(1));
     expect(w.mana[0]).toBe(MAX_MANA);
   });

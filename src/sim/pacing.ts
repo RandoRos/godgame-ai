@@ -96,15 +96,25 @@ export const PACING = {
   /** Chebyshev radius around an enemy house claimed as enemy territory (unless a friendly house is strictly closer). */
   territoryRadius: 4,
   /**
-   * Mana per tick per person living in a house (~3x slower than prototype): 10 people give 0.12 mana/s,
-   * so an early village affords Swamp (25) after ~4-5 min, Earthquake (60) after ~8-10 min, and Flood (300)
-   * stays a true late-game miracle.
+   * Mana per tick per person living in a house (#43 slower mana gathering): 10 people give 0.065 mana/s,
+   * so an early village affords Swamp (25) after ~5-7 min, Earthquake (60) after ~9-12 min, and Flood (300)
+   * stays a true late-game miracle while terrain sculpting stays a meaningful mana choice.
    */
-  manaPerPop: 0.0012,
+  manaPerPop: 0.00065,
   /** Mana per tick per point of walker strength (small: walkers are not productive). */
-  manaPerWalker: 0.0002,
+  manaPerWalker: 0.0001,
   /** Hard cap on stored mana per tribe so late-game stockpiles don't grow without bound. */
   maxMana: 500,
+
+  // ------------------------------------------------------- rivers & bridges
+  /** Minimum river flow that blocks walkers unless bridged (shallow mountain streams below this act as fords). */
+  riverBlockFlow: 1.5,
+  /** Maximum contiguous river tiles a single settler bridge can span (covers wide great rivers and wet banks). */
+  bridgeMaxSpan: 3,
+  /** Minimum Chebyshev spacing (in tiles) between distinct bridges so crossings stay strategic chokepoints. */
+  bridgeMinSpacing: 5,
+  /** Cumulative worker effort on a riverbank tile required to complete a bridge across an orthogonal span. */
+  bridgeBuildEffort: 12,
 
   // --------------------------------------------------------------- rival AI
   /**

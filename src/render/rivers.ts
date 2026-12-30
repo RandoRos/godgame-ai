@@ -765,6 +765,30 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
       return Number.isFinite(s) ? s : tileGround(t, x, z) + FALLBACK_LIFT;
     };
 
+    // 04 | Sim-built wooden bridges (multi-tile spans across great rivers, 1:1 with eco.bridges).
+    const simBridges = eco.bridges;
+    if (simBridges) {
+      for (let tz = 0; tz < size; tz++) {
+        for (let tx = 0; tx < size; tx++) {
+          const ti = tz * size + tx;
+          const axis = simBridges[ti]!;
+          if (axis !== 1 && axis !== 2) continue;
+          const cx = tx + 0.5, cz = tz + 0.5;
+          const yCur = groundY(t, cx, cz);
+          const surf = surfOf(ti, tx, tz);
+          // Check whether this bridge tile joins a neighbour along its crossing axis (multi-arch span).
+          const dx = axis === 1 ? 1 : 0, dz = axis === 2 ? 1 : 0;
+          const hasPrev = tx - dx >= 0 && tz - dz >= 0 && simBridges[(tz - dz) * size + (tx - dx)] === axis;
+          const hasNext = tx + dx < size && tz + dz < size && simBridges[(tz + dz) * size + (tx + dx)] === axis;
+          const scale = (hasPrev || hasNext) ? 0.84 : 0.92;
+          // makeArchedBridgeGeo() spans along local X: axis 1 (E-W) -> rotY = 0, axis 2 (N-S) -> rotY = PI/2.
+          const rotY = axis === 1 ? 0 : Math.PI / 2;
+          bridges.push([cx, cz]);
+          addProp({ kind: 'bridge', x: cx, y: Math.max(yCur + 0.02, surf - 0.03), z: cz, rotY, scale }, 0);
+        }
+      }
+    }
+
     for (let sIdx = 0; sIdx < starts.length; sIdx++) {
       const st = starts[sIdx]!;
       const raw: RawPt[] = [];
@@ -868,7 +892,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
           || (tx + 1 < size && roads[ti + 1]! >= 50)
           || (tz > 0 && roads[ti - size]! >= 50)
           || (tz + 1 < size && roads[ti + size]! >= 50);
-        if (calm && roadHere && riverHalfWidth(pt.flow) < 1.0 && farFrom(bridges, pt.x, pt.z, 5.5) && farFromProps(pt.x, pt.z, 1.4)) {
+        if (!simBridges && calm && roadHere && riverHalfWidth(pt.flow) < 1.0 && farFrom(bridges, pt.x, pt.z, 5.5) && farFromProps(pt.x, pt.z, 1.4)) {
           bridges.push([pt.x, pt.z]);
           addProp({ kind: 'bridge', x: pt.x, y: Math.max(yCur + 0.02, pt.surf - 0.05), z: pt.z, rotY: flowYaw, scale: 0.92 }, 0);
           continue;
