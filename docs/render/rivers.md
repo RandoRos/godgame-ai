@@ -57,7 +57,7 @@ GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed,
   Since #32 the advection is slower (phase rate 0.18, velocity scale 1.9; fall-face streaks 0.85 and 1.25), and surface speed
   from steepness is `st × 1.6 + min(1, max(0, (st − 0.08) × 3.5))` in `buildSurfaceGrid`.
 - **Lighting**: analytic sky reflection, bank occlusion (two steps along the reflected ray over the height field), GGX sun glints,
-  Beer–Lambert body colour over the bed, caustics in the shallows.
+  Beer–Lambert body colour over the bed (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L189), live-overridable via `applyLook`), caustics in the shallows.
 - **White water**: fall-face streaks, rapids on fast reaches, chutes on sloped reaches, lip and plunge churn (`aWater.y`, reduced to
   25% on fall faces so cascades don't turn into a flat white sheet), shore foam, and an estuary churn band.
 - **Veils** (kind 2): aerated curtains with gaps, fading at the sheet edges.

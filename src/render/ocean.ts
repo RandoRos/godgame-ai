@@ -53,8 +53,8 @@ export interface Ocean {
   setSize(width: number, height: number): void;
   /** Apply the ocean subset of the render settings. Cheap; resizes the reflection target if needed. */
   applySettings(s: OceanSettings): void;
-  /** Dev-only Look water colour override (shallow/deep/subsurface scatter, #83). */
-  applyLook?(look: Pick<LookSettings, 'seaWaterColor'>): void;
+  /** Dev-only Look water colour override (shallow/deep/subsurface scatter + adaptive absorption, #83). */
+  applyLook(look: Pick<LookSettings, 'seaWaterColor'>): void;
   /** Top-level scene objects whose name starts with one of these are skipped in the reflection pass. */
   reflectionCull: string[];
   dispose(): void;
@@ -164,8 +164,14 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const uWaveH = uniform(1);
   const uChop = uniform(1);
   const uWind = uniform(new THREE.Vector2(Math.cos(windAngle), Math.sin(windAngle)));
-  const uAbsorb = uniform(new THREE.Vector3(2.2, 0.42, 0.3));
   const defaultSeaPal = seaWaterPalette(DEFAULT_LOOK.seaWaterColor);
+  const absorbBase = new THREE.Vector3(...defaultSeaPal.absorb);
+  let curClarity = 0.7;
+  const uAbsorb = uniform(absorbBase.clone());
+  const syncAbsorb = (): void => {
+    const murk = THREE.MathUtils.lerp(2.0, 0.6, THREE.MathUtils.clamp(curClarity, 0, 1));
+    uAbsorb.value.copy(absorbBase).multiplyScalar(murk);
+  };
   const uShallowCol = uniform(new THREE.Vector3(...defaultSeaPal.shallow));
   const uDeepCol = uniform(new THREE.Vector3(...defaultSeaPal.deep));
   const uSubsurfaceCol = uniform(new THREE.Vector3(...defaultSeaPal.subsurface));
@@ -560,8 +566,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     uWavePeak.value = spectrum.peak;
     uWaveH.value = height;
     uChop.value = chop;
-    const murk = THREE.MathUtils.lerp(2.0, 0.6, THREE.MathUtils.clamp(s.waterClarity, 0, 1));
-    uAbsorb.value.set(2.2 * murk, 0.42 * murk, 0.3 * murk);
+    curClarity = s.waterClarity;
+    syncAbsorb();
     uFoamAmt.value = THREE.MathUtils.clamp(s.foam, 0, 2);
   }
   function applyLook(look: Pick<LookSettings, 'seaWaterColor'>): void {
@@ -569,6 +575,8 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     uShallowCol.value.set(...pal.shallow);
     uDeepCol.value.set(...pal.deep);
     uSubsurfaceCol.value.set(...pal.subsurface);
+    absorbBase.set(...pal.absorb);
+    syncAbsorb();
   }
   applySettings({ reflections: true, reflectionScale: 0.5, waveHeight: 1, waveChoppiness: 1, waterClarity: 0.7, foam: 1 });
 

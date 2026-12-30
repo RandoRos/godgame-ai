@@ -14,7 +14,7 @@ Jacobian whitecaps, shore-parallel breakers from a signed distance-to-shore fiel
 Schlick Fresnel, GGX sun specular, planar reflection with an oblique clip plane, Beer–Lambert absorption, caustics and Worley foam.
 
 `Ocean` methods: `setMapSize`, `updateCamera(camera)`, `renderReflection(renderer, scene, camera)`, `setReflections(on)`,
-`setSize(w, h)`, `applySettings(OceanSettings)`, `reflectionCull` (name prefixes skipped in the reflection pass), `dispose`.
+`setSize(w, h)`, `applySettings(OceanSettings)`, `applyLook(look)`, `reflectionCull` (name prefixes skipped in the reflection pass), `dispose`.
 
 ## Shared water lighting
 
@@ -52,7 +52,7 @@ sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with no ri
 | `G` (oceanWaves.ts) | `9.8 × 0.32` | Game-scale gravity (one unit is a tile). |
 | `windAngle` (ocean.ts) | 0.62 rad | Wind direction for the spectrum. |
 | [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L67) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX, river mist and river bank rocks (`river-rocks`, since #32) are not reflected. |
-| Water colours | `deepAlb` in the shader | Shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB values converted to linear) by depth 0.45..3.2. |
+| Water colours | `uShallowCol` / `uDeepCol` / `uSubsurfaceCol` + adaptive `uAbsorb` from [`seaWaterPalette`](../../src/render/look.ts#L158) | Default `#14ada8`: shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB converted to linear) by depth 0.45..3.2; live-overridable via `applyLook`. |
 
 ## Textures (`oceanTextures.ts`)
 
@@ -66,6 +66,6 @@ Generated once on the CPU with fixed seeds: [`makeWaterNormalTexture`](../../src
 |---|---|
 | Wave size and chop at runtime | `waveHeight`, `waveChoppiness` settings. |
 | Wavelength range | `maxLen`/`minLen` defaults of `makeSpectrum`. |
-| Water colour | `deepAlb` mix in the ocean shader; absorption base `uAbsorb`. |
+| Water colour | [`DEFAULT_LOOK`](../../src/render/look.ts#L25) / [`seaWaterPalette`](../../src/render/look.ts#L158) (or live via `ocean.applyLook`). |
 | What appears in reflections | `DEFAULT_REFLECTION_CULL`. |
 | Reflection cost | `reflectionScale`, or turn `reflections` off (the `low` preset does). |

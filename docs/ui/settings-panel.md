@@ -17,10 +17,10 @@ Open/closed state persists in `localStorage['gg.settingsPanelOpen']` (`'1'` / `'
   (e.g. AO intensity needs AO).
 - An FPS readout with a sparkline (polled 4× per second while open) and a backend badge (`webgpu` / `webgl2`).
 - A copy button that copies the settings as JSON.
-- **Dev-only Look section (`#83`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L28)
+- **Dev-only Look section (`#83`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L54)
   when `import.meta.env.DEV` is true or `?look` is in the URL). Exposes `<input type="color">` pickers from
   [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L14) (shadow/highlight tint, god-ray colour, sea and river water colours),
-  **Copy values** / **Paste values** JSON buttons, and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L23), stored
+  **Copy values** / **Paste values** JSON buttons, and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L25), stored
   separately in `localStorage['gg.lookSettings']` so presets and player settings stay untouched.
 
 ## Data flow
@@ -41,7 +41,7 @@ Values are validated and clamped with [`sanitizeValue`](../../src/ui/settingsPan
 ## What to change
 
 - Slider ranges, steps, labels, hints, grouping: [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38).
-- Dev Look colour pickers: [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L14) and [`LookSettings`](../../src/render/look.ts#L7).
+- Dev Look colour pickers: [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L14) and [`LookSettings`](../../src/render/look.ts#L9).
 - Preset values: [render settings](../render/settings.md).
 - Storage keys: [`SETTINGS_STORAGE_KEY`](../../src/ui/settingsPanelLogic.ts#L8), [`LOOK_STORAGE_KEY`](../../src/ui/lookPanelLogic.ts#L5).
 

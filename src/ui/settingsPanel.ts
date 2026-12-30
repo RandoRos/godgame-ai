@@ -3,8 +3,8 @@ import type { QualityPreset, RenderSettings } from '../render/settings';
 import type { LookSettings } from '../render/look';
 import { acquireTheme, createPanel, injectCss, releaseTheme, svgEl } from './theme';
 import {
-  LOOK_SPECS, LOOK_STORAGE_KEY, diffLook, parseLookJson, parseStoredLook, sanitizeLookPatch, serializeLook,
-  type ColorSpec,
+  LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, serializeLook,
+  type ColorSpec, type LookController,
 } from './lookPanelLogic';
 import {
   PRESET_LABEL, PRESET_ORDER, SETTINGS_STORAGE_KEY, SETTING_GROUPS, SETTING_SPECS,
@@ -320,15 +320,10 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
   }
 
   // Optional dev-only Look section (#83): colour pickers, JSON copy/paste, own localStorage key.
-  let lookSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let lookStatusTimer: ReturnType<typeof setTimeout> | null = null;
-  let lookCur: LookSettings | null = null;
+  let lookCtrl: LookController | null = null;
   if (opts.look) {
     const lookOpts = opts.look;
-    const lookDefaults = lookOpts.defaults ?? lookOpts.initial;
-    let curLook = parseStoredLook(readStore(LOOK_STORAGE_KEY), lookOpts.initial);
-    lookCur = curLook;
-
     const grp = el('section', 'gg-set-group gg-look-group');
     grp.dataset.open = 'true';
     grp.dataset.lookPanel = 'true';
@@ -349,11 +344,6 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     });
     const gb = el('div', 'gg-set-gbody');
 
-    const persistLook = (): void => {
-      if (lookSaveTimer !== null) clearTimeout(lookSaveTimer);
-      lookSaveTimer = setTimeout(() => { lookSaveTimer = null; writeStore(LOOK_STORAGE_KEY, serializeLook(curLook)); }, 200);
-    };
-
     const status = el('div', 'gg-look-status', '');
     status.setAttribute('role', 'status');
     const flashLookStatus = (msg: string, isErr = false): void => {
@@ -364,24 +354,21 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     };
 
     const lookRows: Array<{ render(): void }> = [];
-    const lookResetBtn = button('gg-set-btn gg-set-reset', '↺ Reset', () => commitLook(lookDefaults), 'Reset Look values to code defaults');
-
+    const lookResetBtn = button('gg-set-btn gg-set-reset', '↺ Reset', () => ctrl.reset(), 'Reset Look values to code defaults');
     const renderLook = (): void => {
       for (const r of lookRows) r.render();
-      lookResetBtn.disabled = Object.keys(diffLook(lookDefaults, curLook)).length === 0;
+      lookResetBtn.disabled = !ctrl.isModified();
     };
 
-    const commitLook = (patch: Partial<LookSettings>): void => {
-      const clean = sanitizeLookPatch(patch);
-      const next = { ...curLook, ...clean };
-      const diff = diffLook(curLook, next);
-      if (Object.keys(diff).length === 0) return;
-      curLook = next;
-      lookCur = curLook;
-      renderLook();
-      persistLook();
-      lookOpts.onChange(diff);
-    };
+    const ctrl = createLookController({
+      initial: lookOpts.initial,
+      defaults: lookOpts.defaults,
+      readStore: () => readStore(LOOK_STORAGE_KEY),
+      writeStore: (raw) => writeStore(LOOK_STORAGE_KEY, raw),
+      onChange: (patch) => lookOpts.onChange(patch),
+      onRender: renderLook,
+    });
+    lookCtrl = ctrl;
 
     const buildColorRow = (spec: ColorSpec): void => {
       const row = el('div', 'gg-set-row');
@@ -389,23 +376,24 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
       const line = el('div', 'gg-set-line');
       const label = el('span', undefined, spec.label);
       const pick = el('div', 'gg-look-pick');
-      const hex = el('span', 'gg-look-hex', curLook[spec.key]);
+      const initialVal = ctrl.get()[spec.key];
+      const hex = el('span', 'gg-look-hex', initialVal);
       const input = el('input', 'gg-look-color');
       input.type = 'color';
-      input.value = curLook[spec.key];
+      input.value = initialVal;
       input.setAttribute('aria-label', spec.label);
-      input.addEventListener('input', () => commitLook({ [spec.key]: input.value }));
-      row.addEventListener('dblclick', () => commitLook({ [spec.key]: lookDefaults[spec.key] }));
+      input.addEventListener('input', () => ctrl.commit({ [spec.key]: input.value }));
+      row.addEventListener('dblclick', () => ctrl.commit({ [spec.key]: ctrl.defaults[spec.key] }));
       pick.append(hex, input);
       line.append(label, pick);
       row.append(line);
       gb.append(row);
       lookRows.push({
         render() {
-          const v = curLook[spec.key];
+          const v = ctrl.get()[spec.key];
           if (input.value.toLowerCase() !== v) input.value = v;
           hex.textContent = v;
-          row.classList.toggle('changed', v !== lookDefaults[spec.key]);
+          row.classList.toggle('changed', v !== ctrl.defaults[spec.key]);
         },
       });
     };
@@ -414,7 +402,7 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
 
     const actions = el('div', 'gg-look-actions');
     const lookCopyBtn = button('gg-set-btn', 'Copy values', () => {
-      void copyText(serializeLook(curLook)).then((ok) => {
+      void copyText(serializeLook(ctrl.get())).then((ok) => {
         flashLookStatus(ok ? 'Copied Look JSON' : 'Copy failed', !ok);
       });
     }, 'Copy Look values as JSON to clipboard');
@@ -427,13 +415,12 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
           raw = window.prompt('Paste Look JSON:');
         }
         if (raw === null) return;
-        const parsed = parseLookJson(raw, curLook);
-        if (!parsed.ok) {
-          flashLookStatus(parsed.error, true);
+        const res = ctrl.pasteText(raw);
+        if (!res.ok) {
+          flashLookStatus(res.error, true);
           return;
         }
-        commitLook(parsed.values);
-        flashLookStatus(`Applied ${parsed.appliedKeys.length} value${parsed.appliedKeys.length === 1 ? '' : 's'}`);
+        flashLookStatus(res.message);
       })();
     }, 'Paste Look JSON from clipboard');
     actions.append(lookCopyBtn, lookPasteBtn, lookResetBtn);
@@ -442,8 +429,6 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     scroll.append(grp);
 
     renderLook();
-    const restoredLook = diffLook(lookOpts.initial, curLook);
-    if (Object.keys(restoredLook).length > 0) lookOpts.onChange(restoredLook);
   }
 
   // Footer.
@@ -651,7 +636,7 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
       throttle.dispose();
       stopFps();
       if (saveTimer !== null) { clearTimeout(saveTimer); writeStore(SETTINGS_STORAGE_KEY, serializeSettings(cur)); }
-      if (lookSaveTimer !== null && lookCur) { clearTimeout(lookSaveTimer); writeStore(LOOK_STORAGE_KEY, serializeLook(lookCur)); }
+      lookCtrl?.dispose();
       if (lookStatusTimer !== null) clearTimeout(lookStatusTimer);
       if (copyTimer !== null) clearTimeout(copyTimer);
       gear.remove();

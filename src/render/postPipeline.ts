@@ -14,7 +14,7 @@ import { traa } from 'three/examples/jsm/tsl/display/TRAANode.js';
 import { makeCloudDensityFn } from './envClouds';
 import type { CloudUniforms } from './envClouds';
 import { SCENE_NORMAL, sceneNormalNode } from './sceneNormals';
-import { DEFAULT_LOOK, hexToRgb, tintFromHex, type LookSettings } from './look';
+import { godRayColorFromHex, highlightTintFromHex, shadowTintFromHex, type LookSettings } from './look';
 
 /**
  * Native WebGPU/TSL post-processing pipeline built on Three.js r188 `RenderPipeline`:
@@ -329,12 +329,9 @@ export function createPostPipeline(
       }
     },
     applyLook(look) {
-      if (look.shadowTintColor === DEFAULT_LOOK.shadowTintColor) shadowBase.copy(SHADOW_TINT);
-      else shadowBase.set(...tintFromHex(look.shadowTintColor));
-      if (look.highlightTintColor === DEFAULT_LOOK.highlightTintColor) highBase.copy(HIGH_TINT);
-      else highBase.set(...tintFromHex(look.highlightTintColor));
-      if (look.godRayColor === DEFAULT_LOOK.godRayColor) uRayColor.value.copy(RAY_COLOR);
-      else uRayColor.value.set(...hexToRgb(look.godRayColor));
+      shadowBase.set(...shadowTintFromHex(look.shadowTintColor));
+      highBase.set(...highlightTintFromHex(look.highlightTintColor));
+      uRayColor.value.set(...godRayColorFromHex(look.godRayColor));
       uShadowTint.value.copy(ONE).lerp(shadowBase, shadowStrength);
       uHighTint.value.copy(ONE).lerp(highBase, highStrength);
     },

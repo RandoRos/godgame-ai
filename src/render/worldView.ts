@@ -662,7 +662,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       else postDirty = true;
     }
     if (postDirty) post?.applyLook(look);
-    if (seaDirty) (ocean as { applyLook?: (l: Pick<LookSettings, 'seaWaterColor'>) => void }).applyLook?.(look);
+    if (seaDirty) ocean.applyLook(look);
     if (riverDirty) rivers.applyLook(look);
   }
 

@@ -3,7 +3,6 @@ import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import { groundY } from './render/worldView';
 import { DEFAULT_SETTINGS, PRESETS } from './render/settings';
-import { DEFAULT_LOOK } from './render/look';
 import {
   createCameraController, startingCameraFor, createPicker, attachInput, createHud,
   createPowerBar, createDebugPanel, advanceClock,
@@ -142,7 +141,7 @@ async function boot(): Promise<void> {
     presets: PRESETS,
     onChange: (patch) => view.applySettings(patch),
     look: isLookEnabled(import.meta.env.DEV, location.search)
-      ? { initial: DEFAULT_LOOK, onChange: (patch) => view.applyLook(patch) }
+      ? { initial: view.getLook(), onChange: (patch) => view.applyLook(patch) }
       : undefined,
     getFps: () => fps,
     getBackend: () => view.backend(),

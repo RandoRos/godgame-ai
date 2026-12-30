@@ -14,6 +14,7 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 | `render()` | Draw one frame. See below. |
 | `resize()` | Re-read container size, update camera aspect, pixel ratio, ocean and post sizes. |
 | `applySettings(patch)` / `getSettings()` | Merge and apply [`RenderSettings`](../../src/render/settings.ts#L7) live ([settings](settings.md)). |
+| `applyLook(patch)` / `getLook()` | Merge and apply dev-only [`LookSettings`](../../src/render/look.ts#L9) colour overrides live across post, ocean and freshwater (`#83`). |
 | `setQuality('low' \| 'high')` | `applySettings(PRESETS[q])`. |
 | `setSunAngles(azimuth, elevation)` | `applySettings({ sunAzimuth, sunElevation })`. |
 | `backend()` | `'webgpu'` or `'webgl2'` ([backend](backend.md)). |
