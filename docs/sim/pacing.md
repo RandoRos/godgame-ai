@@ -26,58 +26,58 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 
 | Field | Value | Unit | Seconds | Effect |
 |---|---|---|---|---|
-| [`combatPeriodTicks`](../../src/sim/pacing.ts#L27) | 5 | ticks | 0.5 s | Walker-vs-walker melee resolves on ticks divisible by this. |
-| [`raidPeriodTicks`](../../src/sim/pacing.ts#L29) | 10 | ticks | 1.0 s | Raids on adjacent enemy houses resolve on ticks divisible by this. |
-| [`highGroundBonus`](../../src/sim/pacing.ts#L31) | 0.25 | per level | | Combat power multiplier per height level above the opponent, clamped to −0.25..+0.5. |
-| [`settleAggroRadius`](../../src/sim/pacing.ts#L33) | 3 | tiles (Manhattan) | | Settlers (and Expand pioneers) engage enemy walkers and raid enemy houses this close, in any territory, from the first minute ([combat](combat-stances-banners.md#settlers-fight-without-orders)). |
+| [`combatPeriodTicks`](../../src/sim/pacing.ts#L32) | 5 | ticks | 0.5 s | Walker-vs-walker melee resolves on ticks divisible by this. |
+| [`raidPeriodTicks`](../../src/sim/pacing.ts#L34) | 10 | ticks | 1.0 s | Raids on adjacent enemy houses resolve on ticks divisible by this. |
+| [`highGroundBonus`](../../src/sim/pacing.ts#L36) | 0.25 | per level | | Combat power multiplier per height level above the opponent, clamped to −0.25..+0.5. |
+| [`settleAggroRadius`](../../src/sim/pacing.ts#L42) | 3 | tiles (Manhattan) | | Settlers (and Expand pioneers) engage enemy walkers and raid enemy houses this close, in any territory, from the first minute ([combat](combat-stances-banners.md#settlers-fight-without-orders)). |
 | [`alarmRadius`](../../src/sim/pacing.ts#L47) | 8 | tiles (Manhattan) | | When an enemy damages a house or hits a settler, the tribe's settlers this close to the spot go there and fight. |
 | [`alarmTicks`](../../src/sim/pacing.ts#L49) | 300 | ticks | 30 s | How long a village alarm lasts after the last enemy hit near it. |
-| [`defendAggroRadius`](../../src/sim/pacing.ts#L35) | 8 | tiles (Manhattan) | | Defend (`gather`) walkers intercept enemies this close... |
-| [`defendLeashRadius`](../../src/sim/pacing.ts#L37) | 10 | tiles (Manhattan) | | ...if the enemy is within this distance of the Defend banner (or the home hub). |
-| [`recallDurationTicks`](../../src/sim/pacing.ts#L39) | 450 | ticks | 45 s | Length of the recall window opened by `setStance: 'settle'` without a banner ([orders](orders.md#recall)). |
-| [`recallHomeRadius`](../../src/sim/pacing.ts#L41) | 5 | tiles (Manhattan) | | Walkers this close to any own house don't recall. |
-| [`expandSettleRadius`](../../src/sim/pacing.ts#L43) | 4 | tiles (Manhattan) | | Expand pioneers don't settle until this close to the banner. |
-| [`expandMinPioneers`](../../src/sim/pacing.ts#L45) | 3 | walkers | | With this many or fewer walkers out, every walker of the tribe is a pioneer. |
-| [`expandMaxPioneers`](../../src/sim/pacing.ts#L47) | 4 | walkers | | Houses stop releasing pioneers while this many walkers count as pioneers (see [#63](https://github.com/RandoRos/godgame-ai/issues/63)). |
-| [`attackAggroRadius`](../../src/sim/pacing.ts#L49) | 3 | tiles (Manhattan) | | Under `attack`, walkers divert to enemies this close. Also the distance beyond which marching walkers use the [flow field](bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist). |
-| [`musterPeriodTicks`](../../src/sim/pacing.ts#L51) | 35 | ticks | 3.5 s | Under `gather`/`attack`, a house with ≥ 2 people sends a fighter when `(tick + id) % 35 === 0`. Under Expand, a house with ≥ 3 people sends pioneers on the same phase. |
-| [`musterMaxWalkers`](../../src/sim/pacing.ts#L53) | 24 | walkers | | Muster pauses while the tribe has this many walkers out (partial-wave tribes under `attack` count only raiders, against `aiWaveMaxRaiders`). |
-| [`musterShare`](../../src/sim/pacing.ts#L61) | `[1, 0.35]` | share of people, per tribe | | Share of a tribe's people (house population + walker strength) that goes to war under `attack`. 1 (player) = every walker follows the order. Below 1 (rival) = partial waves: walkers already out are called up as raiders first, then houses muster, until the wave has drafted this share of the people counted at its start or `aiWaveMaxRaiders` walkers (fallen raiders are not replaced); all other walkers keep settling. See [combat](combat-stances-banners.md#attack-waves-partial-musters). |
-| [`raidMinGarrison`](../../src/sim/pacing.ts#L63) | 3 | people | | A raided house defends with at least this many people. |
-| [`raidLevelDefence`](../../src/sim/pacing.ts#L65) | 0.5 | × per level above tent | | Garrison multiplier `1 + 0.5 × (level − 1)`: castle 3×. |
-| [`captureMinStrength`](../../src/sim/pacing.ts#L70) | 9 | people | | The last defender only falls (capture) while enemy walkers with this total strength stand orthogonally next to the house. More than `maxStrength` (8), so one walker can never capture. Was 6 before #42. |
+| [`defendAggroRadius`](../../src/sim/pacing.ts#L51) | 8 | tiles (Manhattan) | | Defend (`gather`) walkers intercept enemies this close... |
+| [`defendLeashRadius`](../../src/sim/pacing.ts#L53) | 10 | tiles (Manhattan) | | ...if the enemy is within this distance of the Defend banner (or the home hub). |
+| [`recallDurationTicks`](../../src/sim/pacing.ts#L55) | 450 | ticks | 45 s | Length of the recall window opened by `setStance: 'settle'` without a banner ([orders](orders.md#recall)). |
+| [`recallHomeRadius`](../../src/sim/pacing.ts#L57) | 5 | tiles (Manhattan) | | Walkers this close to any own house don't recall. |
+| [`expandSettleRadius`](../../src/sim/pacing.ts#L59) | 4 | tiles (Manhattan) | | Expand pioneers don't settle until this close to the banner. |
+| [`expandMinPioneers`](../../src/sim/pacing.ts#L61) | 3 | walkers | | With this many or fewer walkers out, every walker of the tribe is a pioneer. |
+| [`expandMaxPioneers`](../../src/sim/pacing.ts#L63) | 4 | walkers | | Houses stop releasing pioneers while this many walkers count as pioneers (see [#63](https://github.com/RandoRos/godgame-ai/issues/63)). |
+| [`attackAggroRadius`](../../src/sim/pacing.ts#L65) | 3 | tiles (Manhattan) | | Under `attack`, walkers divert to enemies this close. Also the distance beyond which marching walkers use the [flow field](bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist). |
+| [`musterPeriodTicks`](../../src/sim/pacing.ts#L67) | 35 | ticks | 3.5 s | Under `gather`/`attack`, a house with ≥ 2 people sends a fighter when `(tick + id) % 35 === 0`. Under Expand, a house with ≥ 3 people sends pioneers on the same phase. |
+| [`musterMaxWalkers`](../../src/sim/pacing.ts#L69) | 24 | walkers | | Muster pauses while the tribe has this many walkers out (partial-wave tribes under `attack` count only raiders, against `aiWaveMaxRaiders`). |
+| [`musterShare`](../../src/sim/pacing.ts#L77) | `[1, 0.35]` | share of people, per tribe | | Share of a tribe's people (house population + walker strength) that goes to war under `attack`. 1 (player) = every walker follows the order. Below 1 (rival) = partial waves: walkers already out are called up as raiders first, then houses muster, until the wave has drafted this share of the people counted at its start or `aiWaveMaxRaiders` walkers (fallen raiders are not replaced); all other walkers keep settling. See [combat](combat-stances-banners.md#attack-waves-partial-musters). |
+| [`raidMinGarrison`](../../src/sim/pacing.ts#L79) | 3 | people | | A raided house defends with at least this many people. |
+| [`raidLevelDefence`](../../src/sim/pacing.ts#L81) | 0.5 | × per level above tent | | Garrison multiplier `1 + 0.5 × (level − 1)`: castle 3×. |
+| [`captureMinStrength`](../../src/sim/pacing.ts#L86) | 9 | people | | The last defender only falls (capture) while enemy walkers with this total strength stand orthogonally next to the house. More than `maxStrength` (8), so one walker can never capture. Was 6 before #42. |
 | [`recaptureCooldownTicks`](../../src/sim/pacing.ts#L91) | 1200 | ticks | 2 min | A house that changed owner can't change owner again for this long; raids still damage it down to one defender. |
 
 ## Houses
 
 | Field | Value | Unit | Effect |
 |---|---|---|---|
-| [`minHouseSpacing`](../../src/sim/pacing.ts#L74) | 2 | tiles (Chebyshev) | No new house within distance 1 of another. Exported as `MIN_HOUSE_SPACING`. |
-| [`yardFromLevel`](../../src/sim/pacing.ts#L80) | 3 | level | Houses at this level (cottage) or above keep their 5×5 yard free of new tents. Houses whose land already supports a manor also keep it. |
-| [`hutFree3x3`](../../src/sim/pacing.ts#L82) | 7 | tiles | Free flat tiles needed in the 3×3 for a hut (house tile included). |
-| [`cottageFree3x3`](../../src/sim/pacing.ts#L84) | 9 | tiles | Whole 3×3 free and flat for a cottage. |
-| [`manorFree5x5`](../../src/sim/pacing.ts#L86) | 24 | tiles | Cottage 3×3 plus this many free tiles in the 5×5 for a manor. |
-| [`castleFree5x5`](../../src/sim/pacing.ts#L88) | 25 | tiles | Whole 5×5 free and flat for a castle. |
-| [`upgradeTicks`](../../src/sim/pacing.ts#L93) | `[0, 0, 450, 850, 1500, 1800]` | ticks per level | Build time to reach level L from L−1: hut 45 s, cottage 1 min 25 s, manor 2.5 min, castle 3 min (7 min 40 s total). Woodland nearby speeds this up by up to 20% ([ecology](ecology.md)). Was `[0, 0, 450, 900, 1800, 2400]` before #55. |
-| [`houseMergePeriodTicks`](../../src/sim/pacing.ts#L95) | 300 | ticks (30 s) | Period of the [house consolidation](house-consolidation.md) check; also the minimum hub age. |
-| [`houseMergeBuildBonus`](../../src/sim/pacing.ts#L97) | 100 | build ticks | Build progress a hub gains for each house it absorbs. |
-| [`downgradeTicks`](../../src/sim/pacing.ts#L99) | 50 | ticks (5 s) | How long a house keeps a level its land no longer supports before dropping one level. |
-| [`capacity`](../../src/sim/pacing.ts#L101) | `[0, 3, 5, 8, 12, 18]` | people | Population cap per level. |
-| [`growthTicks`](../../src/sim/pacing.ts#L103) | `[0, 600, 500, 400, 320, 250]` | ticks per person | Time to grow one person at fertility 1.0: tent 60 s, hut 50 s, cottage 40 s, manor 32 s, castle 25 s. Moisture scales this by 0.85×..1.35× ([hydrology](hydrology.md)). |
-| [`houseVeteranTicks`](../../src/sim/pacing.ts#L105) | 1200 | ticks (2 min) | House age per +1 [veteran](veterans-and-soldiers.md) strength. |
-| [`houseMaxBonus`](../../src/sim/pacing.ts#L107) | `[0, 1, 2, 3, 4, 5]` | strength, per level | Veteran bonus cap: tent +1 .. castle +5. |
+| [`minHouseSpacing`](../../src/sim/pacing.ts#L95) | 2 | tiles (Chebyshev) | No new house within distance 1 of another. Exported as `MIN_HOUSE_SPACING`. |
+| [`yardFromLevel`](../../src/sim/pacing.ts#L101) | 3 | level | Houses at this level (cottage) or above keep their 5×5 yard free of new tents. Houses whose land already supports a manor also keep it. |
+| [`hutFree3x3`](../../src/sim/pacing.ts#L103) | 7 | tiles | Free flat tiles needed in the 3×3 for a hut (house tile included). |
+| [`cottageFree3x3`](../../src/sim/pacing.ts#L105) | 9 | tiles | Whole 3×3 free and flat for a cottage. |
+| [`manorFree5x5`](../../src/sim/pacing.ts#L107) | 24 | tiles | Cottage 3×3 plus this many free tiles in the 5×5 for a manor. |
+| [`castleFree5x5`](../../src/sim/pacing.ts#L109) | 25 | tiles | Whole 5×5 free and flat for a castle. |
+| [`upgradeTicks`](../../src/sim/pacing.ts#L114) | `[0, 0, 450, 850, 1500, 1800]` | ticks per level | Build time to reach level L from L−1: hut 45 s, cottage 1 min 25 s, manor 2.5 min, castle 3 min (7 min 40 s total). Woodland nearby speeds this up by up to 20% ([ecology](ecology.md)). Was `[0, 0, 450, 900, 1800, 2400]` before #55. |
+| [`houseMergePeriodTicks`](../../src/sim/pacing.ts#L116) | 300 | ticks (30 s) | Period of the [house consolidation](house-consolidation.md) check; also the minimum hub age. |
+| [`houseMergeBuildBonus`](../../src/sim/pacing.ts#L118) | 100 | build ticks | Build progress a hub gains for each house it absorbs. |
+| [`downgradeTicks`](../../src/sim/pacing.ts#L120) | 50 | ticks (5 s) | How long a house keeps a level its land no longer supports before dropping one level. |
+| [`capacity`](../../src/sim/pacing.ts#L122) | `[0, 3, 5, 8, 12, 18]` | people | Population cap per level. |
+| [`growthTicks`](../../src/sim/pacing.ts#L124) | `[0, 600, 500, 400, 320, 250]` | ticks per person | Time to grow one person at fertility 1.0: tent 60 s, hut 50 s, cottage 40 s, manor 32 s, castle 25 s. Moisture scales this by 0.85×..1.35× ([hydrology](hydrology.md)). |
+| [`houseVeteranTicks`](../../src/sim/pacing.ts#L126) | 1200 | ticks (2 min) | House age per +1 [veteran](veterans-and-soldiers.md) strength. |
+| [`houseMaxBonus`](../../src/sim/pacing.ts#L128) | `[0, 1, 2, 3, 4, 5]` | strength, per level | Veteran bonus cap: tent +1 .. castle +5. |
 
 ## Mana and sculpting
 
 | Field | Value | Unit | Effect |
 |---|---|---|---|
-| [`startMana`](../../src/sim/pacing.ts#L111) | 5 | mana | Mana per tribe at `createWorld` (was 0). |
-| [`sculptCost`](../../src/sim/pacing.ts#L113) | 1 | mana per edit | Cost of a raise/lower that moves a corner of its tile ([sculpt cost](sculpt-cost-and-territory.md)). |
-| [`enemyHouseProtectRadius`](../../src/sim/pacing.ts#L115) | 2 | tiles (Chebyshev) | Tiles this close to an enemy house can never be edited. |
-| [`territoryRadius`](../../src/sim/pacing.ts#L117) | 4 | tiles (Chebyshev) | Tiles this close to an enemy house can't be edited unless one of your houses is strictly closer. |
-| [`manaPerPop`](../../src/sim/pacing.ts#L123) | 0.00065 | mana per tick per person | 10 housed people give 0.0065/tick = 0.065 mana/s (was 0.0012 before #47). |
-| [`manaPerWalker`](../../src/sim/pacing.ts#L125) | 0.0001 | mana per tick per strength | Walkers produce little (was 0.0002). |
-| [`maxMana`](../../src/sim/pacing.ts#L127) | 500 | mana | Hard cap per tribe. |
+| [`startMana`](../../src/sim/pacing.ts#L132) | 5 | mana | Mana per tribe at `createWorld` (was 0). |
+| [`sculptCost`](../../src/sim/pacing.ts#L134) | 1 | mana per edit | Cost of a raise/lower that moves a corner of its tile ([sculpt cost](sculpt-cost-and-territory.md)). |
+| [`enemyHouseProtectRadius`](../../src/sim/pacing.ts#L136) | 2 | tiles (Chebyshev) | Tiles this close to an enemy house can never be edited. |
+| [`territoryRadius`](../../src/sim/pacing.ts#L138) | 4 | tiles (Chebyshev) | Tiles this close to an enemy house can't be edited unless one of your houses is strictly closer. |
+| [`manaPerPop`](../../src/sim/pacing.ts#L144) | 0.00065 | mana per tick per person | 10 housed people give 0.0065/tick = 0.065 mana/s (was 0.0012 before #47). |
+| [`manaPerWalker`](../../src/sim/pacing.ts#L146) | 0.0001 | mana per tick per strength | Walkers produce little (was 0.0002). |
+| [`maxMana`](../../src/sim/pacing.ts#L148) | 500 | mana | Hard cap per tribe. |
 
 Power costs are separate: [`POWER_COST`](../../src/sim/powers.ts#L8) in powers.ts (swamp 25, earthquake 60, flood 300).
 
@@ -85,32 +85,32 @@ Power costs are separate: [`POWER_COST`](../../src/sim/powers.ts#L8) in powers.t
 
 | Field | Value | Unit | Effect |
 |---|---|---|---|
-| [`riverBlockFlow`](../../src/sim/pacing.ts#L131) | 1.5 | flow | Flowing water at or above this blocks walkers unless bridged; below it is a ford. Lakes always block ([bridges](bridges-and-pathfinding.md)). |
-| [`bridgeMaxSpan`](../../src/sim/pacing.ts#L133) | 3 | tiles | Longest bridge. |
-| [`bridgeMinSpacing`](../../src/sim/pacing.ts#L135) | 5 | tiles (Chebyshev) | No new bridge this close to an existing one. |
-| [`bridgeBuildEffort`](../../src/sim/pacing.ts#L137) | 12 | work | Work on one bank tile to finish a bridge; each walker turn adds `clamp(strength, 1, 4)`. |
+| [`riverBlockFlow`](../../src/sim/pacing.ts#L152) | 1.5 | flow | Flowing water at or above this blocks walkers unless bridged; below it is a ford. Lakes always block ([bridges](bridges-and-pathfinding.md)). |
+| [`bridgeMaxSpan`](../../src/sim/pacing.ts#L154) | 3 | tiles | Longest bridge. |
+| [`bridgeMinSpacing`](../../src/sim/pacing.ts#L156) | 5 | tiles (Chebyshev) | No new bridge this close to an existing one. |
+| [`bridgeBuildEffort`](../../src/sim/pacing.ts#L158) | 12 | work | Work on one bank tile to finish a bridge; each walker turn adds `clamp(strength, 1, 4)`. |
 
 ## Rival AI
 
 | Field | Value | Unit | Seconds | Effect |
 |---|---|---|---|---|
-| [`aiPeriod`](../../src/sim/pacing.ts#L143) | 50 | ticks | 5 s | `stepAI` runs when `tick % 50 === 0`. Exported as `AI_PERIOD`. Was 75. |
-| [`aiEditsPerStep`](../../src/sim/pacing.ts#L145) | 1 | actions | | Raise/lower actions per AI step. |
-| [`aiPowerGraceTicks`](../../src/sim/pacing.ts#L147) | 3600 | ticks | 6 min | No AI powers before this, unless provoked. |
-| [`aiEarthquakeGraceTicks`](../../src/sim/pacing.ts#L149) | 6000 | ticks | 10 min | No AI Earthquake before this, unless provoked (Swamp only). |
-| [`aiPowerPeriodTicks`](../../src/sim/pacing.ts#L151) | 600 | ticks | 1 min | After the grace period, the AI considers a power on ticks where `(tick − grace) % 600 === 0`; once provoked, also on every `tick % 600 === 0`. |
-| [`aiPowerChance`](../../src/sim/pacing.ts#L153) | 0.6 | probability | | Chance it casts on such a tick. |
-| [`aiManaSpareFactor`](../../src/sim/pacing.ts#L155) | 1.4 | × cost | | It casts only with at least 1.4× the power's cost in mana. |
-| [`aiBigYardAfterTick`](../../src/sim/pacing.ts#L157) | 4800 | ticks | 8 min | From then on it flattens the 5×5 around its cottages (radius 2 instead of 1). |
-| [`aiAttackGraceTicks`](../../src/sim/pacing.ts#L163) | 4800 | ticks | 8 min | Grace period: no attack wave before this tick unless the player provoked the rival (see [AI](ai.md#grace-period-and-provocation)). Was 20 min. |
-| [`aiProvokeRadius`](../../src/sim/pacing.ts#L165) | 6 | tiles (Chebyshev) | | A player Earthquake or Swamp aimed this close to a rival house provokes. Flood always does. |
-| [`aiAttackMinWalkers`](../../src/sim/pacing.ts#L167) | 6 | walkers | | A wave needs at least this many rival walkers out. |
-| [`aiAttackStrengthRatio`](../../src/sim/pacing.ts#L169) | 1.05 | × player population | | A wave needs rival population ≥ 1.05 × the player's (dominance ≥ 1). |
-| [`aiMaxDominance`](../../src/sim/pacing.ts#L174) | 1.5 | | | Cap on dominance = (population ratio) / `aiAttackStrengthRatio`. |
-| [`aiRetreatWalkers`](../../src/sim/pacing.ts#L176) | 4 | walkers | | A wave ends at or below this many raiders (checked from `2 × aiPeriod` = 100 ticks after launch). |
-| [`aiWaveMaxTicks`](../../src/sim/pacing.ts#L178) | 600 | ticks | 1 min | A wave ends after `600 × dominance` ticks (1 to 1.5 min), with dominance taken at launch. |
-| [`aiWaveMaxRaiders`](../../src/sim/pacing.ts#L184) | 16 | walkers | | Most walkers drafted over one rival wave (replaces `musterMaxWalkers` for partial-wave tribes); fallen raiders are not replaced. Non-raiders ignore the attack banner and keep settling at home. |
-| [`aiWaveCooldownTicks`](../../src/sim/pacing.ts#L186) | 1800 | ticks | 3 min | No new wave for `1800 / dominance` ticks after one ends (3 min down to 2 min). |
+| [`aiPeriod`](../../src/sim/pacing.ts#L164) | 50 | ticks | 5 s | `stepAI` runs when `tick % 50 === 0`. Exported as `AI_PERIOD`. Was 75. |
+| [`aiEditsPerStep`](../../src/sim/pacing.ts#L166) | 1 | actions | | Raise/lower actions per AI step. |
+| [`aiPowerGraceTicks`](../../src/sim/pacing.ts#L168) | 3600 | ticks | 6 min | No AI powers before this, unless provoked. |
+| [`aiEarthquakeGraceTicks`](../../src/sim/pacing.ts#L170) | 6000 | ticks | 10 min | No AI Earthquake before this, unless provoked (Swamp only). |
+| [`aiPowerPeriodTicks`](../../src/sim/pacing.ts#L172) | 600 | ticks | 1 min | After the grace period, the AI considers a power on ticks where `(tick − grace) % 600 === 0`; once provoked, also on every `tick % 600 === 0`. |
+| [`aiPowerChance`](../../src/sim/pacing.ts#L174) | 0.6 | probability | | Chance it casts on such a tick. |
+| [`aiManaSpareFactor`](../../src/sim/pacing.ts#L176) | 1.4 | × cost | | It casts only with at least 1.4× the power's cost in mana. |
+| [`aiBigYardAfterTick`](../../src/sim/pacing.ts#L183) | 4800 | ticks | 8 min | From then on it flattens the 5×5 around its cottages (radius 2 instead of 1). |
+| [`aiAttackGraceTicks`](../../src/sim/pacing.ts#L189) | 4800 | ticks | 8 min | Grace period: no attack wave before this tick unless the player provoked the rival (see [AI](ai.md#grace-period-and-provocation)). Was 20 min. |
+| [`aiProvokeRadius`](../../src/sim/pacing.ts#L191) | 6 | tiles (Chebyshev) | | A player Earthquake or Swamp aimed this close to a rival house provokes. Flood always does. |
+| [`aiAttackMinWalkers`](../../src/sim/pacing.ts#L193) | 6 | walkers | | A wave needs at least this many rival walkers out. |
+| [`aiAttackStrengthRatio`](../../src/sim/pacing.ts#L195) | 1.05 | × player population | | A wave needs rival population ≥ 1.05 × the player's (dominance ≥ 1). |
+| [`aiMaxDominance`](../../src/sim/pacing.ts#L200) | 1.5 | | | Cap on dominance = (population ratio) / `aiAttackStrengthRatio`. |
+| [`aiRetreatWalkers`](../../src/sim/pacing.ts#L202) | 4 | walkers | | A wave ends at or below this many raiders (checked from `2 × aiPeriod` = 100 ticks after launch). |
+| [`aiWaveMaxTicks`](../../src/sim/pacing.ts#L204) | 600 | ticks | 1 min | A wave ends after `600 × dominance` ticks (1 to 1.5 min), with dominance taken at launch. |
+| [`aiWaveMaxRaiders`](../../src/sim/pacing.ts#L210) | 16 | walkers | | Most walkers drafted over one rival wave (replaces `musterMaxWalkers` for partial-wave tribes); fallen raiders are not replaced. Non-raiders ignore the attack banner and keep settling at home. |
+| [`aiWaveCooldownTicks`](../../src/sim/pacing.ts#L212) | 1800 | ticks | 3 min | No new wave for `1800 / dominance` ticks after one ends (3 min down to 2 min). |
 
 Note on alignment: `aiMayCastPower` is true only on ticks 3600, 4200, 4800, ... but `stepAI` runs only on multiples of 50.
 3600 and 600 are both multiples of 50, so the two line up. If you change `aiPeriod`, keep
@@ -118,7 +118,7 @@ Note on alignment: `aiMayCastPower` is true only on ticks 3600, 4200, 4800, ... 
 
 ## Other exports
 
-- [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L190) = [`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5. Arrays `upgradeTicks`, `capacity` and `growthTicks`
+- [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L216) = [`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5. Arrays `upgradeTicks`, `capacity` and `growthTicks`
   need `HOUSE_LEVELS + 1` entries.
 
 ## Tests that pin pacing

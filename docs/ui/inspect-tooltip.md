@@ -18,26 +18,26 @@ element shows a short red warning when the hovered tile can't be sculpted.
 
 ## Pure logic: `inspectLogic.ts`
 
-[`inspectTile`](../../src/ui/inspectLogic.ts#L55)`(world, tx, tz)` returns a [`TileInspect`](../../src/ui/inspectLogic.ts#L41), checking in order:
+[`inspectTile`](../../src/ui/inspectLogic.ts#L60)`(world, tx, tz)` returns a [`TileInspect`](../../src/ui/inspectLogic.ts#L46), checking in order:
 
-1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L8), built from the sim's read-only
-   [`houseUpgradeInfo`](../../src/sim/people.ts#L337).
-2. Otherwise the strongest walker on the tile → [`WalkerInspect`](../../src/ui/inspectLogic.ts#L25) (strength, `raider`, `soldier`).
-3. Otherwise a bridge → [`BridgeInspect`](../../src/ui/inspectLogic.ts#L34) (tile and axis).
+1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L10), built from the sim's read-only
+   [`houseUpgradeInfo`](../../src/sim/people.ts#L403).
+2. Otherwise the strongest walker on the tile → [`WalkerInspect`](../../src/ui/inspectLogic.ts#L27) (strength, `raider`, `soldier`).
+3. Otherwise a bridge → [`BridgeInspect`](../../src/ui/inspectLogic.ts#L39) (tile and axis).
 4. Otherwise `null`.
 
 House labels:
 
 | Field | Rule |
 |---|---|
-| `name`, `nextName` | [`HOUSE_NAMES`](../../src/ui/inspectLogic.ts#L6): Tent, Hut, Cottage, Manor, Castle. |
+| `name`, `nextName` | [`HOUSE_NAMES`](../../src/ui/inspectLogic.ts#L8): Tent, Hut, Cottage, Manor, Castle. |
 | `upgradeLabel` | Downgrading: "Unstable land — downgrading". At level 5: "Max level reached". Upgrading: "Upgrading to *Next* · m:ss" from `remainingTicks`. Blocked by land: "Needs flat land for *Next*". Else "Stable". |
 | `requirementLabel` | When downgrading: "Flatten surrounding tiles to keep this tier". When blocked by land: "*have* / *need* free flat tiles in 3×3" (or 5×5). |
 | `trainingLabel` | "Training +b/max Str · +1 in m:ss", or "Veteran +b Str (Max)" ([veterans](../sim/veterans-and-soldiers.md)). |
 | `bonusLabel` | "Fertility ×f" when fertility ≥ 1.05, "Dry soil ×f" when ≤ 0.92, "Timber ×t" when timber ≥ 1.05, joined by " · ". |
 
 `remainingTicks` is `ceil((upgradeTicks[level + 1] − build) / timberMultiplier)`, so it assumes the current timber rate holds.
-[`formatSimCountdown`](../../src/ui/inspectLogic.ts#L44) turns ticks into `m:ss` at 10 ticks per second, so it shows game time
+[`formatSimCountdown`](../../src/ui/inspectLogic.ts#L49) turns ticks into `m:ss` at 10 ticks per second, so it shows game time
 at 1×, not wall-clock time at other speeds.
 
 ## DOM widget: `inspectTooltip.ts`

@@ -19,7 +19,7 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 
 ## Sun, hemisphere light and CSM: `envLight.ts`
 
-[`createSunRig`](../../src/render/envLight.ts#L82) returns a [`SunRig`](../../src/render/envLight.ts#L16).
+[`createSunRig`](../../src/render/envLight.ts#L91) returns a [`SunRig`](../../src/render/envLight.ts#L16).
 
 | Item | Value |
 |---|---|
@@ -27,7 +27,7 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 | Sun | `DirectionalLight`, [`SUN_INTENSITY`](../../src/render/envLight.ts#L42) = 3.2, faded to 0 as the sun sets. Colour from [`SUN_LOW`](../../src/render/envLight.ts#L39) `#ff9a52` (horizon) via [`SUN_MID`](../../src/render/envLight.ts#L40) `#ffd3a0` to [`SUN_HIGH`](../../src/render/envLight.ts#L41) `#fff1de` (high). |
 | Shadow bias | `bias −0.0002`, `normalBias 0.03`. |
 | Cascades | `CSMShadowNode` with 3 cascades, `mode 'practical'`, `lightMargin 60`, `fade = true`, `maxFar = max(160, size × 2.8)`. |
-| Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L76): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius 2.0 / 1.5 / 1.0. |
+| Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L85): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius 2.0 / 1.5 / 1.0. |
 
 `setShadowsEnabled(false)` turns off `castShadow`; turning it back on creates a fresh `CSMShadowNode`.
 `setBounds(size, ...)` recentres the sun target on the map and updates `maxFar`.
@@ -36,17 +36,17 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 
 ## Shadow cache
 
-Cascade maps are not re-rendered every frame. [`createSunRig`](../../src/render/envLight.ts#L82) wraps two methods of each
+Cascade maps are not re-rendered every frame. [`createSunRig`](../../src/render/envLight.ts#L91) wraps two methods of each
 `CSMShadowNode` it creates: `updateFrustums` (fit the cascades, then widen them and invalidate every map) and `updateBefore`
 (after three updates the cascade lights, decide which cascade maps render this frame). It drives this through each cascade
 light's `shadow.autoUpdate = false` and `shadow.needsUpdate`.
 
 | Constant | Value | Meaning |
 |---|---|---|
-| [`CASCADE_MARGIN`](../../src/render/envLight.ts#L45) | 0.15 | Each cascade's ortho frustum is widened by 15% of its fitted half-width on every side, so the cached map still covers the slice after small camera moves. |
-| [`SHADOW_SUN_EPS`](../../src/render/envLight.ts#L47) | 0.002 rad | The sun has to turn more than this since a cascade was rendered to mark it stale ([`sunTurned`](../../src/render/shadowCache.ts#L53)). |
-| [`SHADOW_BUDGET`](../../src/render/envLight.ts#L49) | 1 | Stale cascades refreshed per frame. Forced refreshes don't count against it. |
-| [`CASTER_REFRESH_MS`](../../src/render/envLight.ts#L54) | 250 ms | `invalidateShadows()` calls are coalesced: pending caster changes mark the cascades stale at most once per 250 ms. |
+| [`CASCADE_MARGIN`](../../src/render/envLight.ts#L54) | 0.15 | Each cascade's ortho frustum is widened by 15% of its fitted half-width on every side, so the cached map still covers the slice after small camera moves. |
+| [`SHADOW_SUN_EPS`](../../src/render/envLight.ts#L56) | 0.002 rad | The sun has to turn more than this since a cascade was rendered to mark it stale ([`sunTurned`](../../src/render/shadowCache.ts#L53)). |
+| [`SHADOW_BUDGET`](../../src/render/envLight.ts#L58) | 1 | Stale cascades refreshed per frame. Forced refreshes don't count against it. |
+| [`CASTER_REFRESH_MS`](../../src/render/envLight.ts#L63) | 250 ms | `invalidateShadows()` calls are coalesced: pending caster changes mark the cascades stale at most once per 250 ms. |
 | [`SOFT_MOVE`](../../src/render/shadowCache.ts#L27) | 0.5 | A cascade whose light moved more than half its margin becomes a (budgeted) refresh candidate. |
 
 [`planCascadeUpdates`](../../src/render/shadowCache.ts#L35) (pure, no three.js) picks the cascades to render each main-camera frame:

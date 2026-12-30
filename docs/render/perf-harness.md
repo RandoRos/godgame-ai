@@ -19,15 +19,15 @@ URL parameters are listed in the [docs README](../README.md#how-to-run). Debug g
 
 ## Perf probe: `perfHarness.ts`
 
-[`createPerfProbe`](../../src/render/perfHarness.ts#L75)`(renderer, scene, camera)` returns a [`PerfProbe`](../../src/render/perfHarness.ts#L59):
+[`createPerfProbe`](../../src/render/perfHarness.ts#L239)`(renderer, scene, camera)` returns a [`PerfProbe`](../../src/render/perfHarness.ts#L223):
 
 | Method | What it does |
 |---|---|
 | `frame(update, render)` | Wraps one preview frame and times update and render separately on the CPU. |
-| `run(frames = 120, warmup = 20, opts?)` | Resolves with a [`PerfReport`](../../src/render/perfHarness.ts#L16): CPU avg/p95, update vs render CPU, rAF interval avg/p95, draw calls and triangles from `renderer.info`, plus `timedOut` and `wallMs`. Also logged as `[perf]`. |
+| `run(frames = 120, warmup = 20, opts?)` | Resolves with a [`PerfReport`](../../src/render/perfHarness.ts#L26): CPU avg/p95, update vs render CPU, rAF interval avg/p95, draw calls and triangles from `renderer.info`, plus `timedOut` and `wallMs`. Also logged as `[perf]`. |
 | `bench(n = 60, variants = { full: [] }, reps = 3)` | Renders `n` frames back to back per variant and reports the median ms/frame. Logged as `[perf bench]`. |
 
-`run` limits ([`PerfRunOptions`](../../src/render/perfHarness.ts#L43)):
+`run` limits ([`PerfRunOptions`](../../src/render/perfHarness.ts#L55)):
 
 - Warmup ends after `warmup` frames or `opts.warmupMs` (default 2000 ms), whichever comes first.
 - The whole run (warmup + collection) is capped at `opts.maxMs` (default 15 000 ms). When the cap is hit the report has

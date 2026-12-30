@@ -21,7 +21,7 @@
 | [`stepAI`](../../src/sim/ai.ts#L35) | `(world, tribe, rng, allowPower = true, allowEarthquake = true)` | One decision step. |
 | [`aiMayCastPower`](../../src/sim/ai.ts#L54) | `(tick) => boolean` | `tick ≥ aiPowerGraceTicks` and `(tick − grace) % aiPowerPeriodTicks === 0`. |
 | [`aiMayCastEarthquake`](../../src/sim/ai.ts#L59) | `(tick) => boolean` | `tick ≥ aiEarthquakeGraceTicks`. |
-| [`densestSpot`](../../src/sim/ai.ts#L233) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
+| [`densestSpot`](../../src/sim/ai.ts#L276) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
 | [`aiDominance`](../../src/sim/ai.ts#L75) | `(world, tribe) => number` | `(own population / opponent population) / aiAttackStrengthRatio`, clamped to `0..aiMaxDominance`. ≥ 1 = strong enough to attack. |
 | [`aiMayAttack`](../../src/sim/ai.ts#L64) | `(world, tribe) => boolean` | Grace period over (or provoked) and wave cooldown over. |
 | [`attackTarget`](../../src/sim/ai.ts#L139) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
@@ -32,10 +32,10 @@ with no wave or cooldown running.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`aiMemory`](../../src/sim/aiState.ts#L33) | `(world) => AiMemory` | Per tribe: `provokedAt`, `waveStart`, `cooldownUntil`, `waveDominance` (dominance at launch), and the wave draft `draftBudget`, `draftStrength`, `draftCount` (written by `recruitRaiders` and house muster in people.ts), and `recallUntil` (the [Recall](orders.md#order-state) window). |
-| [`noteProvocation`](../../src/sim/aiState.ts#L56) | `(world, victim)` | Records the first tick `victim` was provoked. |
-| [`isProvoked`](../../src/sim/aiState.ts#L62) | `(world, tribe) => boolean` | |
-| [`powerProvokes`](../../src/sim/aiState.ts#L70) | `(world, caster, power, x, z) => boolean` | Flood always; Earthquake/Swamp when an enemy house is within `aiProvokeRadius`. |
+| [`aiMemory`](../../src/sim/aiState.ts#L50) | `(world) => AiMemory` | Per tribe: `provokedAt`, `waveStart`, `cooldownUntil`, `waveDominance` (dominance at launch), and the wave draft `draftBudget`, `draftStrength`, `draftCount` (written by `recruitRaiders` and house muster in people.ts), and `recallUntil` (the [Recall](orders.md#order-state) window). |
+| [`noteProvocation`](../../src/sim/aiState.ts#L102) | `(world, victim)` | Records the first tick `victim` was provoked. |
+| [`isProvoked`](../../src/sim/aiState.ts#L108) | `(world, tribe) => boolean` | |
+| [`powerProvokes`](../../src/sim/aiState.ts#L116) | `(world, caster, power, x, z) => boolean` | Flood always; Earthquake/Swamp when an enemy house is within `aiProvokeRadius`. |
 
 `tickWorld` runs `stepAI(world, 1, rng, mayPower, mayQuake)` when `tick % AI_PERIOD === 0` and there is no winner, with
 `mayPower = aiMayCastPower(tick) || (provoked && tick % aiPowerPeriodTicks === 0)` and

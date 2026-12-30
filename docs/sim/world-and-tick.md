@@ -41,8 +41,8 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
 1. `world.tick++`.
 2. If both tribes have at least one house or walker, set `world.bothTribesActive = true`. The flag lives on `WorldState`,
    so a cloned or serialized world keeps it. A world without the field (hand-built in tests) is treated as not yet active.
-3. [`applyQueuedActions`](../../src/sim/actions.ts#L167): drain `world.actions` FIFO ([actions](actions.md)).
-4. [`stepPeople`](../../src/sim/people.ts#L873): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
+3. [`applyQueuedActions`](../../src/sim/actions.ts#L209): drain `world.actions` FIFO ([actions](actions.md)).
+4. [`stepPeople`](../../src/sim/people.ts#L1186): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
    raids, house consolidation, house growth and releases ([people and houses](people-and-houses.md)).
 5. Every [`ECO_PERIOD`](../../src/sim/ecology.ts#L9) (20) ticks: [`stepEcology`](../../src/sim/ecology.ts#L209) ([ecology](ecology.md)).
    On ticks that are also multiples of [`ECO_PUBLISH_PERIOD`](../../src/sim/ecology.ts#L26) (60) it publishes pending visible

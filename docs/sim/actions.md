@@ -7,7 +7,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L91), which keeps 
 
 | Kind | Fields | Coordinates | Effect when applied |
 |---|---|---|---|
-| `raise` | `tribe, x, z` | integer tile, 0..size−1 | [`raiseTile`](../../src/sim/terrain.ts#L81), if [`canEditTile`](../../src/sim/actions.ts#L48) allows it; costs `SCULPT_COST` (1 mana) when a corner moves ([sculpt cost](sculpt-cost-and-territory.md)). |
+| `raise` | `tribe, x, z` | integer tile, 0..size−1 | [`raiseTile`](../../src/sim/terrain.ts#L81), if [`canEditTile`](../../src/sim/actions.ts#L88) allows it; costs `SCULPT_COST` (1 mana) when a corner moves ([sculpt cost](sculpt-cost-and-territory.md)). |
 | `lower` | `tribe, x, z` | integer tile | [`lowerTile`](../../src/sim/terrain.ts#L86), same check and cost. |
 | `power` | `tribe, power, x, z` | continuous world point | [`castPower`](../../src/sim/powers.ts#L41) |
 | `setStance` | `tribe, stance` | | Sets `world.stances[tribe]` to `settle`, `gather` or `attack`. `settle` with no banner opens the [Recall](orders.md#recall) window; anything else closes it. |
@@ -18,10 +18,10 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L91), which keeps 
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`queueAction`](../../src/sim/actions.ts#L60) | `(world, action) => void` | Appends to `world.actions`. |
-| [`applyQueuedActions`](../../src/sim/actions.ts#L167) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
-| [`applyAction`](../../src/sim/actions.ts#L158) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
-| [`canEditTile`](../../src/sim/actions.ts#L48) | `(world, tribe, x, z) => TileEditCheck` | Bounds, territory and mana check shared with the UI ([sculpt cost](sculpt-cost-and-territory.md)). |
+| [`queueAction`](../../src/sim/actions.ts#L102) | `(world, action) => void` | Appends to `world.actions`. |
+| [`applyQueuedActions`](../../src/sim/actions.ts#L209) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
+| [`applyAction`](../../src/sim/actions.ts#L200) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
+| [`canEditTile`](../../src/sim/actions.ts#L88) | `(world, tribe, x, z) => TileEditCheck` | Bounds, territory and mana check shared with the UI ([sculpt cost](sculpt-cost-and-territory.md)). |
 | [`isEnemyTerritory`](../../src/sim/actions.ts#L28) | `(world, tribe, tx, tz) => boolean` | Tiles near enemy houses that can't be edited. |
 | [`SCULPT_COST`](../../src/sim/actions.ts#L14), [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L16), [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L18) | 1, 2, 4 | From `PACING`. |
 | [`EditBlockReason`](../../src/sim/actions.ts#L20), [`TileEditCheck`](../../src/sim/actions.ts#L21) | types | `'bounds' \| 'mana' \| 'territory'`; `{ ok: true } \| { ok: false, reason }`. |
@@ -33,8 +33,8 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L91), which keeps 
   the edited tile is cleared (`clearForestAround(..., 0)`); if that removed any forest, `ecoVersion` bumps at once
   ([`bumpEcoVersion`](../../src/sim/ecology.ts#L34), not on the 6 s [ecology](ecology.md#publishing-cadence) cadence). Hydrology is recomputed.
 - **Orders are atomic.** A `placeBanner` and a `setStance` for the same tribe that sit next to each other in the queue
-  (either order) form one order ([`orderBanner`](../../src/sim/actions.ts#L80)). `applyQueuedActions` checks the banner target first
-  ([`bannerTargetValid`](../../src/sim/actions.ts#L67): tribe 0 or 1, integer on-grid tile, not water). If it is invalid, neither
+  (either order) form one order ([`orderBanner`](../../src/sim/actions.ts#L122)). `applyQueuedActions` checks the banner target first
+  ([`bannerTargetValid`](../../src/sim/actions.ts#L109): tribe 0 or 1, integer on-grid tile, not water). If it is invalid, neither
   action applies and no event is emitted; otherwise both apply in queue order. The pairing only happens in `applyQueuedActions`;
   `applyAction` applies a single action.
 - **Hydrology batching.** Inside `applyQueuedActions`, hydrology recompute is deferred and runs once after the

@@ -5,28 +5,28 @@ chunked instancing. Foliage sways in the vertex shader, so there is no per-frame
 
 ## Scatter: `scatterVegetation(world, emit, region?, layout?)`
 
-[`scatterVegetation`](../../src/render/vegetation.ts#L406) is a pure function of heights, houses, swamps and ecology. `region` (a
-[`TileRect`](../../src/render/vegetation.ts#L397) `[x0, x1) × [z0, z1)`) limits it to those tiles with the same placements a full scatter
+[`scatterVegetation`](../../src/render/vegetation.ts#L407) is a pure function of heights, houses, swamps and ecology. `region` (a
+[`TileRect`](../../src/render/vegetation.ts#L398) `[x0, x1) × [z0, z1)`) limits it to those tiles with the same placements a full scatter
 makes there; `layout` reuses a precomputed `layoutSettlements(world)`. Per land tile (skipping house and swamp tiles), using tile hashes:
 
 | Kind | Rule |
 |---|---|
-| Trees (up to 2 per tile) | With ecology: probability `0.22 + forest/255 × 0.65` when the raw forest byte is ≥ [`FOREST_TREE_MIN_RAW`](../../src/render/vegetation.ts#L394) (= the sim's [`FOREST_TREE_THRESHOLD`](../../src/sim/ecology.ts#L15), 32, the first visible band `forest >> 5 ≥ 1`), else 0. Without ecology: noise. None on rivers, roads (wear ≥ [`ROAD_THRESHOLD`](../../src/sim/ecology.ts#L13), 55) or above average height 10.2. Conifers dominate with height (smoothstep 3..6.5), else birch or oak. Scale grows with forest maturity. |
+| Trees (up to 2 per tile) | With ecology: probability `0.22 + forest/255 × 0.65` when the raw forest byte is ≥ [`FOREST_TREE_MIN_RAW`](../../src/render/vegetation.ts#L395) (= the sim's [`FOREST_TREE_THRESHOLD`](../../src/sim/ecology.ts#L15), 32, the first visible band `forest >> 5 ≥ 1`), else 0. Without ecology: noise. None on rivers, roads (wear ≥ [`ROAD_THRESHOLD`](../../src/sim/ecology.ts#L13), 55) or above average height 10.2. Conifers dominate with height (smoothstep 3..6.5), else birch or oak. Scale grows with forest maturity. |
 | Bushes | Forest edges and moist banks; none on rivers or footpaths (wear ≥ [`ROAD_CLEAR_THRESHOLD`](../../src/sim/ecology.ts#L11), 32), below height 8.5. |
 | Rocks (up to 2) | More on steep tiles, at altitude (5..9), on the shore and in rivers. |
 | Tufts / flowers | Below height 8.5, not on rivers or footpaths (wear ≥ 32). 3–5 at the foot of a step, 2–3 on moist banks (moisture > 0.65), else a 30% chance of 1. Flowers 15% (30% on moist banks). |
 
-Plants keep clear of houses by tier: [`CLEAR_BIG`](../../src/render/vegetation.ts#L390) `[0.75, 0.8, 0.95, 1.15, 1.35]` (trees, bushes) and
-[`CLEAR_SMALL`](../../src/render/vegetation.ts#L391) `[0.35, 0.38, 0.5, 0.65, 0.8]` (rocks, grass), and off claimed prop cells ([models and props](models-and-props.md)).
+Plants keep clear of houses by tier: [`CLEAR_BIG`](../../src/render/vegetation.ts#L391) `[0.75, 0.8, 0.95, 1.15, 1.35]` (trees, bushes) and
+[`CLEAR_SMALL`](../../src/render/vegetation.ts#L392) `[0.35, 0.38, 0.5, 0.65, 0.8]` (rocks, grass), and off claimed prop cells ([models and props](models-and-props.md)).
 
-## Layer: `createVegetationLayer(scene)` → [`VegetationLayer`](../../src/render/vegetation.ts#L618)
+## Layer: `createVegetationLayer(scene)` → [`VegetationLayer`](../../src/render/vegetation.ts#L619)
 
-[`createVegetationLayer`](../../src/render/vegetation.ts#L649) makes one `ChunkedInstances` per kind (`veg-conifer`, `veg-oak`, ..., 16-tile chunks).
+[`createVegetationLayer`](../../src/render/vegetation.ts#L650) makes one `ChunkedInstances` per kind (`veg-conifer`, `veg-oak`, ..., 16-tile chunks).
 
 | Symbol | Value | Meaning |
 |---|---|---|
-| [`VEG_LOD_DISTANCE`](../../src/render/vegetation.ts#L640) | 26 | Trees and bushes switch to low-poly beyond this. |
-| [`GRASS_RADIUS`](../../src/render/vegetation.ts#L641) | 34 | Tufts and flowers are hidden beyond this. |
+| [`VEG_LOD_DISTANCE`](../../src/render/vegetation.ts#L641) | 26 | Trees and bushes switch to low-poly beyond this. |
+| [`GRASS_RADIUS`](../../src/render/vegetation.ts#L642) | 34 | Tufts and flowers are hidden beyond this. |
 | Wind | `windMaterial(time, 0.03, 0.004)` trees, `(0.022, 0.003)` tufts | Sway amplitudes in the vertex shader. |
 
 Grass does not cast shadows; trees, bushes and rocks do.
@@ -42,17 +42,17 @@ A full rebuild runs only on the first build, a map size change or a density chan
 
 | Constant | Value | Meaning |
 |---|---|---|
-| [`VEG_CHUNK`](../../src/render/vegetation.ts#L643) | 16 tiles | Instancing chunk size and unit of re-scatter. |
-| [`VEG_BUDGET_MS`](../../src/render/vegetation.ts#L645) | 1 ms | Per-`update` CPU budget for the scan plus chunk re-scatters. |
-| [`VEG_SCAN_INTERVAL_MS`](../../src/render/vegetation.ts#L647) | 100 ms | Minimum time between change scans; a terrain change scans at once. |
+| [`VEG_CHUNK`](../../src/render/vegetation.ts#L644) | 16 tiles | Instancing chunk size and unit of re-scatter. |
+| [`VEG_BUDGET_MS`](../../src/render/vegetation.ts#L646) | 1 ms | Per-`update` CPU budget for the scan plus chunk re-scatters. |
+| [`VEG_SCAN_INTERVAL_MS`](../../src/render/vegetation.ts#L648) | 100 ms | Minimum time between change scans; a terrain change scans at once. |
 
 1. `update` sets a "scan wanted" flag when terrain changed, houses/swamps changed (`stateChanged`, or the state hash without
    events), or `ecology.ecoVersion` / `hydroVersion` changed.
-2. A scan computes [`vegetationTileSignatures`](../../src/render/vegetation.ts#L545): a per-tile hash of corner heights, house level,
+2. A scan computes [`vegetationTileSignatures`](../../src/render/vegetation.ts#L546): a per-tile hash of corner heights, house level,
    swamp, the tile's settlement-claim cells, and ecology (river, road wear ≥ `ROAD_CLEAR_THRESHOLD` (32) and ≥ `ROAD_THRESHOLD` (55),
    moisture in 1/64 steps, forest band `forest >> 5`). Since #37 these thresholds are the sim's own band edges, so every visible
    vegetation change coincides with an `ecoVersion` bump.
-3. [`dirtyVegetationChunks`](../../src/render/vegetation.ts#L593) marks the chunk of every changed tile and the chunks its 8 neighbours fall
+3. [`dirtyVegetationChunks`](../../src/render/vegetation.ts#L594) marks the chunk of every changed tile and the chunks its 8 neighbours fall
    in (a tile's scatter reads its neighbours).
 4. Pending chunks are re-scattered nearest-to-camera first, each from its tile region plus a 1-tile border, through
    `ChunkedInstances.begin([chunk])` ([instance chunks](instance-chunks.md#partial-rebuild)). The loop stops when the next chunk

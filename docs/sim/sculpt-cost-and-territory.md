@@ -8,10 +8,10 @@ an action), so the two always agree on the clicked tile.
 
 | Symbol | Value | Source |
 |---|---|---|
-| [`SCULPT_COST`](../../src/sim/actions.ts#L14) | 1 mana per edit | [`PACING.sculptCost`](../../src/sim/pacing.ts#L113) |
-| [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L16) | 2 tiles (Chebyshev, the enemy house's 5×5 yard) | [`PACING.enemyHouseProtectRadius`](../../src/sim/pacing.ts#L115) |
-| [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L18) | 4 tiles (Chebyshev) | [`PACING.territoryRadius`](../../src/sim/pacing.ts#L117) |
-| [`PACING.startMana`](../../src/sim/pacing.ts#L111) | 5 mana per tribe | Read as [`START_MANA`](../../src/sim/world.ts#L14) by `createWorld`, so the player can sculpt at once. |
+| [`SCULPT_COST`](../../src/sim/actions.ts#L14) | 1 mana per edit | [`PACING.sculptCost`](../../src/sim/pacing.ts#L134) |
+| [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L16) | 2 tiles (Chebyshev, the enemy house's 5×5 yard) | [`PACING.enemyHouseProtectRadius`](../../src/sim/pacing.ts#L136) |
+| [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L18) | 4 tiles (Chebyshev) | [`PACING.territoryRadius`](../../src/sim/pacing.ts#L138) |
+| [`PACING.startMana`](../../src/sim/pacing.ts#L132) | 5 mana per tribe | Read as [`START_MANA`](../../src/sim/world.ts#L14) by `createWorld`, so the player can sculpt at once. |
 
 ## `isEnemyTerritory(world, tribe, tx, tz)`
 
@@ -27,7 +27,7 @@ The check is a linear scan over `world.houses`.
 
 ## `canEditTile(world, tribe, x, z)`
 
-[`canEditTile`](../../src/sim/actions.ts#L48) returns [`TileEditCheck`](../../src/sim/actions.ts#L21): `{ ok: true }` or
+[`canEditTile`](../../src/sim/actions.ts#L88) returns [`TileEditCheck`](../../src/sim/actions.ts#L21): `{ ok: true }` or
 `{ ok: false, reason }` with [`EditBlockReason`](../../src/sim/actions.ts#L20) `'bounds' | 'mana' | 'territory'`, checked in this order:
 
 1. `'bounds'`: tribe is not 0 or 1, or `(x, z)` is not an integer tile on the map.

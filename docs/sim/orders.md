@@ -2,7 +2,7 @@
 
 **Purpose.** Since #53 the command bar offers four orders. They map onto the three sim stances
 ([`TribeStance`](../../src/sim/types.ts#L44)) plus the tribe banner. All walker movement for them is decided in
-[`stanceGoal`](../../src/sim/people.ts#L715); fighting itself is automatic and independent of the order
+[`stanceGoal`](../../src/sim/people.ts#L1012); fighting itself is automatic and independent of the order
 ([combat](combat-stances-banners.md)).
 
 | UI order | Key | Queued actions (tribe 0) | Sim state afterwards |
@@ -21,10 +21,10 @@ The UI side is in [command bar](../ui/command-bar.md). The rival AI uses the sam
 - `world.stances[tribe]` and `world.banners[tribe]` ([actions](actions.md)).
 - The recall window, `recallUntil[tribe]` in the AI memory ([`aiState.ts`](../../src/sim/aiState.ts#L27)). It lives in a
   `WeakMap`, so a cloned world starts without one.
-  - [`triggerRecall`](../../src/sim/aiState.ts#L46) sets it to `tick + recallDurationTicks` (450 ticks, 45 s). `setStance`
+  - [`triggerRecall`](../../src/sim/aiState.ts#L63) sets it to `tick + recallDurationTicks` (450 ticks, 45 s). `setStance`
     calls it whenever the new stance is `settle` and the tribe has no banner at that moment, even if the stance was
     already `settle`.
-  - [`clearRecall`](../../src/sim/aiState.ts#L51) sets it to 0. `setStance` calls it in every other case, and so does every
+  - [`clearRecall`](../../src/sim/aiState.ts#L68) sets it to 0. `setStance` calls it in every other case, and so does every
     accepted `placeBanner`.
 
 Because Recall and Cancel queue `clearBanner` before `setStance`, both open a recall window. The rival's wave end queues the
@@ -52,30 +52,30 @@ houses are protected by the recapture cooldown, and only fights inside the victi
 
 ## Recall
 
-[`isRecallingHome`](../../src/sim/people.ts#L690) is true when the tribe is in `settle` without a banner, the tick is before
-`recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L41)
+[`isRecallingHome`](../../src/sim/people.ts#L846) is true when the tribe is in `settle` without a banner, the tick is before
+`recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L57)
 (5, Manhattan) from every one of its houses. Such a walker:
 
 - marches toward the tribe's **home hub** with pull 3.2, at `marchMoveTicks`;
 - doesn't settle on the way.
 
-The home hub ([`homeHub`](../../src/sim/people.ts#L667)) is the highest-level house of the tribe, the nearest one on ties. Once a
+The home hub ([`homeHub`](../../src/sim/people.ts#L791)) is the highest-level house of the tribe, the nearest one on ties. Once a
 walker is within 5 tiles of any of its houses it settles normally. Auto-engage still comes first.
 
 ## Expand
 
-Expand is `settle` with a banner. [`isExpandPioneer`](../../src/sim/people.ts#L701) decides who goes:
+Expand is `settle` with a banner. [`isExpandPioneer`](../../src/sim/people.ts#L861) decides who goes:
 
-- walkers released as pioneers (flag `pioneer`, read with [`isPioneer`](../../src/sim/people.ts#L106));
+- walkers released as pioneers (flag `pioneer`, read with [`isPioneer`](../../src/sim/people.ts#L148));
 - every walker with an even id;
-- every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L45) (3) walkers out.
+- every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L61) (3) walkers out.
 
-A pioneer more than [`expandSettleRadius`](../../src/sim/pacing.ts#L43) (4, Manhattan) from the banner steps toward it with
+A pioneer more than [`expandSettleRadius`](../../src/sim/pacing.ts#L59) (4, Manhattan) from the banner steps toward it with
 pull 2.8 at `marchMoveTicks` and doesn't settle on the way. Within 4 tiles the pull drops to 1.1 and it settles normally, so
 the new village grows around the banner. Odd-id walkers that aren't pioneers keep settling at home.
 
 Houses add pioneers: under `settle` + banner, a house with at least 3 people releases `min(2, pop − 2)` people as one pioneer
-walker when `(tick + id) % musterPeriodTicks === 0`, while the tribe has fewer than [`expandMaxPioneers`](../../src/sim/pacing.ts#L47)
+walker when `(tick + id) % musterPeriodTicks === 0`, while the tribe has fewer than [`expandMaxPioneers`](../../src/sim/pacing.ts#L63)
 (4) walkers for which `isExpandPioneer` is true and fewer than `maxWalkersPerTribe` out.
 
 The banner stays after the village is founded; Expand lasts until Recall or Cancel. The pioneer flag clears as soon as the
@@ -89,8 +89,8 @@ releases from houses rather than limiting pioneers. See [#63](https://github.com
 
 The anchor is the banner, or the home hub when there is none.
 
-1. `findNearbyEnemy` with radius [`defendAggroRadius`](../../src/sim/pacing.ts#L35) (8, Manhattan from the walker), counting
-   only enemies within [`defendLeashRadius`](../../src/sim/pacing.ts#L37) (10, Manhattan) of the anchor.
+1. `findNearbyEnemy` with radius [`defendAggroRadius`](../../src/sim/pacing.ts#L51) (8, Manhattan from the walker), counting
+   only enemies within [`defendLeashRadius`](../../src/sim/pacing.ts#L53) (10, Manhattan) of the anchor.
    Adjacent: hold. Within 8: intercept with pull 3.4.
 2. Otherwise march to the anchor with pull 3.2 and hold once within distance 1 of it.
 
@@ -99,7 +99,7 @@ Walkers merge with `gatherMergeChance` (0.55) and houses muster fighters ([peopl
 ## Attack
 
 1. The nearest enemy walker or house anywhere (walkers first in the scan). Adjacent: hold. Within
-   [`attackAggroRadius`](../../src/sim/pacing.ts#L49) (3): go for it with pull 3.4.
+   [`attackAggroRadius`](../../src/sim/pacing.ts#L65) (3): go for it with pull 3.4.
 2. With a banner more than 2 tiles away: march to the banner with pull 3.4.
 3. Near the banner: go for the nearest enemy anywhere with pull 3.2; with no enemy left, hold within 1 of the banner.
 4. Without a banner: the nearest enemy with pull 3.2.

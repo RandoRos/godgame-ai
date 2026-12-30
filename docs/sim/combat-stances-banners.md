@@ -11,7 +11,7 @@ All of it lives in [`people.ts`](../../src/sim/people.ts); stance and banner cha
 
 ## Stances: where walkers go (`stanceGoal`)
 
-[`stanceGoal`](../../src/sim/people.ts#L715) picks a target tile and a pull weight per walker. The full rules, including the
+[`stanceGoal`](../../src/sim/people.ts#L1012) picks a target tile and a pull weight per walker. The full rules, including the
 Recall window and Expand pioneers, are on the [orders](orders.md) page.
 
 | Stance | UI order | Goal, in priority order | Pull | Holds when |
