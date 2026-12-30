@@ -59,21 +59,21 @@ Since #81 GTAO darkens only indirect light; before, it multiplied the final colo
 
 | Symbol | Notes |
 |---|---|
-| [`createPostPipeline`](../../src/render/postPipeline.ts#L84) | `(renderer, scene, camera, cloudUniforms?) => PostPipeline` |
-| [`PostPipeline`](../../src/render/postPipeline.ts#L55) | `applySettings`, `setClouds(sunDir, time, on)`, `render`, `setSize`, `activePasses`, `dispose`. |
-| [`PostSettings`](../../src/render/postPipeline.ts#L33) | The subset of `RenderSettings` it reads. |
+| [`createPostPipeline`](../../src/render/postPipeline.ts#L88) | `(renderer, scene, camera, cloudUniforms?) => PostPipeline` |
+| [`PostPipeline`](../../src/render/postPipeline.ts#L56) | `applySettings`, `setClouds(sunDir, time, on)`, `render`, `setSize`, `activePasses`, `dispose`. |
+| [`PostSettings`](../../src/render/postPipeline.ts#L34) | The subset of `RenderSettings` it reads. |
 
 ## Effect parameters
 
 | Effect | Fixed parameters | Settings mapping |
 |---|---|---|
-| GTAO (`GTAONode`) | `resolutionScale 0.5`; depth + MRT view normals; feeds indirect light through `builtinAOContext` with a one-frame lag ([above](#ambient-occlusion-in-lighting)) | strength `clamp(aoIntensity, 0, 1)`; scale [`AO_SCALE`](../../src/render/postPipeline.ts#L69) (2.0) `× max(0.25, aoIntensity)`; radius `aoRadius`; samples `aoSamples` |
+| GTAO (`GTAONode`) | `resolutionScale 0.5`; depth + MRT view normals; feeds indirect light through `builtinAOContext` with a one-frame lag ([above](#ambient-occlusion-in-lighting)) | strength `clamp(aoIntensity, 0, 1)`; scale [`AO_SCALE`](../../src/render/postPipeline.ts#L72) (2.0) `× max(0.25, aoIntensity)`; radius `aoRadius`; samples `aoSamples` |
 | Contact shadows | 6 steps of 0.085 view units along the sun, depth window 0.025..0.42, fade 32..75 units from camera, darkening up to 34% | `contactShadows` on/off |
 | Cloud shadows | Projects each pixel along the sun onto the cloud plane (`CLOUD_Y`), darkening `cloudShadowDarkness × density` | on when `clouds && cloudShadows` |
-| Bloom (`BloomNode`) | `setResolutionScale(0.25)`; radius `bloomRadius`, threshold `bloomThreshold` | strength = [`BLOOM_STRENGTH`](../../src/render/postPipeline.ts#L67) (0.18) × `bloomStrength / 0.35` |
+| Bloom (`BloomNode`) | `setResolutionScale(0.25)`; radius `bloomRadius`, threshold `bloomThreshold` | strength = [`BLOOM_STRENGTH`](../../src/render/postPipeline.ts#L70) (0.18) × `bloomStrength / 0.35` |
 | TRAA (`TRAANode`) | Uses depth + velocity | `antialias` on/off |
-| God rays | Analytic shafts around the projected sun, colour `(1.0, 0.86, 0.62)`, intensity [`GOD_RAYS`](../../src/render/postPipeline.ts#L74) (0.28) `× godRayStrength × elevation factor × facing factor` | `godRays` on/off; zero when the sun is below ~0.08 or behind the camera |
-| Grade | [`SHADOW_TINT`](../../src/render/postPipeline.ts#L71) `(0.93, 0.98, 1.08)`, [`HIGH_TINT`](../../src/render/postPipeline.ts#L72) `(1.06, 1.0, 0.9)` at setting 1 | `saturation`; tints lerp from white by `shadowTint` / `highlightTint`; `vignette` |
+| God rays | Analytic shafts around the projected sun, colour `(1.0, 0.86, 0.62)`, intensity [`GOD_RAYS`](../../src/render/postPipeline.ts#L78) (0.28) `× godRayStrength × elevation factor × facing factor` | `godRays` on/off; zero when the sun is below ~0.08 or behind the camera |
+| Grade | [`SHADOW_TINT`](../../src/render/postPipeline.ts#L74) `(0.93, 0.98, 1.08)`, [`HIGH_TINT`](../../src/render/postPipeline.ts#L75) `(1.06, 1.0, 0.9)` at setting 1 | `saturation`; tints lerp from white by `shadowTint` / `highlightTint`; `vignette` |
 
 The scene pass disables MSAA (`samples: 0`) so depth sampling and TRAA work on both backends.
 Output dithering (`renderer.dithering = true`, set in [`worldView.ts`](world-view.md)) runs in the pipeline's tone-map/sRGB output on both

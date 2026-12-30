@@ -22,6 +22,7 @@ import { createRiverLayer } from './rivers';
 import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
 import type { RenderSettings } from './settings';
+import { DEFAULT_LOOK, normalizeHex, type LookKey, type LookSettings } from './look';
 
 /** Ground height on the rendered terrain surface; implementation lives in terrainMesh.ts. */
 export { groundY } from './terrainMesh';
@@ -54,6 +55,10 @@ export interface WorldView {
   applySettings(s: Partial<RenderSettings>): void;
   /** A copy of the current settings. */
   getSettings(): RenderSettings;
+  /** Apply dev-only Look colour overrides live (#83). Separate from `RenderSettings`. */
+  applyLook(patch: Partial<LookSettings>): void;
+  /** A copy of the current dev-only Look values. */
+  getLook(): LookSettings;
   /** Active rendering backend once `ready` resolves. */
   backend(): 'webgpu' | 'webgl2';
   /** Pre-compile all scene shaders (including initially hidden banners, VFX and empty prop pools). */
@@ -402,6 +407,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   // Post-processing: built lazily once, resized with setSize.
   let post: PostPipeline | null = null;
   const settings: RenderSettings = { ...DEFAULT_SETTINGS };
+  const look: LookSettings = { ...DEFAULT_LOOK };
   /** The post pipeline is only needed for screen-space effects or the grade; otherwise render direct. */
   const needsPost = (): boolean =>
     settings.ao || settings.contactShadows || settings.bloom || (settings.clouds && settings.cloudShadows)
@@ -412,6 +418,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     post = createPostPipeline(renderer, scene, camera, clouds.uniforms); // [landscape] cloud shadows match the cloud layer
     post.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), renderer.getPixelRatio());
     post.applySettings(settings);
+    post.applyLook(look);
     return post;
   }
 
@@ -640,6 +647,29 @@ export function createWorldView(container: HTMLElement): WorldView {
     return { ...settings };
   }
 
+  function applyLook(patch: Partial<LookSettings>): void {
+    let postDirty = false;
+    let seaDirty = false;
+    let riverDirty = false;
+    for (const k of Object.keys(DEFAULT_LOOK) as LookKey[]) {
+      const raw = patch[k];
+      if (raw === undefined) continue;
+      const next = normalizeHex(raw, look[k]);
+      if (next === look[k]) continue;
+      look[k] = next;
+      if (k === 'seaWaterColor') seaDirty = true;
+      else if (k === 'riverWaterColor') riverDirty = true;
+      else postDirty = true;
+    }
+    if (postDirty) post?.applyLook(look);
+    if (seaDirty) (ocean as { applyLook?: (l: Pick<LookSettings, 'seaWaterColor'>) => void }).applyLook?.(look);
+    if (riverDirty) rivers.applyLook(look);
+  }
+
+  function getLook(): LookSettings {
+    return { ...look };
+  }
+
   function backend(): 'webgpu' | 'webgl2' {
     return detectGpuCapabilities(renderer).backend;
   }
@@ -769,6 +799,6 @@ export function createWorldView(container: HTMLElement): WorldView {
   return {
     scene, camera, renderer, ready, terrainMesh, update, render, resize, dispose, sun, setQuality,
     setSunAngles: (azimuth, elevation) => applySettings({ sunAzimuth: azimuth, sunElevation: elevation }),
-    applySettings, getSettings, backend, warmUp, renderStats, loadTextures,
+    applySettings, getSettings, applyLook, getLook, backend, warmUp, renderStats, loadTextures,
   };
 }

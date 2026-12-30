@@ -10,10 +10,11 @@ import type { PlayerAction, PowerId } from '../sim';
 import { createWorldView } from '../render';
 import { groundY } from '../render/worldView';
 import { DEFAULT_SETTINGS, PRESETS, type RenderSettings } from '../render/settings';
+import { DEFAULT_LOOK } from '../render/look';
 import {
   createCameraController, createPicker, attachInput, createHud, createPowerBar, createDebugPanel,
   advanceClock, createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
-  SETTINGS_STORAGE_KEY,
+  SETTINGS_STORAGE_KEY, LOOK_STORAGE_KEY, isLookEnabled,
 } from './index';
 
 const q = new URLSearchParams(location.search);
@@ -78,11 +79,17 @@ if (q.get('open') === '1') localStorage.setItem('gg.debugPanel', JSON.stringify(
 const applySettings = (patch: Partial<RenderSettings>): void => {
   (view as { applySettings?: (p: Partial<RenderSettings>) => void }).applySettings?.(patch);
 };
-if (q.get('fresh') === '1') localStorage.removeItem(SETTINGS_STORAGE_KEY);
+if (q.get('fresh') === '1') {
+  localStorage.removeItem(SETTINGS_STORAGE_KEY);
+  localStorage.removeItem(LOOK_STORAGE_KEY);
+}
 const settings = createSettingsPanel(container, {
   initial: DEFAULT_SETTINGS,
   presets: PRESETS,
   onChange: applySettings,
+  look: isLookEnabled(import.meta.env.DEV, location.search)
+    ? { initial: DEFAULT_LOOK, onChange: (patch) => view.applyLook(patch) }
+    : undefined,
   getFps: () => fps,
   ...(q.get('settings') === '1' ? { open: true } : {}),
 });

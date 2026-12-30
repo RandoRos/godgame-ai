@@ -14,6 +14,7 @@ import { traa } from 'three/examples/jsm/tsl/display/TRAANode.js';
 import { makeCloudDensityFn } from './envClouds';
 import type { CloudUniforms } from './envClouds';
 import { SCENE_NORMAL, sceneNormalNode } from './sceneNormals';
+import { DEFAULT_LOOK, hexToRgb, tintFromHex, type LookSettings } from './look';
 
 /**
  * Native WebGPU/TSL post-processing pipeline built on Three.js r188 `RenderPipeline`:
@@ -55,6 +56,8 @@ export interface PostSettings {
 export interface PostPipeline {
   pipeline: RenderPipeline;
   applySettings(s: PostSettings): void;
+  /** Dev-only Look colour overrides (shadow/highlight grade tints and god-ray colour, #83). */
+  applyLook(look: Pick<LookSettings, 'shadowTintColor' | 'highlightTintColor' | 'godRayColor'>): void;
   /** Per-frame inputs for the drifting cloud shadows and 3D-projected god rays. */
   setClouds(sunDir: THREE.Vector3, timeSec: number, on: boolean): void;
   render(): void;
@@ -70,6 +73,7 @@ const AO_SCALE = 2.0;
 /** Colour-grade tints at `shadowTint` / `highlightTint` = 1. The settings scale their distance from white. */
 const SHADOW_TINT = new THREE.Vector3(0.93, 0.98, 1.08);
 const HIGH_TINT = new THREE.Vector3(1.06, 1.0, 0.9);
+const RAY_COLOR = new THREE.Vector3(1.0, 0.86, 0.62);
 /** God-ray strength at full sun elevation and facing, before `godRayStrength`. */
 const GOD_RAYS = 0.28;
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -142,6 +146,10 @@ export function createPostPipeline(
   const uSunDir = uniform(new THREE.Vector3(0, 1, 0));
   const uSunView = uniform(new THREE.Vector3(0, 1, 0));
 
+  const shadowBase = SHADOW_TINT.clone();
+  const highBase = HIGH_TINT.clone();
+  let shadowStrength = 1;
+  let highStrength = 1;
   const uShadowTint = uniform(SHADOW_TINT.clone());
   const uHighTint = uniform(HIGH_TINT.clone());
   const uSaturation = uniform(1.1);
@@ -149,7 +157,7 @@ export function createPostPipeline(
   const uAspect = uniform(16 / 9);
   const uTime = uniform(0);
   const uRays = uniform(0.0);
-  const uRayColor = uniform(new THREE.Vector3(1.0, 0.86, 0.62));
+  const uRayColor = uniform(RAY_COLOR.clone());
   const uSunUv = uniform(new THREE.Vector2(-0.06, 1.1));
 
   const cloudDensity = cloudUniforms ? makeCloudDensityFn(cloudUniforms) : null;
@@ -308,8 +316,10 @@ export function createPostPipeline(
       godRayGain = st.godRayStrength;
       antialiasOn = st.antialias;
       uSaturation.value = st.saturation;
-      uShadowTint.value.copy(ONE).lerp(SHADOW_TINT, st.shadowTint);
-      uHighTint.value.copy(ONE).lerp(HIGH_TINT, st.highlightTint);
+      shadowStrength = st.shadowTint;
+      highStrength = st.highlightTint;
+      uShadowTint.value.copy(ONE).lerp(shadowBase, shadowStrength);
+      uHighTint.value.copy(ONE).lerp(highBase, highStrength);
       uVignette.value = st.vignette;
       rebuildGraph();
       if (bloomPass) {
@@ -317,6 +327,16 @@ export function createPostPipeline(
         bloomPass.threshold.value = bloomThreshold;
         bloomPass.radius.value = bloomRadius;
       }
+    },
+    applyLook(look) {
+      if (look.shadowTintColor === DEFAULT_LOOK.shadowTintColor) shadowBase.copy(SHADOW_TINT);
+      else shadowBase.set(...tintFromHex(look.shadowTintColor));
+      if (look.highlightTintColor === DEFAULT_LOOK.highlightTintColor) highBase.copy(HIGH_TINT);
+      else highBase.set(...tintFromHex(look.highlightTintColor));
+      if (look.godRayColor === DEFAULT_LOOK.godRayColor) uRayColor.value.copy(RAY_COLOR);
+      else uRayColor.value.set(...hexToRgb(look.godRayColor));
+      uShadowTint.value.copy(ONE).lerp(shadowBase, shadowStrength);
+      uHighTint.value.copy(ONE).lerp(highBase, highStrength);
     },
     setClouds(sunDir, timeSec, on) {
       sunDirNorm.copy(sunDir).normalize();

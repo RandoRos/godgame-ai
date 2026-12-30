@@ -7,6 +7,7 @@ import {
 } from 'three/tsl';
 import { makeFoamTexture, makeWaterNormalTexture } from './oceanTextures';
 import type { TerrainUniforms } from './terrainLook';
+import { DEFAULT_LOOK, riverWaterPalette, type LookSettings } from './look';
 
 /**
  * Shared freshwater material for rivers, waterfalls, lakes and ponds (TSL `MeshBasicNodeMaterial`,
@@ -43,6 +44,8 @@ export interface Freshwater {
    */
   setEstuaryMask(tex: THREE.Texture, size: number): void;
   applySettings(s: { waterClarity: number; foam: number }): void;
+  /** Dev-only Look freshwater colour override (shallow/mid/deep body ramp, #83). */
+  applyLook(look: Pick<LookSettings, 'riverWaterColor'>): void;
   dispose(): void;
 }
 
@@ -72,6 +75,10 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
   const uHf = reference('value', 'vec2', hf0.uHf);
   const uSeaY = reference('value', 'float', hf0.uWaterY);
   const uAbsorb = uniform(new THREE.Vector3(2.6, 0.85, 0.7));
+  const defaultRiverPal = riverWaterPalette(DEFAULT_LOOK.riverWaterColor);
+  const uShallowCol = uniform(new THREE.Vector3(...defaultRiverPal.shallow));
+  const uMidCol = uniform(new THREE.Vector3(...defaultRiverPal.mid));
+  const uDeepCol = uniform(new THREE.Vector3(...defaultRiverPal.deep));
   const uFoamAmt = uniform(1);
   const uUseHf = uniform(hasHf ? 1 : 0);
   const uUseMask = uniform(0);
@@ -182,10 +189,7 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     const ambient = mix(uZenith, uHorizon, 0.45).mul(0.85);
     const light = sunIrr.mul(float(0.55).add(NdL.mul(0.45))).add(ambient);
     const refl = mix(reflSky, lin(vec3(0.17, 0.21, 0.11)).mul(ambient.add(sunIrr.mul(0.5))), occl);
-    const shallowC = lin(vec3(0.24, 0.74, 0.62));
-    const midC = lin(vec3(0.05, 0.5, 0.44));
-    const deepC = lin(vec3(0.02, 0.29, 0.28));
-    const body = mix(mix(shallowC, midC, smoothstep(0.04, 0.4, depth)), deepC, smoothstep(0.35, 1.3, depth));
+    const body = mix(mix(uShallowCol, uMidCol, smoothstep(0.04, 0.4, depth)), uDeepCol, smoothstep(0.35, 1.3, depth));
     const cosT = max(NdV, 0.22);
     const Tv = exp(uAbsorb.negate().mul(depth.add(0.03)).div(cosT));
     const Tm = dot(Tv, vec3(0.25, 0.45, 0.3));
@@ -277,8 +281,14 @@ export function createFreshwater(hf?: TerrainUniforms, light?: FreshwaterLightUn
     },
     applySettings(s) {
       const murk = THREE.MathUtils.lerp(1.8, 0.6, THREE.MathUtils.clamp(s.waterClarity, 0, 1));
-      uAbsorb.value.set(2.6, 0.85, 0.7).multiplyScalar(murk);
+      uAbsorb.value.set(2.6 * murk, 0.85 * murk, 0.7 * murk);
       uFoamAmt.value = THREE.MathUtils.clamp(s.foam, 0, 2);
+    },
+    applyLook(look) {
+      const pal = riverWaterPalette(look.riverWaterColor);
+      uShallowCol.value.set(...pal.shallow);
+      uMidCol.value.set(...pal.mid);
+      uDeepCol.value.set(...pal.deep);
     },
     dispose() {
       material.dispose();
