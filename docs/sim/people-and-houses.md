@@ -49,23 +49,29 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 Houses carry four sim-private fields that `types.ts` does not declare ([`HouseState`](../../src/sim/people.ts#L31)):
 `pop` (fractional people), `build` (ticks of upgrade progress), `decay` (ticks on land that no longer supports the level)
 and `age` (ticks standing on land that supports its level, for the [veteran bonus](veterans-and-soldiers.md)).
-They are added lazily, so a hand-built house starts with one person and age 0. Walkers carry the optional flags `raider`,
-`soldier` and `pioneer` the same way.
+They are added lazily, so a hand-built house starts with one person and age 0; a captured house also records `capturedAt`
+for the recapture cooldown. Walkers carry the optional flags `raider`, `soldier` and `pioneer`, the Expand give-up marker
+`gaveUpOn` and the combat-only `veteran` bonus the same way.
 
 ## `stepPeople(world, rng)` in order
 
 0. **Cleanup.** [`removeInvalidHouses`](../../src/sim/people.ts#L270): houses whose tile is no longer `isFlat`, or is a river or
    lake tile (`isRiverTile`, since #42), are removed (`houseDestroyed`). Their people come out as one walker
-   (strength = population + [veteran bonus](veterans-and-soldiers.md), 1..8; a soldier if the house was a castle) on the
+   (strength = population, 1..8, plus the house's combat-only [veteran bonus](veterans-and-soldiers.md#veteran-bonus); a soldier
+   if the house was a castle) on the
    nearest tile within 2 rings that is not sea, not a river tile and has no house (`walkerSpawned` with reason `evict`), or die
    if there is none. Swamps on water tiles are removed (`swampConsumed`, reason `flooded`); banners on water are cleared.
-   Then `recruitRaiders` drafts walkers for a partial attack wave, the flatness memo starts a new pass, and yards are claimed
-   (houses at `yardFromLevel` or above, or whose land supports level ≥ 4).
+   Then `recruitRaiders` drafts walkers for a partial attack wave, `recruitPioneers` flags Expand pioneers, the flatness
+   memo starts a new pass, yards are claimed (houses at `yardFromLevel` or above, or whose land supports level ≥ 4), and
+   the per-tribe [people grids](spatial-index.md#people-grids) are rebuilt for the walker pass.
 1. **Walkers**, in array order:
-   - Off-grid or on a sea tile: dies (`walkerDied`, cause `drown`). Freshwater never drowns.
+   - Off-grid or on a sea tile: dies (`walkerDied`, cause `drown`).
+   - On a lake or deep river (`isWaterBlocked`): moves to the nearest dry tile within `strandedRescueRadius` (3), or drowns
+     when there is none ([stranded walkers](bridges-and-pathfinding.md#stranded-walkers)).
    - On an enemy swamp: the swamp is consumed and the walker dies (cause `swamp`).
    - Raider and pioneer flags clear when the tribe left `attack`, or left `settle`/removed its banner.
-   - Stance `settle`, no enemy within `settleAggroRadius`, not recalling, not an Expand pioneer more than
+   - Stance `settle`, its goal is not a fight (an adjacent enemy walker, a reachable enemy within `settleAggroRadius`, or a
+     village alarm; see [settlers fight without orders](combat-stances-banners.md#settlers-fight-without-orders)), not recalling, not an Expand pioneer more than
      `expandSettleRadius` from the banner, and the tile is a valid site: with chance `settleChance` founds a tent with
      `min(strength, 3)` people (`houseBuilt`); leftover strength keeps walking. Otherwise it waits on the site.
      A valid site (`canSettle`) is flat, has no swamp, is not a river tile, is not directly in front of a bridge end, is outside
@@ -96,9 +102,10 @@ They are added lazily, so a hand-built house starts with one person and age 0. W
      `musterShare[tribe]` of its people. Under `attack`, a tribe with `musterShare` below 1 (the rival) instead drafts
      against its fixed wave budget ([attack waves](combat-stances-banners.md#attack-waves-partial-musters)).
    - Otherwise, under `settle` with a banner (Expand), a house with ≥ 3 people sends `min(2, pop − 2)` people as one pioneer
-     on the same phase, while fewer than `expandMaxPioneers` walkers count as pioneers ([orders](orders.md#expand)).
-   - Every release adds the house's veteran bonus to the walker's strength (capped at 8) and marks walkers from a castle as
-     soldiers ([veterans](veterans-and-soldiers.md); the bonus creates people, [#58](https://github.com/RandoRos/godgame-ai/issues/58)).
+     on the same phase, while fewer than `expandMaxPioneers` walkers count as pioneers and the banner is reachable
+     ([orders](orders.md#expand)).
+   - Every release gives the walker the house's veteran bonus as a combat-only bonus (people + bonus capped at 8; it adds no
+     people) and marks walkers from a castle as soldiers ([veterans](veterans-and-soldiers.md#veteran-bonus)).
 
 ## How it connects
 
@@ -122,4 +129,6 @@ They are added lazily, so a hand-built house starts with one person and age 0. W
 | Consolidation | `houseMergePeriodTicks`, `houseMergeBuildBonus`; hub levels 3..4 are literals in `stepHouseConsolidation`. |
 | Add a sixth tier | `HOUSE_LEVELS` (contract), every level-indexed `PACING` array, `levelFor`, render models (`TIER_SCALE`, house geometries) and `HOUSE_LEVEL_NAMES`. |
 
-Tests: `tests/people.test.ts`, `tests/pacing.test.ts`, `tests/combat.test.ts`, `tests/bridges.test.ts`, `tests/rivers.test.ts` "flowing rivers destroy houses on impact".
+Tests: `tests/people.test.ts`, `tests/pacing.test.ts`, `tests/combat.test.ts`, `tests/bridges.test.ts`, `tests/rivers.test.ts` "flowing rivers destroy houses on impact",
+`tests/veteran.test.ts` (#58), `tests/stranded.test.ts` (#59), `tests/expand.test.ts` (#63), `tests/settlerCombat.test.ts`
+(settler combat, alarms, recapture cooldown), `tests/balance.test.ts` (6 seeds, 30 game min each or 60 with `BALANCE_LONG=1`).

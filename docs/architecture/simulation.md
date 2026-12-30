@@ -63,10 +63,13 @@ The per-tick paths no longer build filtered arrays, `Set`s, `Map`s or string key
 something does: a house is evicted, founded, or releases a walker, or the AI steps (every `PACING.aiPeriod`, now 50 ticks;
 it was 60 when this section was measured).
 
-Since #53 there is a new quadratic path: `findNearbyEnemy` in people.ts scans every enemy walker and house for each
-settling walker every tick, and again on each move. On one late-game state (75 houses, 158 walkers) the last 15 game
-minutes cost 239–282 µs/tick against 131–153 µs/tick before #53. The per-tribe flow-field cache also rebuilds often
-when walkers have different goals. Both are tracked in [#60](https://github.com/RandoRos/godgame-ai/issues/60).
+Since #53, `findNearbyEnemy` in people.ts scanned every enemy walker and house for each settling walker every tick, and
+again on each move; on one late-game state (75 houses, 158 walkers) the last 15 game minutes cost 239–282 µs/tick against
+131–153 µs/tick before #53. The per-tribe flow-field cache also rebuilt often when walkers had different goals. #80 fixed
+both ([#60](https://github.com/RandoRos/godgame-ai/issues/60)): enemy lookups use per-tribe
+[people grids](../sim/spatial-index.md#people-grids) with a ring search, and each tribe caches up to 8 flow fields keyed by
+goal ([pathfinding](../sim/bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist)). `tests/simPerf.test.ts`
+has the crowded-border benchmark; run it for current numbers (none are recorded here after #80).
 
 `densestSpot` (AI targeting) is still O(E²). It runs when the AI considers a power (at most once per
 `PACING.aiPowerPeriodTicks`, now 1 minute) and when the AI switches to attack or re-places its banner (~1 ms at

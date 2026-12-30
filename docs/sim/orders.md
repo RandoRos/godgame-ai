@@ -64,26 +64,35 @@ walker is within 5 tiles of any of its houses it settles normally. Auto-engage s
 
 ## Expand
 
-Expand is `settle` with a banner. [`isExpandPioneer`](../../src/sim/people.ts#L861) decides who goes:
+Expand is `settle` with a banner. Pioneers are tracked explicitly (fixed in #80,
+[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L861) decides who goes:
 
-- walkers released as pioneers (flag `pioneer`, read with [`isPioneer`](../../src/sim/people.ts#L148));
-- every walker with an even id;
+- walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L148)): released by a house as pioneers,
+  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L884);
 - every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L61) (3) walkers out.
+
+A walker that gave up on the current banner (below) is never a pioneer.
+
+At the start of each `stepPeople`, `recruitPioneers` flags walkers already out (in array order, skipping those that gave
+up on this banner) until the tribe has [`expandMaxPioneers`](../../src/sim/pacing.ts#L63) (4) flagged pioneers.
 
 A pioneer more than [`expandSettleRadius`](../../src/sim/pacing.ts#L59) (4, Manhattan) from the banner steps toward it with
 pull 2.8 at `marchMoveTicks` and doesn't settle on the way. Within 4 tiles the pull drops to 1.1 and it settles normally, so
-the new village grows around the banner. Odd-id walkers that aren't pioneers keep settling at home.
+the new village grows around the banner. Walkers that aren't pioneers keep settling at home. Settler combat comes first
+for pioneers too ([settlers fight without orders](combat-stances-banners.md#settlers-fight-without-orders)).
 
 Houses add pioneers: under `settle` + banner, a house with at least 3 people releases `min(2, pop − 2)` people as one pioneer
-walker when `(tick + id) % musterPeriodTicks === 0`, while the tribe has fewer than [`expandMaxPioneers`](../../src/sim/pacing.ts#L63)
-(4) walkers for which `isExpandPioneer` is true and fewer than `maxWalkersPerTribe` out.
+walker when `(tick + id) % musterPeriodTicks === 0`, while the tribe has fewer than `expandMaxPioneers` walkers for which
+`isExpandPioneer` is true, fewer than `maxWalkersPerTribe` out, and the banner is reachable from the house (`canReach`).
 
-The banner stays after the village is founded; Expand lasts until Recall or Cancel. The pioneer flag clears as soon as the
-tribe leaves `settle` or the banner is removed.
+**Unreachable banners.** On a pioneer's settle phase (`(tick + id) % walkerMoveTicks === 0`), `abandonUnreachableExpand`
+checks the banner with `canReach` (per-tribe walkable regions, see
+[reachability](bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist)). When the banner is unreachable, the
+pioneer can't build a bridge toward it from its tile, and no dry step brings it closer, it drops the `pioneer` flag,
+remembers the banner (`gaveUpOn`) and settles normally. It isn't drafted for that banner again until the banner moves.
 
-**Known problems (#63).** Pioneers don't check that the banner is reachable: at an unbridgeable river or a lake they wait at
-the shore and never settle. And because every even-id walker counts toward `expandMaxPioneers`, the cap mostly stops fresh
-releases from houses rather than limiting pioneers. See [#63](https://github.com/RandoRos/godgame-ai/issues/63).
+The banner stays after the village is founded; Expand lasts until Recall or Cancel. The pioneer and give-up flags clear as
+soon as the tribe leaves `settle` or the banner is removed.
 
 ## Defend (`gather`)
 
@@ -98,8 +107,8 @@ Walkers merge with `gatherMergeChance` (0.55) and houses muster fighters ([peopl
 
 ## Attack
 
-1. The nearest enemy walker or house anywhere (walkers first in the scan). Adjacent: hold. Within
-   [`attackAggroRadius`](../../src/sim/pacing.ts#L65) (3): go for it with pull 3.4.
+1. The nearest enemy walker or house within [`attackAggroRadius`](../../src/sim/pacing.ts#L65) (3) (walkers first at equal
+   distance). Adjacent: hold. Otherwise go for it with pull 3.4.
 2. With a banner more than 2 tiles away: march to the banner with pull 3.4.
 3. Near the banner: go for the nearest enemy anywhere with pull 3.2; with no enemy left, hold within 1 of the banner.
 4. Without a banner: the nearest enemy with pull 3.2.

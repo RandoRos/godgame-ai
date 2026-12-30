@@ -34,12 +34,14 @@ standing on one drowns. Freshwater never drowns anyone.
 (`flow > 0`) are the related tests. Walkers can't found a house on any river tile, and a house whose tile becomes a river or
 lake tile is destroyed ([people and houses](people-and-houses.md#steppeopleworld-rng-in-order)).
 
-### Known problem: walkers trapped in lakes (#59)
+### Stranded walkers
 
-The check applies only to the tile a walker steps onto. If water forms under a walker and all its neighbours (for example
-an Earthquake reshapes a river into a lake), `chooseStep` finds no legal step and the walker stays there for the rest of
-the game. It doesn't drown either, so it keeps counting toward `maxWalkersPerTribe` and can stop houses from releasing
-walkers. See [#59](https://github.com/RandoRos/godgame-ai/issues/59).
+Fixed in #80 ([#59](https://github.com/RandoRos/godgame-ai/issues/59)). `isWaterBlocked` only limits which tile a walker
+steps onto, so water can still form under a walker (an Earthquake turns a river into a lake, or a bridge washes away).
+At the start of its turn in `stepPeople`, a walker standing on an `isWaterBlocked` tile moves straight to the nearest dry
+tile (`nearestLand`: not sea, not a river or lake tile, no house) within
+[`PACING.strandedRescueRadius`](../../src/sim/pacing.ts#L28) (3, Chebyshev), scanning rings outward. If there is none it
+drowns (`walkerDied`, cause `drown`). A stranded walker no longer stays on the water for the rest of the game.
 
 ## Bridges
 
@@ -91,9 +93,13 @@ the walker spends the turn working and doesn't move.
 Work counters are sim-private: a `Uint8Array` per ecology in a `WeakMap`, so they are not part of `WorldState`
 and a cloned world starts with no progress. Progress is stored per bank tile, not per span.
 
-**Known problem (#62).** The counters are cleared whenever `ecology.hydroVersion` changes. That happens on every
-`recomputeHydrology` (any successful terrain edit or power by either tribe) and on every finished bridge. With both
-tribes sculpting, progress rarely survives long enough. See [#62](https://github.com/RandoRos/godgame-ai/issues/62).
+A change in hydrology resets progress only where it matters (fixed in #80,
+[#62](https://github.com/RandoRos/godgame-ai/issues/62)). The store keeps a snapshot of `flow`, `flowDir`, `bridges` and
+the terrain heights. When `ecology.hydroVersion` changes, each bank tile with work is compared against the snapshot
+within `bridgeMaxSpan + 1` (4) tiles (`bridgeSiteChanged`); only tiles whose river, bridges or terrain changed there lose
+their counter, then the snapshot is refreshed. A sculpt or power elsewhere on the map keeps the progress.
+[`bridgeProgress`](../../src/sim/people.ts#L563)`(world, tx, tz)` reads the progress of a bank tile in `0..1`
+(`work / bridgeBuildEffort`; 0 without ecology or work).
 
 ### Validation
 
@@ -118,21 +124,28 @@ step distances to the goal (−1 = unreachable).
   and walker tile.
 - **Passable.** Every tile except sea, `isWaterBlocked` tiles, house tiles and the tribe's own swamps. Bridges are
   passable because `isWaterBlocked` is false on them. Enemy swamps are passable (walkers don't see them).
-- **Cache.** One field per tribe in a `WeakMap<WorldState, …>`. It is rebuilt when `hydroVersion`, the stance or the goal
-  key changes, or when it is 20 or more ticks old.
+- **Cache.** Up to 8 fields per tribe (`FLOW_FIELDS_PER_TRIBE`), keyed by stance and goal tile (the multi-source Attack
+  field has its own key), in a `WeakMap<WorldState, …>`. Walkers with the same goal share a field. A field is rebuilt when
+  `hydroVersion` changed or it is 20 or more ticks old (`FLOW_FIELD_MAX_AGE`); a new goal takes a free slot or replaces
+  the field built longest ago. Since #80 ([#60](https://github.com/RandoRos/godgame-ai/issues/60)); before, one field per
+  tribe was rebuilt whenever walkers had different goals.
 
 `chooseStep` uses the field when the walker has a goal (pull > 0), is more than `attackAggroRadius` (3) Manhattan tiles
 from it, and its own tile has a positive distance. A neighbour with a smaller distance gets `+pull`; an unreachable or
 farther one gets `−0.55 × pull`; equal distance adds nothing. Otherwise (close to the goal, or the goal unreachable from
 here) the same weights apply to Manhattan distance, which can't see water.
 
-**Known problems.**
+**Reachability.** Since #80 ([#63](https://github.com/RandoRos/godgame-ai/issues/63)), goals are checked before walkers
+head for them. `tribeRegions` labels the tiles each tribe can walk between (same passability as the flow field) with one
+flood fill, rebuilt when `hydroVersion` changes or every 20 ticks; `canReach` compares the labels of the walker's tile
+and the goal (or their orthogonal neighbours). Settler aggro and Defend intercepts ignore the nearest enemy when
+it is unreachable, village alarms skip unreachable alarm spots, houses release pioneers only toward a reachable banner,
+and Expand pioneers give up on a banner they can't reach or bridge toward ([orders](orders.md#expand)). A goal that is only
+reachable by building a bridge still falls back to Manhattan steering from the bank.
 
-- The cache holds one goal per tribe. Goals that differ per walker (Defend and Recall pick a hub per walker, Attack switches
-  to the nearest enemy near the banner, partial-wave tribes mix raiders and settlers with different stances) rebuild the
-  full-map BFS on almost every move ([#60](https://github.com/RandoRos/godgame-ai/issues/60)).
-- Goals are not checked for reachability. A walker whose goal is across a lake or an unbridgeable river falls back to
-  Manhattan steering and waits at the water's edge ([#63](https://github.com/RandoRos/godgame-ai/issues/63)).
+The per-walker goal (`stanceGoal`) is memoised for one walker, tile and tick, keyed with `hydroVersion` too, so the settle
+check, `tryBuildBridge` and `chooseStep` share one answer, and a bridge finished mid-tick still changes it. Enemy lookups
+use the per-tribe [people grids](spatial-index.md#people-grids) instead of scanning every walker and house.
 
 ## Rendering
 
@@ -151,8 +164,12 @@ here) the same weights apply to Manhattan distance, which can't see water.
 | Steep reaches that can hold a bridge | `BRIDGE_MAX_SLOPE`; the 1.25 / 0.85 height steps in `findBridgeSpan`. |
 | How often idle settlers build | The `0.35` chance in `tryBuildBridge`. |
 | Work per walker | `clamp(strength, 1, 4)` in `tryBuildBridge`. |
-| Flow-field refresh | The `20`-tick staleness check in `tribeFlowDist`. |
+| Flow-field refresh | `FLOW_FIELD_MAX_AGE` (20 ticks) and `FLOW_FIELDS_PER_TRIBE` (8) in `people.ts`. |
+| How far stranded walkers wade | `PACING.strandedRescueRadius`. |
 
 Tests: `tests/bridges.test.ts` (fords versus deep rivers and lakes, marching around a lake on the flow field, building and
 crossing a 2-tile bridge, `bridgeMinSpacing`, no tents on bridge approaches, spans cleared when the river dries up, bridge hover
-info) and `tests/rivers.test.ts` "both tribes start on roomy flat land outside the rivers and can walk to each other".
+info, bridge progress kept when the river changes far away and reset when the river, banks or nearby terrain change),
+`tests/stranded.test.ts` (wading out of a new lake within `strandedRescueRadius`, drowning when there is no dry tile),
+`tests/expand.test.ts` (unreachable banners and intercepts), `tests/spatial.test.ts` "people grids (#60)", and
+`tests/rivers.test.ts` "both tribes start on roomy flat land outside the rivers and can walk to each other".

@@ -15,6 +15,7 @@ The design and benchmarks are in [architecture/simulation.md](../architecture/si
 | `flatGen` / `flatH` | memo | `isFlat ? height : NaN`, valid for the current pass. |
 | `mergeGen` / `mergeSlot` | `Int32Array(2·size²)` | Merge-pass scratch per tribe and tile. |
 | `removeMark` / `foughtMark` | `Uint8Array` | Per-walker scratch flags. |
+| `walkerCount` / `tribeHouseCount` | `Int32Array(2·size²)` | [People grids](#people-grids): walkers and houses per tribe and tile. |
 
 ## Functions
 
@@ -29,6 +30,21 @@ The design and benchmarks are in [architecture/simulation.md](../architecture/si
 | [`beginFlatPass`](../../src/sim/spatial.ts#L169), [`flatHeight`](../../src/sim/spatial.ts#L174) | Flatness memo. |
 | [`removeMarks`](../../src/sim/spatial.ts#L186), [`foughtMarks`](../../src/sim/spatial.ts#L193), [`compactMarked`](../../src/sim/spatial.ts#L200) | Order-preserving in-place removal. |
 | [`tileIndex`](../../src/sim/spatial.ts#L74) | World position to tile index, or −1. |
+| [`indexPeople`](../../src/sim/spatial.ts#L209) | Rebuild the people grids from `world.walkers` and `world.houses`. |
+| [`moveWalkerTile`](../../src/sim/spatial.ts#L225), [`addTribeHouseTile`](../../src/sim/spatial.ts#L232) | Keep the people grids current as walkers move, die or found tents. |
+| [`walkerAdjacent`](../../src/sim/spatial.ts#L237) | A walker of `tribe` on the tile or orthogonally next to it. |
+| [`nearestPeopleTile`](../../src/sim/spatial.ts#L252) | Nearest walker or house tile of `tribe` within Manhattan `maxDist`, with an optional leash around an anchor. |
+
+## People grids
+
+Since #80 ([#60](https://github.com/RandoRos/godgame-ai/issues/60)) the index also counts walkers and houses per tribe and
+tile, at `tribe · size² + tz · size + tx`. `stepPeople` calls `indexPeople` once before the walker pass and updates the
+grids as walkers move, die or settle, so the grids are only valid inside that pass.
+
+`nearestPeopleTile` scans diamond rings outward from the walker (walkers before houses within a ring, then z, then x)
+and stops at the first hit, so an enemy lookup costs O(r²) instead of a scan over every walker and house. The people sim
+uses it for `findNearbyEnemy` (settler aggro, Defend intercepts, Attack aggro) and `walkerAdjacent` for "enemy next to
+me". The Attack "nearest enemy anywhere" fallback (`nearestEnemyAnywhere`) still scans every enemy.
 
 The win/loss gate `bothTribesActive` used to live here; it is now a `WorldState` field ([world and tick](world-and-tick.md)).
 
@@ -37,4 +53,5 @@ The win/loss gate `bothTribesActive` used to live here; it is now a `WorldState`
 - Code outside the sim may push into `world.houses` / `world.swamps` directly; the next `syncIndex` picks it up.
 - Removal must keep array order (`compactMarked`), because walkers draw from the rng in order.
 
-Tests: `tests/spatial.test.ts` compares every query against a linear scan on random worlds.
+Tests: `tests/spatial.test.ts` compares every query against a linear scan on random worlds, including "people grids (#60)"
+(`nearestPeopleTile` against a brute-force scan).
