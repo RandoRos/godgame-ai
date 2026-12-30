@@ -141,9 +141,6 @@ function recruitRaiders(world: WorldState): void {
 const mayDraft = (mem: AiMemory, tribe: TribeId) =>
   mem.draftCount[tribe] < PACING.aiWaveMaxRaiders && mem.draftStrength[tribe] < mem.draftBudget[tribe];
 
-/** Walkers that start fights: those under a Gather or Attack order. Settlers only defend themselves. */
-const isFighting = (world: WorldState, w: Walker) => stanceOf(world, w) !== 'settle';
-
 const clampLevel = (l: number) => Math.min(MAX_HOUSE_LEVEL, Math.max(1, Math.round(l) || 1));
 
 const nextIds = new WeakMap<WorldState, number>();
@@ -619,6 +616,47 @@ export function combatPower(strength: number, dh: number): number {
 }
 
 /**
+ * Nearest enemy walker or house to (tx, tz) within `maxDist` Manhattan tiles, optionally constrained
+ * to lie within `leashDist` of anchor `(anchorX, anchorZ)`. Writes coordinates to `targetScratch` and
+ * returns the Manhattan distance, or Infinity when none is in range. Walkers take priority over houses
+ * at equal distance so defenders intercept raiders first.
+ */
+function findNearbyEnemy(
+  world: WorldState,
+  tribe: TribeId,
+  tx: number,
+  tz: number,
+  maxDist: number,
+  anchorX = -1,
+  anchorZ = -1,
+  leashDist = Infinity,
+): number {
+  let bestDist = Infinity;
+  let ex = -1, ez = -1;
+  for (const o of world.walkers) {
+    if (o.tribe === tribe) continue;
+    const ox = Math.floor(o.x), oz = Math.floor(o.z);
+    const d = Math.abs(ox - tx) + Math.abs(oz - tz);
+    if (d > maxDist || d >= bestDist) continue;
+    if (anchorX >= 0 && Math.abs(ox - anchorX) + Math.abs(oz - anchorZ) > leashDist) continue;
+    bestDist = d; ex = ox; ez = oz;
+  }
+  for (const h of world.houses) {
+    if (h.tribe === tribe) continue;
+    const hx = Math.floor(h.x), hz = Math.floor(h.z);
+    const d = Math.abs(hx - tx) + Math.abs(hz - tz);
+    if (d > maxDist || d >= bestDist) continue;
+    if (anchorX >= 0 && Math.abs(hx - anchorX) + Math.abs(hz - anchorZ) > leashDist) continue;
+    bestDist = d; ex = hx; ez = hz;
+  }
+  if (ex >= 0) {
+    targetScratch[0] = ex;
+    targetScratch[1] = ez;
+  }
+  return bestDist;
+}
+
+/**
  * Find the directional goal tile for walker `w` under its tribe's current stance.
  * Writes [x, z] into `targetScratch` and returns a pull weight (> 0), 0 for no goal,
  * or -1 when the walker should hold position (engaged in combat/raid or rallied at banner).
@@ -627,6 +665,10 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
   const stance = stanceOf(world, w);
   const banner = world.banners[w.tribe];
   if (stance === 'settle') {
+    // Local auto-engage (#48): settlers spotting nearby enemies or enemy houses engage instead of ignoring them.
+    const ed = findNearbyEnemy(world, w.tribe, tx, tz, PACING.settleAggroRadius);
+    if (ed <= 1) return -1;
+    if (ed <= PACING.settleAggroRadius) return 2.8;
     // Settlers left at home during a partial wave ignore the attack banner (it is not a settle rally point).
     if (!banner || world.stances[w.tribe] !== 'settle') return 0;
     targetScratch[0] = banner.x;
@@ -634,6 +676,8 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
     return 0.9;
   }
   if (stance === 'gather') {
+    // Defend stance (#48): rally & merge at the banner (or strongest house), and sally out to intercept
+    // enemies threatening the defended area within defendAggroRadius / defendLeashRadius.
     let gx = -1, gz = -1;
     if (banner) {
       gx = banner.x; gz = banner.z;
@@ -648,13 +692,19 @@ function stanceGoal(world: WorldState, w: Walker, tx: number, tz: number): numbe
         }
       }
     }
+    const ed = findNearbyEnemy(
+      world, w.tribe, tx, tz, PACING.defendAggroRadius,
+      gx, gz, gx >= 0 ? PACING.defendLeashRadius : Infinity,
+    );
+    if (ed <= 1) return -1; // adjacent to attacker: hold and fight
+    if (ed <= PACING.defendAggroRadius) return 3.4; // intercept attacker
     if (gx < 0) return 0;
-    if (Math.abs(gx - tx) + Math.abs(gz - tz) <= 1) return -1; // arrived at rally point
+    if (Math.abs(gx - tx) + Math.abs(gz - tz) <= 1) return -1; // arrived at defend rally point
     targetScratch[0] = gx; targetScratch[1] = gz;
     return 3.2;
   }
-  // stance === 'attack': engage nearby enemies within aggro radius; otherwise march decisively to the
-  // tribe's Attack Banner (if placed), or seek the nearest enemy on the map once near the banner.
+  // stance === 'attack': mass assault — engage nearby enemies within aggro radius; otherwise march decisively
+  // to the tribe's Attack Banner (if placed), or seek the nearest enemy on the map once near the banner.
   let bestDist = Infinity, ex = -1, ez = -1;
   for (const o of world.walkers) {
     if (o.tribe === w.tribe) continue;
@@ -787,7 +837,8 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (triggerSwamp(world, ix, w, tx, tz)) { dead[i] = 1; anyDead = true; continue; }
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
-    if (stance === 'settle' && canSettle(world, ix, tx, tz)) {
+    const nearEnemy = stance === 'settle' && findNearbyEnemy(world, w.tribe, tx, tz, PACING.settleAggroRadius) <= PACING.settleAggroRadius;
+    if (stance === 'settle' && !nearEnemy && canSettle(world, ix, tx, tz)) {
       // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
       if (rng() >= PACING.settleChance) continue;
       const pop = Math.min(w.strength, houseCapacity(1));
@@ -799,7 +850,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       if (w.strength <= 0) { dead[i] = 1; anyDead = true; }
       continue;
     }
-    const baseMovePeriod = stance === 'settle' ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    const baseMovePeriod = (stance === 'settle' && !nearEnemy) ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
     const movePeriod = isRoadTile(world, tx, tz) ? Math.max(4, Math.round(baseMovePeriod * 0.75)) : baseMovePeriod;
     if ((world.tick + w.id) % movePeriod !== 0) continue;
     if (tryBuildBridge(world, ix, w, tx, tz, rng)) continue;
@@ -928,8 +979,8 @@ const tileIndexOf = (ix: SimIndex, w: Walker) => {
 };
 
 /**
- * Resolve melee clashes between opposing walkers within Manhattan distance 1 (same or adjacent tile). A clash
- * needs at least one walker under a Gather or Attack order (`isFighting`); two settlers never fight.
+ * Resolve melee clashes between opposing walkers within Manhattan distance 1 (same or adjacent tile).
+ * Any opposing walkers that meet fight automatically (#48) — no Attack banner required.
  */
 function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
@@ -955,7 +1006,6 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
       if (b.tribe !== 1) continue;
       const bx = Math.floor(b.x), bz = Math.floor(b.z);
       if (Math.abs(ax - bx) + Math.abs(az - bz) > 1) continue;
-      if (!isFighting(world, a) && !isFighting(world, b)) continue; // settlers pass each other in peace
       fought[i] = 1;
       fought[j] = 1;
       const hA = world.terrain.heightAt(ax, az);
@@ -984,11 +1034,11 @@ function stepWalkerCombat(world: WorldState, ix: SimIndex, rng: () => number): v
   if (anyDead) compactMarked(walkers, dead);
 }
 
-/** Total strength of `tribe`'s attacking walkers standing orthogonally adjacent to house tile (hx, hz). */
+/** Total strength of `tribe`'s walkers standing orthogonally adjacent to house tile (hx, hz). */
 function siegeStrength(world: WorldState, tribe: TribeId, hx: number, hz: number): number {
   let s = 0;
   for (const w of world.walkers) {
-    if (w.tribe !== tribe || w.strength <= 0 || stanceOf(world, w) !== 'attack') continue;
+    if (w.tribe !== tribe || w.strength <= 0) continue;
     const dx = Math.abs(Math.floor(w.x) - hx), dz = Math.abs(Math.floor(w.z) - hz);
     if (dx + dz === 1) s += w.strength;
   }
@@ -996,8 +1046,9 @@ function siegeStrength(world: WorldState, tribe: TribeId, hx: number, hz: number
 }
 
 /**
- * Resolve raids by walkers under an Attack order (raiders, for a partial-wave tribe) standing orthogonally
- * adjacent to an enemy house; empty houses are captured. Settlers never raid.
+ * Resolve raids by walkers standing orthogonally adjacent to an enemy house (#48: settlers and
+ * defenders also attack adjacent enemy houses); empty houses are captured only when adjacent
+ * strength meets `PACING.captureMinStrength`.
  */
 function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
@@ -1006,7 +1057,6 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
   let anyDead = false;
   for (let i = 0; i < n; i++) {
     const w = walkers[i]!;
-    if (stanceOf(world, w) !== 'attack') continue; // only walkers under an Attack order raid houses
     const wx = Math.floor(w.x), wz = Math.floor(w.z);
     for (let d = 0; d < DIRS.length; d++) {
       const nx = wx + DIRS[d]![0], nz = wz + DIRS[d]![1];

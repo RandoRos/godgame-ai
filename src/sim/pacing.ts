@@ -29,6 +29,12 @@ export const PACING = {
   raidPeriodTicks: 10,
   /** Combat power multiplier bonus per elevation level above the opponent (clamped [-0.25, +0.5]). */
   highGroundBonus: 0.25,
+  /** Settlers automatically engage enemy walkers or houses spotted within this Manhattan distance (#48). */
+  settleAggroRadius: 3,
+  /** Defend ('gather') squads sally out to intercept enemies within this Manhattan distance (#48). */
+  defendAggroRadius: 8,
+  /** Maximum Manhattan distance from the Defend rally anchor that defenders will chase an enemy (#48). */
+  defendLeashRadius: 10,
   /** Attacking walkers peel off to fight enemies within this Manhattan distance along their march. */
   attackAggroRadius: 3,
   /** Under Gather/Attack orders, houses with pop >= 2 muster a fighter every N ticks (35 = 3.5 s). */
