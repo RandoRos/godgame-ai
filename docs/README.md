@@ -112,11 +112,11 @@ Pages served by the dev server:
 | Page | Entry | Purpose |
 |---|---|---|
 | `/` (`index.html`) | [`src/main.ts`](../src/main.ts) | The game. |
-| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L124) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
+| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L130) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
 | `/ui-preview.html` | [`src/ui/previewMain.ts`](../src/ui/previewMain.ts) | Real sim world with every HUD widget, for screenshots. |
 | `/docs.html` | [`src/docs/main.ts`](../src/docs/main.ts) | Interactive live reference (no three.js, no game). |
 
-`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L124):
+`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L130):
 
 | Param | Effect |
 |---|---|
@@ -148,10 +148,10 @@ and does not start the game. Sections (each has a `#hash` URL):
 
 | Section | What it does | Code |
 |---|---|---|
-| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L228), [`renderTunables`](../src/docs/tunables.ts#L14) |
-| `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L71) |
+| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L234), [`renderTunables`](../src/docs/tunables.ts#L14) |
+| `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L76) |
 | `#presets` | `RenderSettings` across low/medium/high/ultra with differences highlighted, settings-panel ranges and hints, and your stored `gg.renderSettings` if present. | [`renderPresets`](../src/docs/presets.ts#L10) |
-| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L182) |
+| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L185) |
 | `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L48) |
 
 To extend it: add rows in `src/docs/data.ts` (exported values are imported, private ones use `constNumber`/`matchNumber`),

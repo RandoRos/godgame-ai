@@ -19,7 +19,7 @@
 - `roads: Uint8Array` 0..255 per tile.
 - `forest: Uint8Array` 0..255 per tile.
 - `ecoVersion`: renderers compare it to decide when to re-read `roads`/`forest` (vegetation re-scatter, ground splat road
-  channel). It bumps only for **visible** changes, as the [`WorldEcology`](../../src/sim/types.ts#L82) contract says:
+  channel). It bumps only for **visible** changes, as the [`WorldEcology`](../../src/sim/types.ts#L107) contract says:
   - a forest change is visible when [`forestBandChanged`](../../src/sim/ecology.ts#L43)`(prev, next)`: the band `forest >> 5`
     changes (steps of 32), or the tile goes from 0 to non-zero or back;
   - a road change is visible when [`roadBandChanged`](../../src/sim/ecology.ts#L51)`(prev, next)`: the band `roads >> 5`

@@ -40,23 +40,23 @@ blue banners; the rival's is stone with terracotta roofs and red banners.
 
 | Symbol | Value | Meaning |
 |---|---|---|
-| [`TIER_SCALE`](../../src/render/models.ts#L25) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
-| [`makeHouseGeometries`](../../src/render/models.ts#L442) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
-| [`makeHouseLodGeometries`](../../src/render/models.ts#L451) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
-| [`makeWalkerGeometry`](../../src/render/models.ts#L510) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
-| [`houseYaw`](../../src/render/models.ts#L732) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
-| [`houseBaseY`](../../src/render/models.ts#L737) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
-| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L747) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
-| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L743) | 18 | Low-poly villager beyond this. |
-| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L745) | 160 | Walkers not drawn beyond this. |
+| [`TIER_SCALE`](../../src/render/models.ts#L26) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
+| [`makeHouseGeometries`](../../src/render/models.ts#L443) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
+| [`makeHouseLodGeometries`](../../src/render/models.ts#L452) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
+| [`makeWalkerGeometry`](../../src/render/models.ts#L511) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
+| [`houseYaw`](../../src/render/models.ts#L737) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
+| [`houseBaseY`](../../src/render/models.ts#L742) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
+| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L752) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
+| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L748) | 18 | Low-poly villager beyond this. |
+| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L750) | 160 | Walkers not drawn beyond this. |
 
-[`createEntityLayer`](../../src/render/models.ts#L749)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L706):
+[`createEntityLayer`](../../src/render/models.ts#L754)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L709):
 ten house layers (5 tiers × 2 tribes, 32-tile chunks), three walker layers, one per variant (16-tile chunks, no shadows, dynamic,
 `color: false`, per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or
 terrain change; walkers every frame. Sim walkers use variant 2 when `w.soldier` is set, else `id & 1`; chore villagers use
 `variant & 1`. Walker scale is `1 + min(0.24, strength × 0.025)`.
 
-Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L650), since #42): the sim moves walkers one tile per step, and
+Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L651), since #42): the sim moves walkers one tile per step, and
 the layer glides each one from its previous drawn position to the new tile at constant speed. It learns each walker's step
 interval (`stepDur`, start 1.35 s, blended 65/35 with each observed interval between 0.04 and 3 s, clamped to 0.06..2 s) and
 spends `0.96 × stepDur` on the segment, so walkers move continuously at any game speed and on roads. Jumps over 3.5 tiles snap.
@@ -66,6 +66,32 @@ On a bridge tile the walker is lifted onto the deck: `y = max(ground, base + 0.0
 `base = max(ground + 0.02, waterSurface − 0.03)` (or `ground + 0.04` without a surface) and `frac` is the position along
 the bridge axis. `setForceLod(true)` forces far house
 geometry for the reflection pass. `setProps(on)` toggles settlement props.
+
+## Burning houses and ruins
+
+Burning houses (#77) are no longer in `world.houses`; the entity layer draws `world.fires`
+(`EntityWorld.fires`) in the same rebuild as the houses, in the house's position and yaw:
+
+- stage 1 (ignition): the normal house layer, unchanged (flames come from the [fire layer](effects.md#fire-layer-firefxts));
+- stage 2 (fully engulfed): layers `houses-burning-<tier>-<blue|red>`, casting shadows;
+- stage 3 (smoldering ruin): layers `houses-ruin-<tier>-<blue|red>`, no shadow (the shadow pass would not see the cut-outs).
+
+Both reuse each tier's own geometry (and far LOD) with a charred variant of the entity material,
+[`makeCharredMaterial`](../../src/render/fireLook.ts#L22)`(stage)` in `fireLook.ts`, so every tier and tribe style burns
+without extra models. Heights are relative to the tier's top (`group.userData.topY`, read per mesh with a
+`uniform().onObjectUpdate`), and the pattern uses `positionGeometry` (raw model coordinates; `positionLocal` already holds the
+instance transform). It is opaque with `alphaTest` cut-outs and double-sided, so cut walls show their charred inside:
+
+- Engulfed: the roof burns away above about 60 % of the height except along rafter stripes; walls char from the top down with
+  noise, glowing cracks flicker, and windows glow 2.6× brighter.
+- Ruin: jagged wall stubs at 17-37 % of the height; on a coarse grid about one cell in six stands to 52-72 % (standing
+  corners and chimneys); charcoal with ash speckles, embers along the broken tops and in low cracks.
+
+Tribe tint is divided out of the charcoal and ash colours, so they stay neutral. `tierBounds` (top height and footprint
+half-extent per tier) is exposed for the fire layer.
+
+Preview: `preview.html?view=fire&tier=1..5&stage=1|2|3` (`red=1` for the rival style, `p=0..1` progress through the stage,
+`cycle=1` loops the three stages, `fires=all` sets the framed village on fire for a perf check).
 
 ## WebGPU vertex-buffer budget
 

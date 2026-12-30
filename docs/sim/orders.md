@@ -1,8 +1,8 @@
 # Orders: Recall, Expand, Defend, Attack (`people.ts`, `actions.ts`, `aiState.ts`)
 
 **Purpose.** Since #53 the command bar offers four orders. They map onto the three sim stances
-([`TribeStance`](../../src/sim/types.ts#L44)) plus the tribe banner. All walker movement for them is decided in
-[`stanceGoal`](../../src/sim/people.ts#L1012); fighting itself is automatic and independent of the order
+([`TribeStance`](../../src/sim/types.ts#L69)) plus the tribe banner. All walker movement for them is decided in
+[`stanceGoal`](../../src/sim/people.ts#L1055); fighting itself is automatic and independent of the order
 ([combat](combat-stances-banners.md)).
 
 | UI order | Key | Queued actions (tribe 0) | Sim state afterwards |
@@ -32,7 +32,7 @@ same pair, so its walkers recall too.
 
 ## Settle (no banner): auto-engage and settling
 
-The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1012)):
+The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1055)):
 
 1. **Hold** when an enemy walker stands on or next to it, and fight.
 2. **Recall** (below), if the window is open. Recalling walkers head home with pull 3.2; they fight only an enemy next
@@ -47,28 +47,29 @@ The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/peo
    `settleChance` per tick on a valid site.
 
 While its goal is a fight (steps 1, 3 or 4) a walker doesn't settle and moves at `marchMoveTicks` (1 s per tile) instead
-of `walkerMoveTicks` (1.5 s). There is no diplomacy, so both tribes follow these rules from the first minute; captured
-houses are protected by the recapture cooldown, and only fights inside the victim's heartland provoke the rival.
+of `walkerMoveTicks` (1.5 s). There is no diplomacy, so both tribes follow these rules from the first minute. Settler
+raids burn a house only inside the victim's heartland; at a contested border the house holds at one defender
+([burning](combat-stances-banners.md#burning-houses-77)). Only fights inside the victim's heartland provoke the rival.
 
 ## Recall
 
-[`isRecallingHome`](../../src/sim/people.ts#L846) is true when the tribe is in `settle` without a banner, the tick is before
+[`isRecallingHome`](../../src/sim/people.ts#L889) is true when the tribe is in `settle` without a banner, the tick is before
 `recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L57)
 (5, Manhattan) from every one of its houses. Such a walker:
 
 - marches toward the tribe's **home hub** with pull 3.2, at `marchMoveTicks`;
 - doesn't settle on the way.
 
-The home hub ([`homeHub`](../../src/sim/people.ts#L791)) is the highest-level house of the tribe, the nearest one on ties. Once a
+The home hub ([`homeHub`](../../src/sim/people.ts#L834)) is the highest-level house of the tribe, the nearest one on ties. Once a
 walker is within 5 tiles of any of its houses it settles normally. Auto-engage still comes first.
 
 ## Expand
 
 Expand is `settle` with a banner. Pioneers are tracked explicitly (fixed in #80,
-[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L861) decides who goes:
+[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L904) decides who goes:
 
-- walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L148)): released by a house as pioneers,
-  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L884);
+- walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L146)): released by a house as pioneers,
+  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L927);
 - every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L61) (3) walkers out.
 
 A walker that gave up on the current banner (below) is never a pioneer.
@@ -134,7 +135,7 @@ away, else Manhattan) and `−0.55 × pull` to one that moves away. A pull of �
 | Pull weights | Literals `2.8`, `3.2`, `3.4`, `2.4`, `1.1` in `stanceGoal`. |
 
 Tests: `tests/aiPacing.test.ts` "local auto-engage & defend stance (#48)": settlers engage nearby rival walkers, settlers damage
-an adjacent enemy house but need a siege to capture, Defend squads intercept within the leash, Recall pulls distant walkers home,
+an adjacent enemy house but need a siege to burn it, Defend squads intercept within the leash, Recall pulls distant walkers home,
 Expand sends pioneers while home keeps growing.
 `tests/settlerCombat.test.ts` covers settler engage, village alarms, raids inside enemy territory and provocation;
 `tests/expand.test.ts` covers the pioneer cap, giving up on a banner across the sea, and defenders not waiting at the shore.

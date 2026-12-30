@@ -12,7 +12,7 @@
 | [`SWAMP_RADIUS`](../../src/sim/powers.ts#L19) | 2 | Tiles whose centre is within this distance can become swamp. |
 | [`SWAMP_TILES`](../../src/sim/powers.ts#L21) | 4 | Maximum swamp tiles per cast. |
 
-`PowerId` is `'earthquake' | 'swamp' | 'flood'` ([`PowerId`](../../src/sim/types.ts#L41)).
+`PowerId` is `'earthquake' | 'swamp' | 'flood'` ([`PowerId`](../../src/sim/types.ts#L66)).
 
 ## Functions
 

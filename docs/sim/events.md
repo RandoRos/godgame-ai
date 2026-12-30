@@ -11,7 +11,7 @@ without diffing the whole world every frame.
 | [`drainEvents`](../../src/sim/events.ts#L19) | `(world) => SimEvent[]` | Returns all pending events and empties the buffer. |
 | [`MAX_PENDING_EVENTS`](../../src/sim/events.ts#L9) | 4096 | When the buffer reaches this size, the oldest half is dropped (bounds memory in headless runs that never drain). |
 
-## Event kinds ([`SimEvent`](../../src/sim/types.ts#L137))
+## Event kinds ([`SimEvent`](../../src/sim/types.ts#L162))
 
 Tile edits, banners and swamps use integer tile coordinates; houses, walkers and powers use world coordinates.
 Every event has `tick`.
@@ -26,8 +26,11 @@ Every event has `tick`.
 | `houseBuilt` / `houseUpgraded` / `houseDowngraded` | `id, tribe, x, z, level` or `from, to` | people | worldView (house layout) |
 | `houseDestroyed` | `id, tribe, x, z, level` | people (tile no longer flat, or flooded by a river or lake; a house absorbed by [consolidation](house-consolidation.md)) | worldView, effects |
 | `houseDamaged` | `id, tribe, x, z, remainingPop` | raids | effects, alerts (player house) |
-| `houseCaptured` | `id, fromTribe, toTribe, x, z, level` | raids | worldView, effects, alerts |
-| `walkerSpawned` | `id, tribe, x, z, strength, reason` | people (`release`; `evict` for destroyed houses and consolidation overflow) | (none in render at this commit) |
+| `houseIgnited` | `id, tribe, byTribe, x, z, level, died, fled` | raids (`byTribe` = sieging tribe), fire spread (`byTribe` null) | worldView (house layout), effects (ember burst), alerts (player house) |
+| `houseBurning` | `id, tribe, x, z, level, stage` | fires (stage 2 engulfed, 3 ruin) | worldView (house layout) |
+| `houseBurnedDown` | `id, tribe, x, z, level` | fires (same tick as `houseBurning` stage 3) | alerts (rival house) |
+| `ruinCleared` | `id, tribe, x, z, level` | fires (ruin cleared, or put out by water) | worldView (house layout) |
+| `walkerSpawned` | `id, tribe, x, z, strength, reason` | people (`release`; `evict` for destroyed houses, consolidation overflow and people fleeing a burning house) | (none in render at this commit) |
 | `walkerMerged` | `survivorId, absorbedId, tribe, x, z, strength` | merge pass | (none) |
 | `walkerDied` | `id, tribe, x, z, cause` | people | effects (colour by cause) |
 | `combatHit` | `attackerId, defenderId, attackerTribe, x, z, damage, highGround` | combat, raids | effects (gold sparks on high ground) |
@@ -35,8 +38,8 @@ Every event has `tick`.
 | `riversUpdated` | | hydrology (recompute after edits and powers; a finished settler bridge) | (render watches `ecology.hydroVersion` instead) |
 | `gameOver` | `winner` | world | (the overlay reads `world.winner` directly) |
 
-"Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L446),
-[`createEffectsLayer`](../../src/render/effects.ts#L43) and [`createAlertFeed`](../../src/ui/alerts.ts#L54) at this commit.
+"Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L449),
+[`createEffectsLayer`](../../src/render/effects.ts#L44) and [`createAlertFeed`](../../src/ui/alerts.ts#L56) at this commit.
 
 ## How it connects
 
