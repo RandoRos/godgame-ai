@@ -65,7 +65,7 @@ describe('rival AI grace period and provocation', () => {
     expect(isProvoked(f, 1)).toBe(true);
   });
 
-  it('capturing a rival house provokes the rival', () => {
+  it('burning a rival house provokes the rival', () => {
     const w = mkWorld(flat(24));
     w.stances = ['attack', 'settle']; // set directly: an attack order through the queue would provoke by itself
     w.houses.push({ id: 1, tribe: 1, x: 12.5, z: 12.5, level: 1 });
@@ -73,8 +73,9 @@ describe('rival AI grace period and provocation', () => {
     addWalker(w, 0, 11, 12, 5);
     addWalker(w, 0, 13, 12, 5);
     const rng = mulberry32(4);
-    for (let i = 0; i < 1200 && w.houses[0]!.tribe === 1; i++) tickWorld(w, rng);
-    expect(w.houses[0]!.tribe).toBe(0);
+    for (let i = 0; i < 1200 && w.houses.some((h) => h.id === 1); i++) tickWorld(w, rng);
+    expect(w.houses.some((h) => h.id === 1)).toBe(false);
+    expect(w.houses.every((h) => h.tribe === 1)).toBe(true); // burnt, not taken over (#77)
     expect(isProvoked(w, 1)).toBe(true);
   });
 
@@ -256,7 +257,7 @@ describe('local auto-engage & defend stance (#48)', () => {
     expect(w.walkers.length).toBe(1);
   });
 
-  it('settlers raid an adjacent enemy house, but a lone one cannot capture it', () => {
+  it('settlers raid an adjacent enemy house, but a lone one cannot burn it', () => {
     const run = (stance: 'settle' | 'attack') => {
       const w = mkWorld(flat(16));
       w.stances = [stance, 'settle'];
@@ -270,7 +271,7 @@ describe('local auto-engage & defend stance (#48)', () => {
         w.walkers = w.walkers.filter((k) => k === lone);
         w.houses = w.houses.filter((h) => h.id === 1);
         tickWorld(w, rng);
-        for (const e of w.events) if (e.kind === 'houseDamaged' || e.kind === 'houseCaptured') damaged++;
+        for (const e of w.events) if (e.kind === 'houseDamaged' || e.kind === 'houseIgnited') damaged++;
         w.events.length = 0;
       }
       return { damaged, w };
@@ -278,18 +279,18 @@ describe('local auto-engage & defend stance (#48)', () => {
     for (const stance of ['settle', 'attack'] as const) {
       const r = run(stance);
       expect(r.damaged).toBeGreaterThan(0);
-      expect(r.w.houses[0]!.tribe).toBe(1); // a lone raider cannot capture below captureMinStrength
+      expect(r.w.houses[0]?.tribe).toBe(1); // a lone raider cannot burn it below burnMinStrength
     }
   });
 
-  it('a capture by a Defend squad on a contested border does not provoke the rival', () => {
+  it('a burn by a Defend squad on a contested border does not provoke the rival', () => {
     const w = mkWorld(flat(24));
     w.stances = ['gather', 'settle'];
     w.houses.push({ id: 1, tribe: 0, x: 8.5, z: 12.5, level: 1 });
     w.houses.push({ id: 2, tribe: 1, x: 12.5, z: 12.5, level: 1 });
     w.houses.push({ id: 3, tribe: 1, x: 22.5, z: 22.5, level: 1 });
     const rng = mulberry32(4);
-    for (let i = 0; i < 1500 && w.houses.find((h) => h.id === 2)!.tribe === 1; i++) {
+    for (let i = 0; i < 1500 && w.houses.some((h) => h.id === 2); i++) {
       w.walkers = w.walkers.filter((k) => k.tribe === 0);
       if (w.walkers.length === 0) { addWalker(w, 0, 11, 12, 5); addWalker(w, 0, 13, 12, 5); }
       for (const k of w.walkers) k.strength = 5;
@@ -297,7 +298,8 @@ describe('local auto-engage & defend stance (#48)', () => {
       if (w.walkers[1]) { w.walkers[1].x = 13.5; w.walkers[1].z = 12.5; }
       tickWorld(w, rng);
     }
-    expect(w.houses.find((h) => h.id === 2)!.tribe).toBe(0);
+    expect(w.houses.some((h) => h.id === 2)).toBe(false);
+    expect(w.fires?.some((f) => f.id === 2)).toBe(true);
     expect(isProvoked(w, 1)).toBe(false);
   });
 
@@ -361,9 +363,9 @@ describe('local auto-engage & defend stance (#48)', () => {
   });
 });
 
-describe('house capture needs a siege', () => {
-  it('a lone raider (even one that never tires) cannot capture a tent; a siege of captureMinStrength people can', () => {
-    expect(PACING.captureMinStrength).toBeGreaterThan(PACING.maxStrength); // one walker is never a siege
+describe('burning a house needs a siege', () => {
+  it('a lone raider (even one that never tires) cannot burn a tent; a siege of burnMinStrength people can', () => {
+    expect(PACING.burnMinStrength).toBeGreaterThan(PACING.maxStrength); // one walker is never a siege
     const lone = mkWorld(flat(16));
     lone.houses.push({ id: 1, tribe: 1, x: 8.5, z: 8.5, level: 1 });
     const raider = addWalker(lone, 0, 7, 8, PACING.maxStrength);
@@ -387,8 +389,9 @@ describe('house capture needs a siege', () => {
     addWalker(siege, 0, 9, 8, PACING.maxStrength);
     siege.stances = ['attack', 'settle'];
     const rng2 = mulberry32(5);
-    for (let i = 0; i < 1200 && siege.houses[0]!.tribe === 1; i++) tickWorld(siege, rng2);
-    expect(siege.houses[0]!.tribe).toBe(0);
+    for (let i = 0; i < 1200 && siege.houses.some((h) => h.id === 1); i++) tickWorld(siege, rng2);
+    expect(siege.houses.some((h) => h.id === 1)).toBe(false);
+    expect(siege.houses.some((h) => h.tribe === 0)).toBe(false); // burnt, not captured
   });
 });
 
@@ -398,11 +401,11 @@ describe('default game pacing (main.ts seeds: terrain 1, world 1, tick rng 12345
   it('respects grace period, casts skills and waves actively, and defeats a completely passive player after mid-game', () => {
     const w = createWorld(createTerrain(GRID_SIZE, 1), 1);
     const rng = mulberry32(12345);
-    let firstAttack = -1, capturedBeforeGrace = 0, aliveAt15 = false, aiPowers = 0;
+    let firstAttack = -1, burnedBeforeGrace = 0, aliveAt15 = false, aiPowers = 0;
     while (w.tick < 45 * MIN && w.winner === null) {
       tickWorld(w, rng);
       for (const e of w.events) {
-        if (e.kind === 'houseCaptured' && e.fromTribe === 0 && w.tick < PACING.aiAttackGraceTicks) capturedBeforeGrace++;
+        if (e.kind === 'houseIgnited' && e.tribe === 0 && w.tick < PACING.aiAttackGraceTicks) burnedBeforeGrace++;
         if (e.kind === 'powerCast' && e.tribe === 1) aiPowers++;
       }
       w.events.length = 0;
@@ -411,7 +414,7 @@ describe('default game pacing (main.ts seeds: terrain 1, world 1, tick rng 12345
     }
     expect(aliveAt15).toBe(true);
     expect(firstAttack).toBeGreaterThanOrEqual(PACING.aiAttackGraceTicks);
-    expect(capturedBeforeGrace).toBe(0);
+    expect(burnedBeforeGrace).toBe(0);
     expect(aiPowers).toBeGreaterThanOrEqual(2);
     expect(w.winner).toBe(1);
   }, 60000);

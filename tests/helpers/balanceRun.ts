@@ -23,15 +23,18 @@ export interface BalanceStats {
   eliminated: number | null;
   /** Combat hits (walker or garrison) while both tribes were in 'settle'. */
   peaceCombat: number;
-  /** House damage or capture events while both tribes were in 'settle'. */
+  /** House damage events while both tribes were in 'settle'. */
   peaceRaids: number;
-  peaceCaptures: number;
-  /** All house captures (any stance). */
-  captures: number;
-  /** Most captures of any single house over the run. */
-  maxCapturesPerHouse: number;
-  /** Shortest gap in ticks between two captures of the same house, or null if no house was captured twice. */
-  minRecaptureGap: number | null;
+  /** Houses set on fire while both tribes were in 'settle' (settlers burning in the enemy heartland). */
+  peaceBurns: number;
+  /** Houses burned per tribe (index = the tribe that lost the house), any stance. */
+  burned: [number, number];
+  /** Houses that changed tribe during the run (must stay 0: no capture, #77). */
+  tribeFlips: number;
+  /** Most fires and ruins on the map at once. */
+  maxFires: number;
+  /** Houses per tribe at 15, 30 and 60 game minutes (null when the run ended before). */
+  housesAt: Record<15 | 30 | 60, [number, number] | null>;
   /** Tick at which the rival was first provoked (aiMemory.provokedAt[1]), or null if never. */
   rivalProvoked: number | null;
   /** Rival houses washed away by rivers (destroyed on a river tile). */
@@ -54,6 +57,7 @@ function fingerprint(w: WorldState): number {
   mix(w.tick); mix(w.mana[0]); mix(w.mana[1]);
   for (const k of w.walkers) { mix(k.id); mix(k.x); mix(k.z); mix(k.strength); mix(k.tribe); }
   for (const k of w.houses) { mix(k.id); mix(k.x); mix(k.z); mix(k.level); mix(k.tribe); mix(housePopulation(k)); }
+  for (const f of w.fires ?? []) { mix(f.id); mix(f.x); mix(f.z); mix(f.stage); mix(f.ticksLeft); mix(f.tribe); }
   for (let i = 0; i < w.terrain.heights.length; i++) mix(w.terrain.heights[i]!);
   return h >>> 0;
 }
@@ -63,12 +67,11 @@ export function runPassiveGame(seed: readonly [number, number], ticks: number): 
   const rng = mulberry32(12345);
   const s: BalanceStats = {
     seed, ticks, firstWave: null, waves: 0, firstPower: null, eliminated: null, peaceCombat: 0, peaceRaids: 0,
-    peaceCaptures: 0, captures: 0, maxCapturesPerHouse: 0, minRecaptureGap: null, rivalProvoked: null, rivalHousesToWater: 0, maxTrapped: 0, people: [0, 0], houses: [0, 0], hash: 0, usPerTick: 0, usPerTickLate: 0,
+    peaceBurns: 0, burned: [0, 0], tribeFlips: 0, maxFires: 0, housesAt: { 15: null, 30: null, 60: null }, rivalProvoked: null, rivalHousesToWater: 0, maxTrapped: 0, people: [0, 0], houses: [0, 0], hash: 0, usPerTick: 0, usPerTickLate: 0,
   };
   let time = 0, lateTime = 0, lateTicks = 0;
   const lateFrom = Math.max(0, ticks - 15 * MIN);
-  const captureCount = new Map<number, number>();
-  const lastCapture = new Map<number, number>();
+  const builtBy = new Map<number, number>(); // house id -> tribe that founded it
   while (w.tick < ticks && w.winner === null) {
     const t0 = performance.now();
     tickWorld(w, rng);
@@ -82,19 +85,21 @@ export function runPassiveGame(seed: readonly [number, number], ticks: number): 
       else if (e.kind === 'gameOver' && e.winner === 1) s.eliminated = e.tick;
       else if (e.kind === 'combatHit' && peace) s.peaceCombat++;
       else if (e.kind === 'houseDamaged' && peace) s.peaceRaids++;
-      else if (e.kind === 'houseCaptured') {
-        if (peace) s.peaceCaptures++;
-        s.captures++;
-        const c = (captureCount.get(e.id) ?? 0) + 1;
-        captureCount.set(e.id, c);
-        if (c > s.maxCapturesPerHouse) s.maxCapturesPerHouse = c;
-        const last = lastCapture.get(e.id);
-        if (last !== undefined && (s.minRecaptureGap === null || e.tick - last < s.minRecaptureGap)) s.minRecaptureGap = e.tick - last;
-        lastCapture.set(e.id, e.tick);
+      else if (e.kind === 'houseBuilt') builtBy.set(e.id, e.tribe);
+      else if (e.kind === 'houseIgnited') {
+        if (peace) s.peaceBurns++;
+        s.burned[e.tribe]++;
       }
       else if (e.kind === 'houseDestroyed' && e.tribe === 1 && isRiverTile(w, Math.floor(e.x), Math.floor(e.z))) s.rivalHousesToWater++;
     }
+    if (w.tick % (15 * MIN) === 0 && (w.tick === 15 * MIN || w.tick === 30 * MIN || w.tick === 60 * MIN)) {
+      const n: [number, number] = [0, 0];
+      for (const k of w.houses) n[k.tribe]++;
+      s.housesAt[(w.tick / MIN) as 15 | 30 | 60] = n;
+    }
+    if ((w.fires?.length ?? 0) > s.maxFires) s.maxFires = w.fires!.length;
     if (w.tick % 100 === 0) {
+      for (const k of w.houses) if ((builtBy.get(k.id) ?? k.tribe) !== k.tribe) s.tribeFlips++;
       let trapped = 0;
       for (const k of w.walkers) if (isWaterBlocked(w, Math.floor(k.x), Math.floor(k.z))) trapped++;
       if (trapped > s.maxTrapped) s.maxTrapped = trapped;
@@ -115,11 +120,12 @@ const fmtMin = (t: number | null, none: string) => (t === null ? none : (t / MIN
 
 /** One markdown table row per run. */
 export function formatBalanceTable(rows: readonly BalanceStats[]): string {
-  const head = '| Seed | Rival provoked (min) | First wave (min) | Waves | First power (min) | Player eliminated (min) | Peace combat | Peace raids | Peace captures | Captures | Max captures / house | Min recapture gap (ticks) | Rival houses to water | Max trapped | People P/R | us/tick (all / last 15 min) |';
+  const head = '| Seed | Rival provoked (min) | First wave (min) | Waves | First power (min) | Player eliminated (min) | Peace combat | Peace raids | Peace burns | Burned P/R | Houses P/R @15 / @30 / @60 | Max fires | Rival houses to water | Max trapped | People P/R | us/tick (all / last 15 min) |';
   const sep = '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
+  const at = (v: [number, number] | null) => (v ? `${v[0]}/${v[1]}` : '-');
   const body = rows.map((r) =>
     `| (${r.seed[0]},${r.seed[1]}) | ${fmtMin(r.rivalProvoked, 'never')} | ${fmtMin(r.firstWave, 'none')} | ${r.waves} | ${fmtMin(r.firstPower, 'none')} | ` +
-    `${fmtMin(r.eliminated, `alive at ${(r.ticks / MIN).toFixed(0)}`)} | ${r.peaceCombat} | ${r.peaceRaids} | ${r.peaceCaptures} | ` +
-    `${r.captures} | ${r.maxCapturesPerHouse} | ${r.minRecaptureGap ?? '-'} | ${r.rivalHousesToWater} | ${r.maxTrapped} | ${r.people[0]}/${r.people[1]} | ${r.usPerTick.toFixed(0)} / ${r.usPerTickLate.toFixed(0)} |`);
+    `${fmtMin(r.eliminated, `alive at ${(r.ticks / MIN).toFixed(0)}`)} | ${r.peaceCombat} | ${r.peaceRaids} | ${r.peaceBurns} | ` +
+    `${r.burned[0]}/${r.burned[1]} | ${at(r.housesAt[15])} / ${at(r.housesAt[30])} / ${at(r.housesAt[60])} | ${r.maxFires} | ${r.rivalHousesToWater} | ${r.maxTrapped} | ${r.people[0]}/${r.people[1]} | ${r.usPerTick.toFixed(0)} / ${r.usPerTickLate.toFixed(0)} |`);
   return [head, sep, ...body].join('\n');
 }

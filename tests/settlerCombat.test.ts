@@ -1,6 +1,6 @@
 // Settlers defend themselves and their villages without orders: they engage enemy walkers and raid enemy houses
 // within settleAggroRadius, answer village alarms within alarmRadius, and only provoke the rival when they fight
-// inside its heartland. Captured houses can't change owner again during recaptureCooldownTicks.
+// inside its heartland. Houses that fall burn down (#77, tests/fire.test.ts).
 import { describe, expect, it } from 'vitest';
 import { fakeTerrain } from './helpers/fakeTerrain';
 import { PACING, activeAlarms, addWalker, invadesTerritory, isProvoked, mulberry32, tickWorld } from '../src/sim';
@@ -123,42 +123,13 @@ describe('scenario 3: settlers inside enemy territory', () => {
       w.walkers = w.walkers.filter((k) => k === a || k === b || k === foe); // no reinforcements from the houses
     });
     expect(events.some((e) => e.kind === 'walkerDied' && e.id === foe.id)).toBe(true);
-    // Together the two settlers are a siege (10 >= captureMinStrength), so the tent falls at the first successful blow.
-    expect(events.some((e) => (e.kind === 'houseDamaged' || e.kind === 'houseCaptured') && e.id === 1)).toBe(true);
-    expect(w.houses.find((h) => h.id === 1)!.tribe).toBe(0);
+    // Together the two settlers are a siege (10 >= burnMinStrength) in the rival's heartland, so the tent burns
+    // at the first successful blow; nobody takes it over (#77).
+    expect(events.some((e) => e.kind === 'houseIgnited' && e.id === 1 && e.byTribe === 0)).toBe(true);
+    expect(w.houses.some((h) => h.id === 1)).toBe(false);
+    expect(w.fires?.some((f) => f.id === 1 && f.tribe === 1)).toBe(true);
     expect(isProvoked(w, 1)).toBe(true);
     expect(w.stances).toEqual(['settle', 'settle']); // no banner or order was involved
-  });
-});
-
-describe('recapture cooldown', () => {
-  it('a captured house cannot change owner again for recaptureCooldownTicks', () => {
-    const HX = 8, HZ = 8;
-    const w = mkWorld(bumpyWith(16, [[HX, HZ]]));
-    const house: House = { id: 1, tribe: 1, x: HX + 0.5, z: HZ + 0.5, level: 1 };
-    w.houses.push(house);
-    // Two full-strength settlers on opposite sides: together a siege of 16 >= captureMinStrength.
-    let siege = [addWalker(w, 0, HX - 1, HZ, PACING.maxStrength), addWalker(w, 0, HX + 1, HZ, PACING.maxStrength)];
-    const pin = () => {
-      siege[0]!.x = HX - 0.5; siege[0]!.z = HZ + 0.5; siege[1]!.x = HX + 1.5; siege[1]!.z = HZ + 0.5;
-      for (const k of siege) k.strength = PACING.maxStrength;
-      w.walkers = w.walkers.filter((k) => siege.includes(k));
-    };
-    let firstCapture = -1;
-    run(w, 1500, 5, pin, () => { if (house.tribe === 0) firstCapture = w.tick; return firstCapture >= 0; });
-    expect(firstCapture).toBeGreaterThan(0);
-
-    // The rival lays siege at once with the same strength.
-    siege = [addWalker(w, 1, HX - 1, HZ, PACING.maxStrength), addWalker(w, 1, HX + 1, HZ, PACING.maxStrength)];
-    let damagedDuringCooldown = 0, recapture = -1;
-    const events = run(w, PACING.recaptureCooldownTicks + 600, 6, pin, () => {
-      if (house.tribe === 1) recapture = w.tick;
-      return recapture >= 0;
-    });
-    for (const e of events) if (e.kind === 'houseDamaged' && e.tick - firstCapture < PACING.recaptureCooldownTicks) damagedDuringCooldown++;
-    expect(damagedDuringCooldown).toBeGreaterThan(0); // the house is still raided...
-    expect(recapture - firstCapture).toBeGreaterThanOrEqual(PACING.recaptureCooldownTicks); // ...but holds until the cooldown ends
-    expect(recapture - firstCapture).toBeLessThan(PACING.recaptureCooldownTicks + 300);
   });
 });
 

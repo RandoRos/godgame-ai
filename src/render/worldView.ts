@@ -489,7 +489,9 @@ export function createWorldView(container: HTMLElement): WorldView {
         case 'houseUpgraded':
         case 'houseDowngraded':
         case 'houseDestroyed':
-        case 'houseCaptured':
+        case 'houseIgnited':
+        case 'houseBurning':
+        case 'ruinCleared':
           housesDirty = true;
           break;
         case 'swampCreated':

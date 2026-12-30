@@ -45,13 +45,15 @@ const PACING_UNITS: Record<string, string> = {
   startWalkers: 'walkers', walkerMoveTicks: 'ticks per tile', marchMoveTicks: 'ticks per tile', settleChance: 'chance per tick',
   mergeChance: 'chance per tick', gatherMergeChance: 'chance per tick', maxStrength: 'strength', maxWalkersPerTribe: 'walkers',
   strandedRescueRadius: 'tiles (Chebyshev)', alarmRadius: 'tiles (Manhattan)', alarmTicks: 'ticks',
-  recaptureCooldownTicks: 'ticks',
+  fireStageTicks: 'ticks, per stage (1 ignition, 2 engulfed, 3 ruin)', fireFleeShare: 'share of people',
+  fireSpread: 'on/off', fireSpreadHouseChance: 'chance per tick per house', fireSpreadForestChance: 'chance per tick per tile',
+  fireSpreadRadius: 'tiles (Chebyshev)', fireWaterBreak: 'on/off',
   combatPeriodTicks: 'ticks', raidPeriodTicks: 'ticks', highGroundBonus: '× per level', attackAggroRadius: 'tiles (Manhattan)',
   settleAggroRadius: 'tiles (Manhattan)', defendAggroRadius: 'tiles (Manhattan)', defendLeashRadius: 'tiles (Manhattan)',
   recallDurationTicks: 'ticks', recallHomeRadius: 'tiles (Manhattan)', expandSettleRadius: 'tiles (Manhattan)',
   expandMinPioneers: 'walkers', expandMaxPioneers: 'walkers',
   musterPeriodTicks: 'ticks', musterMaxWalkers: 'walkers', musterShare: 'share of people, per tribe',
-  raidMinGarrison: 'people', raidLevelDefence: '× per level above tent', captureMinStrength: 'combat strength (people + veteran)',
+  raidMinGarrison: 'people', raidLevelDefence: '× per level above tent', burnMinStrength: 'combat strength (people + veteran)',
   minHouseSpacing: 'tiles (Chebyshev)', yardFromLevel: 'house level',
   hutFree3x3: 'free tiles', cottageFree3x3: 'free tiles', manorFree5x5: 'free tiles', castleFree5x5: 'free tiles',
   upgradeTicks: 'ticks, per level', houseMergePeriodTicks: 'ticks', houseMergeBuildBonus: 'build ticks',
@@ -70,7 +72,7 @@ const PACING_UNITS: Record<string, string> = {
 const TICK_KEYS = new Set(['walkerMoveTicks', 'marchMoveTicks', 'combatPeriodTicks', 'raidPeriodTicks', 'musterPeriodTicks',
   'recallDurationTicks', 'upgradeTicks', 'houseMergePeriodTicks', 'houseMergeBuildBonus', 'downgradeTicks', 'growthTicks',
   'houseVeteranTicks', 'aiPeriod', 'aiPowerGraceTicks', 'aiEarthquakeGraceTicks', 'aiPowerPeriodTicks', 'aiBigYardAfterTick',
-  'aiAttackGraceTicks', 'aiWaveMaxTicks', 'aiWaveCooldownTicks', 'alarmTicks', 'recaptureCooldownTicks']);
+  'aiAttackGraceTicks', 'aiWaveMaxTicks', 'aiWaveCooldownTicks', 'alarmTicks', 'fireStageTicks']);
 
 /** PACING fields whose markdown page is more specific than pacing.md. */
 const PACING_DOCS: Record<string, string> = {
@@ -84,16 +86,20 @@ const PACING_DOCS: Record<string, string> = {
   riverBlockFlow: 'bridges-and-pathfinding.md', bridgeMaxSpan: 'bridges-and-pathfinding.md',
   bridgeMinSpacing: 'bridges-and-pathfinding.md', bridgeBuildEffort: 'bridges-and-pathfinding.md',
   strandedRescueRadius: 'bridges-and-pathfinding.md', alarmRadius: 'combat-stances-banners.md',
-  alarmTicks: 'combat-stances-banners.md', recaptureCooldownTicks: 'combat-stances-banners.md', aiRiverGuardRadius: 'ai.md',
+  alarmTicks: 'combat-stances-banners.md', burnMinStrength: 'combat-stances-banners.md',
+  fireStageTicks: 'combat-stances-banners.md', fireFleeShare: 'combat-stances-banners.md', fireSpread: 'combat-stances-banners.md',
+  fireSpreadHouseChance: 'combat-stances-banners.md', fireSpreadForestChance: 'combat-stances-banners.md',
+  fireSpreadRadius: 'combat-stances-banners.md', fireWaterBreak: 'combat-stances-banners.md', aiRiverGuardRadius: 'ai.md',
 };
 
 function pacingGroup(key: string): string {
   if (key.startsWith('ai')) return 'Rival AI';
+  if (key.startsWith('fire')) return 'Fire';
   if (/^(river|bridge)/.test(key)) return 'Rivers & bridges';
   if (/^(sculptCost|enemyHouseProtectRadius|territoryRadius)$/.test(key)) return 'Sculpting';
   if (/mana/i.test(key)) return 'Mana';
   if (/^(recall|expand|settleAggro|defend)/.test(key)) return 'Orders';
-  if (/combat|raid|highGround|aggro|muster|capture|alarm/i.test(key)) return 'Combat';
+  if (/combat|raid|highGround|aggro|muster|burn|alarm/i.test(key)) return 'Combat';
   if (/House|yard|Free|upgrade|downgrade|capacity|growth|Merge/i.test(key)) return 'Houses';
   return 'Walkers';
 }
