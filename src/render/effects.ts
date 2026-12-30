@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { overlayMRT } from './sceneNormals';
 import type { SimEvent, WorldState } from '../sim/types';
 
 export interface EffectsLayer {
@@ -57,7 +59,7 @@ export function createEffectsLayer(scene: THREE.Scene): EffectsLayer {
 
   const rGeo = new THREE.RingGeometry(0.78, 1.0, 28);
   rGeo.rotateX(-Math.PI / 2);
-  const rMat = new THREE.MeshBasicMaterial({
+  const rMat = new MeshBasicNodeMaterial({
     color: '#ffffff',
     transparent: true,
     opacity: 0.85,
@@ -65,6 +67,7 @@ export function createEffectsLayer(scene: THREE.Scene): EffectsLayer {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
+  rMat.mrtNode = overlayMRT(); // additive: keep the ground's normal and velocity for GTAO/TRAA
   const rMesh = new THREE.InstancedMesh(rGeo, rMat, MAX_RINGS);
   rMesh.name = 'vfx-rings';
   rMesh.frustumCulled = false;
