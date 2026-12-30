@@ -280,6 +280,36 @@ describe('local auto-engage & defend stance (#48)', () => {
     }
     expect(Math.abs(Math.floor(def.x) - 10) + Math.abs(Math.floor(def.z) - 16)).toBeLessThanOrEqual(2);
   });
+
+  it('recall home pulls distant walkers back to their home village without settling mid-map', () => {
+    const w = mkWorld(flat(32));
+    w.houses.push({ id: 1, tribe: 0, x: 6.5, z: 16.5, level: 3 });
+    const far = addWalker(w, 0, 24, 16, 3);
+    w.stances[0] = 'attack';
+    w.banners[0] = { x: 26, z: 16 };
+    const rng = mulberry32(8);
+    // Issue Recall Home (clearBanner + setStance 'settle').
+    queueAction(w, { kind: 'clearBanner', tribe: 0 });
+    queueAction(w, { kind: 'setStance', tribe: 0, stance: 'settle' });
+    for (let i = 0; i < 200; i++) tickWorld(w, rng);
+    // Walker marched all the way back toward home (x=6) without founding a tent out at x=24.
+    expect(w.houses.every((h) => h.x < 14)).toBe(true);
+    expect(far.x).toBeLessThan(14);
+  });
+
+  it('expand banner sends pioneers to a new location to found a new village while home keeps growing', () => {
+    const w = mkWorld(flat(32));
+    // Populated home cottage at (6, 16) with 6 occupants (no wandering walkers yet).
+    const home = { id: 1, tribe: 0 as const, x: 6.5, z: 16.5, level: 3, pop: 6, build: 0, decay: 0 };
+    w.houses.push(home);
+    queueAction(w, { kind: 'placeBanner', tribe: 0, x: 22, z: 16 });
+    queueAction(w, { kind: 'setStance', tribe: 0, stance: 'settle' });
+    const rng = mulberry32(14);
+    for (let i = 0; i < 450; i++) tickWorld(w, rng);
+    // Pioneers mustered from home, marched across to x=22 without settling mid-way, and founded a new house there.
+    expect(w.houses.some((h) => h.id !== 1 && Math.abs(h.x - 22.5) + Math.abs(h.z - 16.5) <= PACING.expandSettleRadius + 1)).toBe(true);
+    expect(home.pop).toBeGreaterThanOrEqual(2);
+  });
 });
 
 describe('house capture needs a siege', () => {
