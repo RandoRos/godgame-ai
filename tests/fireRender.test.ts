@@ -83,7 +83,7 @@ describe('fire VFX layer', () => {
 
   it('uses node materials with overlayMRT and stays within the vertex-buffer budget', () => {
     const { scene, fx } = run([fire(2, 3)]);
-    for (const name of ['fire-flames', 'fire-smoke', 'fire-embers', 'fire-scorch']) {
+    for (const name of ['fire-flames', 'fire-smoke', 'fire-embers', 'fire-ash', 'fire-scorch', 'fire-glow']) {
       const m = scene.getObjectByName(name) as THREE.Mesh;
       expect(m, name).toBeDefined();
       expect((m.material as unknown as { isNodeMaterial: boolean }).isNodeMaterial, name).toBe(true);
@@ -100,16 +100,64 @@ describe('fire VFX layer', () => {
     expect(eng.flames).toBeGreaterThan(ign.flames);
     expect(eng.smoke).toBeGreaterThan(ign.smoke);
     expect(eng.embers).toBeGreaterThan(ign.embers);
-    expect(ruin.flames).toBe(0); // the ruin's last flames die out halfway through the stage
+    expect(ruin.flames).toBeLessThan(ign.flames + 4); // only low ember flickers are left
     expect(ruin.smoke).toBeLessThan(eng.smoke);
-    for (const s of [ign, eng, ruin]) expect(s.scorch).toBe(1);
+    for (const s of [ign, eng, ruin]) { expect(s.scorch).toBe(1); expect(s.glow).toBe(1); }
   });
 
   it('hides everything when the fires are gone', () => {
     const { scene, fx } = run([fire(2, 3)]);
     for (let i = 0; i < 300; i++) fx.update([], 1 / 30, () => 1, cam, tiers);
-    expect(fx.stats()).toEqual({ flames: 0, smoke: 0, embers: 0, scorch: 0 });
-    for (const name of ['fire-flames', 'fire-smoke', 'fire-embers', 'fire-scorch']) expect(scene.getObjectByName(name)!.visible).toBe(false);
+    expect(fx.stats()).toEqual({ flames: 0, smoke: 0, embers: 0, ash: 0, scorch: 0, glow: 0, fires: 0 });
+    expect(fx.sounds()).toEqual([]);
+    for (const name of ['fire-flames', 'fire-smoke', 'fire-embers', 'fire-ash', 'fire-scorch', 'fire-glow']) expect(scene.getObjectByName(name)!.visible).toBe(false);
+    fx.dispose();
+  });
+});
+
+describe('fire VFX layer: transitions, budget and sound sources', () => {
+  const tiers = [1, 2, 3, 4, 5].map((l) => ({ topY: 0.5 + l * 0.3, radius: 0.5 }));
+  const cam = new THREE.PerspectiveCamera();
+  cam.position.set(20, 10, 20);
+  cam.lookAt(8, 0, 8);
+  cam.updateMatrixWorld();
+
+  it('ramps a stage change over about a second instead of popping', () => {
+    const fx = createFireLayer(new THREE.Scene());
+    const f = fire(1, 3, 5, 0.9);
+    for (let i = 0; i < 120; i++) fx.update([f], 1 / 60, () => 1, cam, tiers);
+    const before = fx.sounds()[0]!.engulf;
+    const g = fire(2, 3, 5, 0.3);
+    fx.update([g], 1 / 60, () => 1, cam, tiers);
+    const step1 = fx.sounds()[0]!.engulf;
+    expect(before).toBeLessThan(0.01);
+    expect(step1).toBeLessThan(0.1); // one frame later: barely started
+    for (let i = 0; i < 60; i++) fx.update([g], 1 / 60, () => 1, cam, tiers);
+    expect(fx.sounds()[0]!.engulf).toBeGreaterThan(0.9); // after 1 s: there
+    fx.dispose();
+  });
+
+  it('keeps a removed fire fading out for a moment, then drops it', () => {
+    const fx = createFireLayer(new THREE.Scene());
+    for (let i = 0; i < 60; i++) fx.update([fire(2, 3)], 1 / 60, () => 1, cam, tiers);
+    fx.update([], 1 / 60, () => 1, cam, tiers);
+    expect(fx.stats().fires).toBe(1);
+    expect(fx.stats().flames).toBeGreaterThan(0);
+    for (let i = 0; i < 240; i++) fx.update([], 1 / 60, () => 1, cam, tiers);
+    expect(fx.stats().fires).toBe(0);
+    fx.dispose();
+  });
+
+  it('stays within its global caps with 40 engulfed fires', () => {
+    const fx = createFireLayer(new THREE.Scene());
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...fire(2, 1 + (i % 5), 100 + i), x: 2 + (i % 8) * 2, z: 2 + Math.floor(i / 8) * 2 }));
+    for (let i = 0; i < 300; i++) fx.update(many, 1 / 30, () => 1, cam, tiers);
+    const s = fx.stats();
+    expect(s.fires).toBe(40);
+    expect(s.flames).toBeLessThanOrEqual(768);
+    expect(s.embers).toBeLessThanOrEqual(1024);
+    expect(s.smoke).toBeLessThanOrEqual(640);
+    expect(s.scorch).toBe(40);
     fx.dispose();
   });
 });

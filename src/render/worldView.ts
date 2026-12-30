@@ -18,7 +18,7 @@ import { loadPhotoLayers, NO_PHOTO, PHOTO_LAYERS, type PhotoLayers } from './ter
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createEffectsLayer } from './effects';
-import { createFireLayer } from './fireFx';
+import { createFireLayer, type FireSoundSource } from './fireFx';
 import { createRiverLayer } from './rivers';
 import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
@@ -62,6 +62,8 @@ export interface WorldView {
   getLook(): LookSettings;
   /** Active rendering backend once `ready` resolves. */
   backend(): 'webgpu' | 'webgl2';
+  /** Burning houses' positions and smoothed stage levels from the fire VFX, for fire audio (src/ui/fireAudio.ts). */
+  fireSounds(): readonly FireSoundSource[];
   /** Pre-compile all scene shaders (including initially hidden banners, VFX and empty prop pools). */
   warmUp(onProgress?: (fraction: number) => void): Promise<void>;
   /** Debug counters for the perf harness: LOD/culling state of the chunked layers. */
@@ -807,6 +809,6 @@ export function createWorldView(container: HTMLElement): WorldView {
   return {
     scene, camera, renderer, ready, terrainMesh, update, render, resize, dispose, sun, setQuality,
     setSunAngles: (azimuth, elevation) => applySettings({ sunAzimuth: azimuth, sunElevation: elevation }),
-    applySettings, getSettings, applyLook, getLook, backend, warmUp, renderStats, loadTextures,
+    applySettings, getSettings, applyLook, getLook, backend, fireSounds: () => fireFx.sounds(), warmUp, renderStats, loadTextures,
   };
 }
