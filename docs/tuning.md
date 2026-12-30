@@ -40,11 +40,13 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L145) | 1 | How fast the AI flattens. |
 | Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L147), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L149) | 6 min, 10 min | No powers / no Earthquake before these, unless provoked. |
 | Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L151), [`aiPowerChance`](../src/sim/pacing.ts#L153), [`aiManaSpareFactor`](../src/sim/pacing.ts#L155) | 1 min, 0.6, 1.4× | Consider a power every minute, cast with 60% if mana ≥ 1.4× cost. |
-| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L163), [`aiProvokeRadius`](../src/sim/pacing.ts#L165) | 8 min, 6 tiles | No wave before 8 min unless the player provokes (attack order, capture, power near rival houses, any Flood). Border captures by settlers count too ([#56](https://github.com/RandoRos/godgame-ai/issues/56)). |
+| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L163), [`aiProvokeRadius`](../src/sim/pacing.ts#L165) | 8 min, 6 tiles | No wave before 8 min unless the player provokes (attack order, capture, power near rival houses, any Flood). Settler fights and raids count only inside the rival's heartland ([combat](sim/combat-stances-banners.md#settlers-fight-without-orders)). |
 | When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L169), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L167) | 1.05×, 6 | Needs 5% more people than the player and 6 walkers out. Raise the ratio for a calmer rival ([#65](https://github.com/RandoRos/godgame-ai/issues/65)). |
 | Wave size | [`musterShare`](../src/sim/pacing.ts#L61)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L184) | 35%, 16 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
 | Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L178), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L186), [`aiMaxDominance`](../src/sim/pacing.ts#L174), [`aiRetreatWalkers`](../src/sim/pacing.ts#L176) | 1 min, 3 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
 | Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L63), [`raidLevelDefence`](../src/sim/pacing.ts#L65), [`captureMinStrength`](../src/sim/pacing.ts#L70) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. Keep `captureMinStrength` above `maxStrength` (8). |
+| Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
+| Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
 | Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L157) | 8 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L24) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
@@ -52,7 +54,6 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Settler aggression | [`settleAggroRadius`](../src/sim/pacing.ts#L33) | 3 tiles | Settlers go for enemies this close; with melee and raids stance-free this causes border fights ([#56](https://github.com/RandoRos/godgame-ai/issues/56)). |
 | Defend area | [`defendAggroRadius`](../src/sim/pacing.ts#L35), [`defendLeashRadius`](../src/sim/pacing.ts#L37) | 8, 10 tiles | Intercept range around each defender, and the leash around the Defend banner. |
 | Recall | [`recallDurationTicks`](../src/sim/pacing.ts#L39), [`recallHomeRadius`](../src/sim/pacing.ts#L41) | 450 (45 s), 5 tiles | How long and from how far walkers march home after Recall. |
 | Expand | [`expandSettleRadius`](../src/sim/pacing.ts#L43), [`expandMinPioneers`](../src/sim/pacing.ts#L45), [`expandMaxPioneers`](../src/sim/pacing.ts#L47) | 4 tiles, 3, 4 | Where pioneers start settling, and pioneer counts ([#63](https://github.com/RandoRos/godgame-ai/issues/63)). |

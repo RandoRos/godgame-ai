@@ -41,15 +41,32 @@ walker follows the order. The rival's share is 0.35, so it sends partial waves:
 - Only raiders act on `attack`. The tribe's other walkers act as if the stance were `settle` (ignoring the attack
   banner as a rally point): they keep founding tents.
 - Raider is sim-private walker state (an extra field on the Walker object, like house `pop`), read with
-  [`isRaider`](../../src/sim/people.ts#L96). Flags clear when the tribe leaves `attack`.
+  [`isRaider`](../../src/sim/people.ts#L110). Flags clear when the tribe leaves `attack`.
 
 The rival AI decides when a wave starts and ends ([AI](ai.md#attack-waves)).
 
+## Settlers fight without orders
+
+There is no diplomacy: the other tribe is always an enemy. The rules are the same for both tribes.
+
+- **Engage.** A settler (stance `settle`, Expand pioneers included) walks to the nearest enemy walker or enemy house
+  within [`settleAggroRadius`](../../src/sim/pacing.ts#L42) (3, Manhattan) that it can reach, in any territory and from the first minute.
+  Next to an enemy house it holds and raids it. Recalling walkers keep heading home; they only fight an enemy walker
+  that is next to them, and don't raid.
+- **Village alarm.** When an enemy damages a house of tribe T or hits one of T's settlers, the spot becomes an alarm
+  ([`raiseAlarm`](../../src/sim/aiState.ts#L76)). For [`alarmTicks`](../../src/sim/pacing.ts#L49) (300 = 30 s, refreshed by each new hit within 2 tiles) T's settlers within
+  [`alarmRadius`](../../src/sim/pacing.ts#L47) (8, Manhattan) march to it; once close, the engage rule takes over. Alarms live in the AI memory
+  (at most 4 per tribe), like provocation and recall, so a cloned world starts without them.
+- **Provocation.** A fight or raid provokes the victim's tribe only inside its heartland
+  ([`invadesTerritory`](../../src/sim/people.ts#L166)): the victim has a house within `territoryRadius` (4, Chebyshev) of
+  the spot and the aggressor has none. Defending at home, contested borders (both tribes have a house within 4) and
+  neutral land don't provoke. For a walker fight the spot is the aggressor's tile; for a raid it is the house.
+
 ## Melee (`stepWalkerCombat`, every `combatPeriodTicks` = 5)
 
-Since #53 every pair of opposing walkers within Manhattan distance 1 fights, whatever their stances. Each tribe-0 walker
-pairs with the first tribe-1 walker in range that hasn't fought this tick. Before #53, two settlers passed each other in peace.
-Each side's power is [`combatPower`](../../src/sim/people.ts#L620)`(strength, myHeight − enemyHeight)`, where the height bonus is
+Each tribe-0 walker pairs with the first tribe-1 walker within Manhattan distance 1 that hasn't fought this tick. Any
+two opposing walkers that meet fight, whatever their orders. A hit on a settler raises its tribe's village alarm.
+Each side's power is [`combatPower`](../../src/sim/people.ts#L744)`(strength, myHeight − enemyHeight)`, where the height bonus is
 `clamp(dh × highGroundBonus, −0.25, +0.5)` (so +1 level = +25%, +2 levels or more = +50%).
 The winner is drawn with `rng() × (powA + powB) < powA`. The loser loses 1 strength (`combatHit`), and dies at 0
 (`walkerDied`, cause `combat`).
@@ -58,25 +75,23 @@ The pairing loop is O(walkers²) per combat tick.
 
 ## Raids (`stepHouseRaids`, every `raidPeriodTicks` = 10)
 
-Every walker orthogonally adjacent to an enemy house attacks it, whatever its stance (since #53; before, only walkers
-under an `attack` order raided). Attacker power is `combatPower(strength, dh)`. The garrison's base is
-`(max(raidMinGarrison, population) + veteran bonus) × (1 + raidLevelDefence × (level − 1))` (min 3 people, plus the
-house's [veteran bonus](veterans-and-soldiers.md), +50% per level, so a castle defends at 3×), with the opposite height modifier.
+A walker orthogonally adjacent to an enemy house attacks it when it may raid: under an `attack` order (for the rival:
+a raider), as a settler that isn't recalling home, or as a Defend squad within `defendLeashRadius` of its rally point. Attacker power is `combatPower(strength, dh)`. The
+garrison's base is `max(raidMinGarrison, population) × (1 + raidLevelDefence × (level − 1))` (min 3 people, +50% per
+level, so a castle defends at 3×), with the opposite height modifier.
 
-- Attacker wins: the house loses one person (`houseDamaged`). The last person only falls to a **siege**: walkers of the
-  attacker's tribe with total strength ≥ `captureMinStrength` (9) standing orthogonally next to the house
-  ([`siegeStrength`](../../src/sim/people.ts#L1120)). Then the house is captured: it changes tribe, keeps its level, and restarts
-  with 1 person, no build progress and age 0 (`houseCaptured`), and the losing tribe counts as
-  [provoked](ai.md#grace-period-and-provocation). Without a siege the house holds at 1 person. Because 9 > `maxStrength` (8),
-  a single walker can never capture.
+- Attacker wins: the house loses one person (`houseDamaged`). The last person only falls to a **siege**: enemy
+  attackers of the raider's tribe with total strength ≥ `captureMinStrength` (9) standing orthogonally next to the
+  house, and only after the house's [`recaptureCooldownTicks`](../../src/sim/pacing.ts#L91) (1200 = 2 min) since it last changed owner. Then the
+  house is captured: it changes tribe, keeps its level, and restarts with 1 person (`houseCaptured`). Without a siege,
+  or during the cooldown, the house holds at 1 person. Because 9 > `maxStrength` (8), a single walker can never
+  capture.
+- Every hit on the house raises its tribe's village alarm. The raid provokes the house's tribe when the house is in
+  its heartland (see above); a capture under an `attack` order always does.
 - Garrison wins: the walker loses 1 strength (`combatHit`) and may die.
 
-### Known problem: peacetime border fights (#56)
-
-Settle-stance auto-engage ([orders](orders.md#settle-no-banner-auto-engage-and-settling)) walks settlers toward any enemy
-within 3 tiles, and melee and raids no longer check stances. So the two tribes fight and capture houses along their border
-even when both are in `settle`, and a capture by the passive player's settlers provokes the rival before its grace period
-ends. See [#56](https://github.com/RandoRos/godgame-ai/issues/56).
+The recapture cooldown stops border houses changing owner back and forth: before it, a 60-minute passive game captured
+single border houses 73-74 times.
 
 ## Player controls
 
@@ -91,9 +106,11 @@ What each order does is on the [orders](orders.md) page.
 |---|---|
 | Fight frequency | `PACING.combatPeriodTicks`, `raidPeriodTicks`. |
 | High-ground value | `PACING.highGroundBonus`; the clamp −0.25..+0.5 is literal in `combatPower`. |
-| House defence | `PACING.raidMinGarrison`, `raidLevelDefence`, `captureMinStrength`. |
+| House defence | `PACING.raidMinGarrison`, `raidLevelDefence`, `captureMinStrength`, `recaptureCooldownTicks`. |
 | Rival wave size | `PACING.musterShare[1]`, `aiWaveMaxRaiders`. |
 | Aggro range | `PACING.settleAggroRadius`, `defendAggroRadius`, `defendLeashRadius`, `attackAggroRadius`. |
-| Pull strengths | Literals `1.1`, `2.4`, `2.8`, `3.2`, `3.4` in `stanceGoal`. |
+| Village alarm | `PACING.alarmRadius`, `alarmTicks`. |
+| Pull strengths | Literals `1.1`, `2.4`, `2.8`, `3.0`, `3.2`, `3.4` in `stanceGoal`. |
 
-Tests: `tests/combat.test.ts`, `tests/aiPacing.test.ts` (partial waves, sieges, auto-engage, Defend, Recall, Expand).
+Tests: `tests/combat.test.ts`, `tests/aiPacing.test.ts` (partial waves, sieges, Defend, Recall, Expand), `tests/settlerCombat.test.ts`
+(settler engage, alarms, recapture cooldown, provocation).

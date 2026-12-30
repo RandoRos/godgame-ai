@@ -103,6 +103,70 @@ function editTile(t: Terrain, tx: number, tz: number, dir: 1 | -1): boolean {
   return true;
 }
 
+// Overlay scratch for tileEditFootprint: ovGen[i] === ovStamp means ovH[i] holds the simulated height of vertex i.
+let ovH = new Float32Array(0);
+let ovGen = new Int32Array(0);
+let ovStamp = 0;
+const ovStack: number[] = [];
+
+/**
+ * Vertex indices (row-major, `z * (size + 1) + x`) that `raiseTile` (dir 1) or `lowerTile` (dir -1) on tile (tx, tz)
+ * would change, including corners moved by the step-rule propagation. The terrain is not modified: the edit is
+ * simulated on an overlay with the same corner choice and propagation as `createTerrain`'s raise/lower.
+ * Each index appears once; `out` is cleared and returned. Non-integer or off-grid tiles change nothing.
+ */
+export function tileEditFootprint(t: Terrain, tx: number, tz: number, dir: 1 | -1, out: number[] = []): number[] {
+  out.length = 0;
+  if (!Number.isInteger(tx) || !Number.isInteger(tz) || tx < 0 || tz < 0 || tx >= t.size || tz >= t.size) return out;
+  const n = t.size + 1;
+  const verts = n * n;
+  if (ovGen.length < verts) { ovH = new Float32Array(verts); ovGen = new Int32Array(verts); ovStamp = 0; }
+  const stamp = ++ovStamp;
+  const src = t.heights;
+  const get = (i: number) => (ovGen[i] === stamp ? ovH[i]! : src[i]!);
+  const set = (i: number, v: number) => {
+    if (ovGen[i] !== stamp) { ovGen[i] = stamp; out.push(i); }
+    ovH[i] = v;
+  };
+  const editVertex = (vx: number, vz: number) => {
+    const i = vz * n + vx;
+    const h0 = get(i);
+    if (dir > 0 ? h0 >= MAX_HEIGHT : h0 <= MIN_HEIGHT) return;
+    set(i, h0 + dir);
+    ovStack.length = 0;
+    ovStack.push(i);
+    while (ovStack.length > 0) {
+      const ci = ovStack.pop()!;
+      const h = get(ci);
+      const cx = ci % n, cz = (ci - cx) / n;
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = cx + dx, nz = cz + dz;
+          if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
+          const j = nz * n + nx;
+          const hj = get(j);
+          if (hj > h + 1) set(j, h + 1);
+          else if (hj < h - 1) set(j, h - 1);
+          else continue;
+          ovStack.push(j);
+        }
+    }
+  };
+  const i = tz * n + tx;
+  const c0 = src[i]!, c1 = src[i + 1]!, c2 = src[i + n]!, c3 = src[i + n + 1]!;
+  const pick = dir > 0 ? Math.min(c0, c1, c2, c3) : Math.max(c0, c1, c2, c3);
+  if (c0 === pick) editVertex(tx, tz);
+  if (c1 === pick && get(i + 1) === c1) editVertex(tx + 1, tz);
+  if (c2 === pick && get(i + n) === c2) editVertex(tx, tz + 1);
+  if (c3 === pick && get(i + n + 1) === c3) editVertex(tx + 1, tz + 1);
+  // A vertex pushed away and back again ends unchanged; drop it so the footprint lists only real changes.
+  let k = 0;
+  for (const v of out) if (ovH[v] !== src[v]) out[k++] = v;
+  out.length = k;
+  return out;
+}
+
 export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
   const n = size + 1;
   const heights = new Float32Array(n * n);

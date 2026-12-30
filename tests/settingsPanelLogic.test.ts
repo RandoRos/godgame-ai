@@ -25,6 +25,21 @@ describe('settings specs', () => {
     expect(keys).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
   });
 
+  it('keep the look tuning values that used to be hard-coded as defaults', () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      environmentIntensity: 0.55, shadowTint: 1, highlightTint: 1, vignette: 0.22, aoRadius: 2, aoSamples: 12,
+      bloomThreshold: 1.1, bloomRadius: 0.55, godRayStrength: 1, cloudShadowDarkness: 0.45,
+    });
+  });
+
+  it('upgrade settings stored before a field existed by filling it from the fallback', () => {
+    const old = JSON.stringify({ exposure: 1.3 });
+    const s = parseStoredSettings(old, DEFAULT_SETTINGS);
+    expect(s.exposure).toBe(1.3);
+    expect(s.vignette).toBe(DEFAULT_SETTINGS.vignette);
+    expect(s.aoSamples).toBe(DEFAULT_SETTINGS.aoSamples);
+  });
+
   it('accept every preset unchanged', () => {
     for (const p of Object.values(PRESETS)) expect(sanitizeSettings(p, DEFAULT_SETTINGS)).toEqual(p);
   });
@@ -46,6 +61,8 @@ describe('sanitizeValue', () => {
     expect(sanitizeValue('shadowMapSize', 3000)).toBe(2048);
     expect(sanitizeValue('shadowMapSize', 99999)).toBe(4096);
     expect(sanitizeValue('shadowMapSize', 0)).toBe(1024);
+    expect(sanitizeValue('aoSamples', 13)).toBe(12);
+    expect(sanitizeValue('aoSamples', 100)).toBe(16);
   });
 
   it('rejects wrong types and non-finite numbers', () => {

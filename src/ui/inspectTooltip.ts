@@ -1,7 +1,7 @@
 import type { EditBlockReason } from '../sim/actions';
 import { SCULPT_COST } from '../sim/actions';
 import type { WorldState } from '../sim/types';
-import { inspectTile, type TileInspect } from './inspectLogic';
+import { inspectTile, walkerStrengthLabel, type TileInspect } from './inspectLogic';
 import type { ScreenPos, Tile } from './picking';
 import { acquireTheme, injectCss, releaseTheme } from './theme';
 
@@ -54,7 +54,7 @@ function renderInspectHtml(data: Exclude<TileInspect, null>): string {
   const tribeName = data.tribe === 0 ? 'Your' : 'Rival';
   if (data.kind === 'walker') {
     const role = data.soldier ? (data.raider ? 'Soldier (Raider)' : 'Soldier') : data.raider ? 'Raider' : 'Follower';
-    return `<div class="gg-insp-hd"><span class="gg-insp-title"><span class="gg-insp-dot t${data.tribe}"></span>${tribeName} ${role}</span><span class="gg-insp-lvl">Str ${data.strength}</span></div>`;
+    return `<div class="gg-insp-hd"><span class="gg-insp-title"><span class="gg-insp-dot t${data.tribe}"></span>${tribeName} ${role}</span><span class="gg-insp-lvl">${walkerStrengthLabel(data)}</span></div>`;
   }
   const { info } = data;
   const popPct = info.capacity > 0 ? Math.min(100, Math.round((info.population / info.capacity) * 100)) : 0;

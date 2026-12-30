@@ -1,7 +1,7 @@
 # Render settings and presets (`src/render/settings.ts`)
 
 **Purpose.** The contract between the settings panel and the renderer. [`RenderSettings`](../../src/render/settings.ts#L7) lists every
-graphics option; [`PRESETS`](../../src/render/settings.ts#L52) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L61) is `PRESETS.high`.
+graphics option; [`PRESETS`](../../src/render/settings.ts#L72) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L81) is `PRESETS.high`.
 The file has no three.js import, so the docs page and tests can import it.
 
 Apply with `view.applySettings(partialSettings)`; every field is safe to change at runtime.
@@ -16,10 +16,14 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 | `shadows` | bool | true | `rig.setShadowsEnabled` | Sun shadows (CSM). |
 | `shadowMapSize` | 1024 / 2048 / 4096 | 4096 | `rig.setShadowMapSize` | Per-cascade 512 / 1024 / 2048 px. |
 | `ao`, `aoIntensity` | bool, 0..2 | true, 1 | post | GTAO on/off and strength. |
+| `aoRadius` | 0.5..4 | 2 | post (`aoPass.radius`) | How far occlusion reaches, world units. |
+| `aoSamples` | 8 / 12 / 16 | 12 | post (`aoPass.samples`) | GTAO samples per pixel; changing it recompiles the AO pass. |
 | `contactShadows` | bool | true | post | Screen-space contact shadows. |
 | `bloom`, `bloomStrength` | bool, 0..1.5 | true, 0.35 | post | Bloom; 0.35 maps to node strength 0.18. |
-| `godRays` | bool | true | post | Sun shafts in the grade pass. |
+| `bloomThreshold`, `bloomRadius` | 0..3, 0..1 | 1.1, 0.55 | post (`BloomNode`) | HDR luminance that starts to glow, and how far the glow spreads. |
+| `godRays`, `godRayStrength` | bool, 0..2 | true, 1 | post | Sun shafts in the grade pass; strength multiplies the 0.28 base. |
 | `clouds`, `cloudShadows` | bool | true, true | cloud layer, post | Cloud layer visibility; cloud shadows need clouds on. |
+| `cloudShadowDarkness` | 0..1 | 0.45 | post | How much a cloud darkens the ground under it. |
 | `antialias` | bool | true | post | TRAA. |
 | `reflections`, `reflectionScale` | bool, 0.25..1 | true, 0.5 | ocean | Planar reflection and its resolution fraction. |
 | `waveHeight`, `waveChoppiness` | 0..2 | 1, 1 | ocean | Wave amplitude and horizontal chop. |
@@ -29,10 +33,13 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 | `grass` | bool | true | vegetation | Tufts and flowers. |
 | `props` | bool | true | entity layer | Fields, animals, fences, mills. |
 | `fogDensity` | 0..2 | 1 | `scene.fog.density = 0.0024 × v` | Aerial haze. |
-| `exposure` | 0.5..2 | 1.1 | `renderer.toneMappingExposure` | Brightness before AgX. |
+| `exposure` | 0.5..2 | 1.0 | `renderer.toneMappingExposure` | Brightness before AgX. |
 | `saturation` | 0..2 | 1.1 | post grade | Colour saturation. A value other than 1 forces the post pipeline on. |
+| `environmentIntensity` | 0..1.5 | 0.55 | `scene.environmentIntensity` | Image-based sky light on every PBR material. |
+| `shadowTint`, `highlightTint` | 0..2 | 1, 1 | post grade | Cool tint in the darks and warm tint in the highlights; 0 is neutral, 1 the default tint, 2 double its distance from white. Above 0 they keep the post pipeline on. |
+| `vignette` | 0..0.6 | 0.22 | post grade | Edge darkening. Above 0 it keeps the post pipeline on. |
 | `sunAzimuth` | 0..2π (wraps) | 2.0 | `setSunAngles` | Sun direction, radians, 0 = +x toward +z. |
-| `sunElevation` | 0.05..1.5 | 0.73 | `setSunAngles` (clamped) | Sun height, radians. |
+| `sunElevation` | 0.05..1.5 | 0.66 (38°) | `setSunAngles` (clamped) | Sun height, radians. |
 
 ## Presets
 

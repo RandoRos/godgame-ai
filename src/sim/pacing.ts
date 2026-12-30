@@ -21,6 +21,11 @@ export const PACING = {
   maxStrength: 8,
   /** Houses stop releasing walkers while their tribe has this many walkers out (keeps perf bounded). */
   maxWalkersPerTribe: 60,
+  /**
+   * A walker left standing on a lake or deep unbridged river (e.g. after an earthquake reroutes water) moves to the
+   * nearest dry tile within this Chebyshev radius, or drowns when there is none (#59).
+   */
+  strandedRescueRadius: 3,
 
   // ----------------------------------------------------------------- combat
   /** Opposing adjacent/same-tile walkers exchange blows every N ticks (5 = 0.5 s). */
@@ -29,8 +34,19 @@ export const PACING = {
   raidPeriodTicks: 10,
   /** Combat power multiplier bonus per elevation level above the opponent (clamped [-0.25, +0.5]). */
   highGroundBonus: 0.25,
-  /** Settlers automatically engage enemy walkers or houses spotted within this Manhattan distance (#48). */
+  /**
+   * Settlers (no order, including Expand pioneers) seek and fight enemy walkers, and raid enemy houses, within this
+   * Manhattan distance, in any territory and from the first minute. Recalling walkers only fight back when an enemy
+   * is next to them. See docs/sim/combat-stances-banners.md.
+   */
   settleAggroRadius: 3,
+  /**
+   * Village alarm: when an enemy damages a house of tribe T or hits one of its settlers, T's settlers within this
+   * Manhattan distance of the spot go there and fight (see alarmTicks).
+   */
+  alarmRadius: 8,
+  /** Ticks a village alarm stays active after the last enemy hit near its spot (300 = 30 s at 1x). */
+  alarmTicks: 300,
   /** Defend ('gather') squads sally out to intercept enemies within this Manhattan distance (#48). */
   defendAggroRadius: 8,
   /** Maximum Manhattan distance from the Defend rally anchor that defenders will chase an enemy (#48). */
@@ -68,6 +84,11 @@ export const PACING = {
    * total strength (people) stand orthogonally next to it. Smaller raids leave it holding with one person.
    */
   captureMinStrength: 9,
+  /**
+   * A house that changed owner can't change owner again for this many ticks (1200 = 2 min at 1x). Raids still
+   * damage it down to its last defender. Stops border houses being captured back and forth.
+   */
+  recaptureCooldownTicks: 1200,
 
   // ----------------------------------------------------------------- houses
   /** Houses must be at least this Chebyshev distance apart (2 = no two houses on touching tiles). */
@@ -153,6 +174,11 @@ export const PACING = {
   aiPowerChance: 0.6,
   /** Spare mana means at least this multiple of the power's cost. */
   aiManaSpareFactor: 1.4,
+  /**
+   * The AI doesn't reshape a river or its banks when one of its own houses is within this Chebyshev radius of the
+   * edit, so rerouted water doesn't wash its houses away (#61).
+   */
+  aiRiverGuardRadius: 4,
   /** From this tick on, the AI also flattens the 5x5 yard around its cottages (enables AI manors/castles). */
   aiBigYardAfterTick: 8 * 600,
   /**

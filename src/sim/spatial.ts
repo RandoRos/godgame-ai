@@ -3,7 +3,7 @@
 // grids from world.houses / world.swamps in O(houses + swamps). Every public entry point that queries the
 // index calls syncIndex first, so code outside the sim (UI, render preview, tests) may keep pushing into
 // the arrays directly. Inside stepPeople the grids are updated incrementally as houses and swamps change.
-import type { WorldState } from './types';
+import type { TribeId, WorldState } from './types';
 
 export interface SimIndex {
   /** Tiles per side; the index is rebuilt from scratch if world.terrain.size changes. */
@@ -34,6 +34,12 @@ export interface SimIndex {
   readonly flatGen: Int32Array;
   readonly flatH: Float32Array;
   flatGeneration: number;
+  /**
+   * People grids (#60), per tribe and tile at `tribe * size * size + tz * size + tx`: walkers and houses. Written by `indexPeople` at the start of the people walker pass and kept current through it
+   * (moves, deaths, new tents); stale outside that pass.
+   */
+  readonly walkerCount: Int32Array;
+  readonly tribeHouseCount: Int32Array;
   /** Per-walker scratch flags (index into world.walkers) for in-place removal. Grown on demand. */
   removeMark: Uint8Array;
   /** Per-walker scratch flags for combat pairing within a tick. Grown on demand. */
@@ -57,6 +63,8 @@ function createIndex(size: number): SimIndex {
     flatGen: new Int32Array(n),
     flatH: new Float32Array(n),
     flatGeneration: 0,
+    walkerCount: new Int32Array(2 * n),
+    tribeHouseCount: new Int32Array(2 * n),
     removeMark: new Uint8Array(64),
     foughtMark: new Uint8Array(64),
   };
@@ -195,4 +203,74 @@ export function compactMarked<T>(arr: T[], marks: Uint8Array): number {
   const removed = arr.length - j;
   arr.length = j;
   return removed;
+}
+
+/** Rebuild the people grids from `world.walkers` and `world.houses`. */
+export function indexPeople(ix: SimIndex, world: WorldState): void {
+  ix.walkerCount.fill(0);
+  ix.tribeHouseCount.fill(0);
+  const n = ix.size * ix.size;
+  for (const w of world.walkers) {
+    const t = tileIndex(ix, w.x, w.z);
+    if (t < 0) continue;
+    ix.walkerCount[w.tribe * n + t]!++;
+  }
+  for (const h of world.houses) {
+    const t = tileIndex(ix, h.x, h.z);
+    if (t >= 0) ix.tribeHouseCount[h.tribe * n + t]!++;
+  }
+}
+
+/** Move one walker of `tribe` between tiles in the people grids (-1 = off-grid / none: add or remove only). */
+export function moveWalkerTile(ix: SimIndex, tribe: TribeId, from: number, to: number): void {
+  const off = tribe * ix.size * ix.size;
+  if (from >= 0 && ix.walkerCount[off + from]! > 0) ix.walkerCount[off + from]!--;
+  if (to >= 0) ix.walkerCount[off + to]!++;
+}
+
+/** Record a new house of `tribe` on tile index `t` in the people grids. */
+export function addTribeHouseTile(ix: SimIndex, tribe: TribeId, t: number): void {
+  if (t >= 0) ix.tribeHouseCount[tribe * ix.size * ix.size + t]!++;
+}
+
+/** True when a walker of `tribe` stands on tile (tx, tz) or orthogonally next to it. */
+export function walkerAdjacent(ix: SimIndex, tribe: TribeId, tx: number, tz: number): boolean {
+  const s = ix.size, off = tribe * s * s, c = ix.walkerCount;
+  if (tx < 0 || tz < 0 || tx >= s || tz >= s) return false;
+  const t = tz * s + tx;
+  return c[off + t]! > 0 ||
+    (tx > 0 && c[off + t - 1]! > 0) || (tx + 1 < s && c[off + t + 1]! > 0) ||
+    (tz > 0 && c[off + t - s]! > 0) || (tz + 1 < s && c[off + t + s]! > 0);
+}
+
+/**
+ * Nearest tile within Manhattan `maxDist` of (tx, tz) holding a walker or house of `tribe`, scanning diamond rings
+ * outward (walkers before houses within a ring, then z, then x), optionally limited to tiles within Manhattan
+ * `leash` of (anchorX, anchorZ) (anchorX < 0 = no leash). Writes the tile to out[0], out[1] and returns its
+ * distance, or Infinity when none.
+ */
+export function nearestPeopleTile(
+  ix: SimIndex, tribe: TribeId, tx: number, tz: number, maxDist: number,
+  anchorX: number, anchorZ: number, leash: number, out: Int32Array,
+): number {
+  const s = ix.size, off = tribe * s * s;
+  const r = Math.min(maxDist, 2 * s);
+  for (let d = 0; d <= r; d++) {
+    for (let pass = 0; pass < 2; pass++) {
+      const grid = pass === 0 ? ix.walkerCount : ix.tribeHouseCount;
+      for (let dz = -d; dz <= d; dz++) {
+        const z = tz + dz;
+        if (z < 0 || z >= s) continue;
+        const dx = d - Math.abs(dz);
+        for (let k = 0; k < (dx === 0 ? 1 : 2); k++) {
+          const x = k === 0 ? tx - dx : tx + dx;
+          if (x < 0 || x >= s || grid[off + z * s + x]! <= 0) continue;
+          if (anchorX >= 0 && Math.abs(x - anchorX) + Math.abs(z - anchorZ) > leash) continue;
+          out[0] = x; out[1] = z;
+          return d;
+        }
+      }
+    }
+  }
+  return Infinity;
 }

@@ -239,8 +239,9 @@ describe('postPipeline bloom lifecycle', () => {
     const renderer = { isRenderer: true } as never;
     const post = createPostPipeline(renderer, new THREE.Scene(), new THREE.PerspectiveCamera());
     const base = {
-      ao: true, aoIntensity: 1, contactShadows: true, bloom: true, bloomStrength: 0.35, godRays: true,
-      clouds: true, cloudShadows: true, antialias: true, saturation: 1,
+      ao: true, aoIntensity: 1, aoRadius: 2, aoSamples: 12, contactShadows: true, bloom: true, bloomStrength: 0.35,
+      bloomThreshold: 1.1, bloomRadius: 0.55, godRays: true, godRayStrength: 1, clouds: true, cloudShadows: true,
+      cloudShadowDarkness: 0.45, antialias: true, saturation: 1, shadowTint: 1, highlightTint: 1, vignette: 0.22,
     };
     expect(created.length).toBe(1);
     post.applySettings({ ...base, ao: false });
@@ -253,6 +254,36 @@ describe('postPipeline bloom lifecycle', () => {
     expect(created.length).toBe(4);
     post.dispose();
     expect(created[3]!.dispose).toHaveBeenCalledTimes(1);
+    vi.doUnmock('three/examples/jsm/tsl/display/BloomNode.js');
+  });
+
+  it('applies bloom threshold and radius live and carries them into rebuilt bloom nodes', async () => {
+    vi.resetModules();
+    const nodes: Array<{ threshold: { value: number }; radius: { value: number } }> = [];
+    vi.doMock('three/examples/jsm/tsl/display/BloomNode.js', async (orig) => {
+      const mod = await orig<typeof import('three/examples/jsm/tsl/display/BloomNode.js')>();
+      return {
+        ...mod,
+        bloom: (...args: Parameters<typeof mod.bloom>) => {
+          const node = mod.bloom(...args);
+          nodes.push(node as unknown as (typeof nodes)[number]);
+          return node;
+        },
+      };
+    });
+    const { createPostPipeline } = await import('../src/render/postPipeline');
+    const { DEFAULT_SETTINGS } = await import('../src/render/settings');
+    const post = createPostPipeline({ isRenderer: true } as never, new THREE.Scene(), new THREE.PerspectiveCamera());
+    const s = { ...DEFAULT_SETTINGS, bloomThreshold: 0.4, bloomRadius: 0.9 };
+    post.applySettings(s);
+    expect(nodes.length).toBe(1);
+    expect(nodes[0]!.threshold.value).toBeCloseTo(0.4);
+    expect(nodes[0]!.radius.value).toBeCloseTo(0.9);
+    post.applySettings({ ...s, ao: false }); // graph rebuild -> new bloom node
+    expect(nodes.length).toBe(2);
+    expect(nodes[1]!.threshold.value).toBeCloseTo(0.4);
+    expect(nodes[1]!.radius.value).toBeCloseTo(0.9);
+    post.dispose();
     vi.doUnmock('three/examples/jsm/tsl/display/BloomNode.js');
   });
 });

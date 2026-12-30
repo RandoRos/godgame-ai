@@ -29,7 +29,9 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 | [`combatPeriodTicks`](../../src/sim/pacing.ts#L27) | 5 | ticks | 0.5 s | Walker-vs-walker melee resolves on ticks divisible by this. |
 | [`raidPeriodTicks`](../../src/sim/pacing.ts#L29) | 10 | ticks | 1.0 s | Raids on adjacent enemy houses resolve on ticks divisible by this. |
 | [`highGroundBonus`](../../src/sim/pacing.ts#L31) | 0.25 | per level | | Combat power multiplier per height level above the opponent, clamped to −0.25..+0.5. |
-| [`settleAggroRadius`](../../src/sim/pacing.ts#L33) | 3 | tiles (Manhattan) | | Settling walkers move toward an enemy walker or house this close, and hold when adjacent ([orders](orders.md#settle-no-banner-auto-engage-and-settling)). |
+| [`settleAggroRadius`](../../src/sim/pacing.ts#L33) | 3 | tiles (Manhattan) | | Settlers (and Expand pioneers) engage enemy walkers and raid enemy houses this close, in any territory, from the first minute ([combat](combat-stances-banners.md#settlers-fight-without-orders)). |
+| [`alarmRadius`](../../src/sim/pacing.ts#L47) | 8 | tiles (Manhattan) | | When an enemy damages a house or hits a settler, the tribe's settlers this close to the spot go there and fight. |
+| [`alarmTicks`](../../src/sim/pacing.ts#L49) | 300 | ticks | 30 s | How long a village alarm lasts after the last enemy hit near it. |
 | [`defendAggroRadius`](../../src/sim/pacing.ts#L35) | 8 | tiles (Manhattan) | | Defend (`gather`) walkers intercept enemies this close... |
 | [`defendLeashRadius`](../../src/sim/pacing.ts#L37) | 10 | tiles (Manhattan) | | ...if the enemy is within this distance of the Defend banner (or the home hub). |
 | [`recallDurationTicks`](../../src/sim/pacing.ts#L39) | 450 | ticks | 45 s | Length of the recall window opened by `setStance: 'settle'` without a banner ([orders](orders.md#recall)). |
@@ -40,10 +42,11 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 | [`attackAggroRadius`](../../src/sim/pacing.ts#L49) | 3 | tiles (Manhattan) | | Under `attack`, walkers divert to enemies this close. Also the distance beyond which marching walkers use the [flow field](bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist). |
 | [`musterPeriodTicks`](../../src/sim/pacing.ts#L51) | 35 | ticks | 3.5 s | Under `gather`/`attack`, a house with ≥ 2 people sends a fighter when `(tick + id) % 35 === 0`. Under Expand, a house with ≥ 3 people sends pioneers on the same phase. |
 | [`musterMaxWalkers`](../../src/sim/pacing.ts#L53) | 24 | walkers | | Muster pauses while the tribe has this many walkers out (partial-wave tribes under `attack` count only raiders, against `aiWaveMaxRaiders`). |
-| [`musterShare`](../../src/sim/pacing.ts#L61) | `[1, 0.35]` | share of people, per tribe | | Share of a tribe's people (house population + walker strength) that goes to war under `attack`. 1 (player) = every walker follows the order. Below 1 (rival) = partial waves: walkers already out are called up as raiders first, then houses muster, until the wave has drafted this share of the people counted at its start or `aiWaveMaxRaiders` walkers (fallen raiders are not replaced); all other walkers keep settling. See [combat](combat-stances-banners.md#attack-waves-partial-musters). The doc comment in pacing.ts still says 0.25. |
+| [`musterShare`](../../src/sim/pacing.ts#L61) | `[1, 0.35]` | share of people, per tribe | | Share of a tribe's people (house population + walker strength) that goes to war under `attack`. 1 (player) = every walker follows the order. Below 1 (rival) = partial waves: walkers already out are called up as raiders first, then houses muster, until the wave has drafted this share of the people counted at its start or `aiWaveMaxRaiders` walkers (fallen raiders are not replaced); all other walkers keep settling. See [combat](combat-stances-banners.md#attack-waves-partial-musters). |
 | [`raidMinGarrison`](../../src/sim/pacing.ts#L63) | 3 | people | | A raided house defends with at least this many people. |
 | [`raidLevelDefence`](../../src/sim/pacing.ts#L65) | 0.5 | × per level above tent | | Garrison multiplier `1 + 0.5 × (level − 1)`: castle 3×. |
 | [`captureMinStrength`](../../src/sim/pacing.ts#L70) | 9 | people | | The last defender only falls (capture) while enemy walkers with this total strength stand orthogonally next to the house. More than `maxStrength` (8), so one walker can never capture. Was 6 before #42. |
+| [`recaptureCooldownTicks`](../../src/sim/pacing.ts#L91) | 1200 | ticks | 2 min | A house that changed owner can't change owner again for this long; raids still damage it down to one defender. |
 
 ## Houses
 
@@ -134,7 +137,7 @@ Note on alignment: `aiMayCastPower` is true only on ticks 3600, 4200, 4800, ... 
 [`tests/aiPacing.test.ts`](../../tests/aiPacing.test.ts) pins the rival's behaviour: no wave before `aiAttackGraceTicks`
 unless provoked (attack order, capture, power near rival houses), no wave without dominance ≥ 1, capped partial
 waves, a fixed draft per wave (fallen raiders not replaced), wave length fixed at launch, banners on land, capture needing
-a siege, settler auto-engage, Defend interception within the leash, Recall and Expand. The default-game test (main.ts
+a siege, settlers fighting each other and raiding nearby houses, village alarms, the recapture cooldown, Defend interception within the leash, Recall and Expand. The default-game test (main.ts
 seeds) requires that the player is alive at 15 min, no player house is captured and no wave starts before the grace
 period, the rival casts at least 2 powers, and the rival **wins** within 45 min against a passive player.
 
@@ -159,5 +162,12 @@ A passive player now loses on 4 of 6 seeds. The first wave lands exactly when th
 is at least 5% ahead. This harsher curve is tracked as a design question in
 [#65](https://github.com/RandoRos/godgame-ai/issues/65) (its table was measured at `b7a9750`, before #55).
 The earlier, calmer tuning (20-minute grace, 1.2× strength ratio) is in the git history of this page.
+
+[`tests/settlerCombat.test.ts`](../../tests/settlerCombat.test.ts) pins settler combat: settlers engage enemies within
+`settleAggroRadius`, answer village alarms within `alarmRadius`, raid inside enemy territory (and provoke), don't provoke
+when defending at home, and a captured house holds for `recaptureCooldownTicks`.
+[`tests/balance.test.ts`](../../tests/balance.test.ts) guards six passive-player seeds: no house changes owner again within
+the cooldown, at most 8 captures of one house per game, no trapped walkers, no wave before the grace period unless
+provoked first. `BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts` prints the full table.
 
 Changing mana, growth or upgrade numbers can break these. Run `pnpm test` after every change.

@@ -32,21 +32,23 @@ same pair, so its walkers recall too.
 
 ## Settle (no banner): auto-engage and settling
 
-The default stance. Each walker, in this order:
+The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1012)):
 
-1. **Auto-engage.** [`findNearbyEnemy`](../../src/sim/people.ts#L631) looks for the nearest enemy walker or house within
-   [`settleAggroRadius`](../../src/sim/pacing.ts#L33) (3, Manhattan); walkers win ties against houses.
-   Adjacent (distance ≤ 1): hold position. Within 3: step toward it with pull 2.8.
-2. **Recall** (below), if the window is open.
-3. Otherwise no goal: the walker wanders by the settle scores in `chooseStep` and founds a tent with chance
+1. **Hold** when an enemy walker stands on or next to it, and fight.
+2. **Recall** (below), if the window is open. Recalling walkers head home with pull 3.2; they fight only an enemy next
+   to them and don't raid.
+3. **Auto-engage.** The nearest enemy walker or enemy house within
+   [`settleAggroRadius`](../../src/sim/pacing.ts#L42) (3, Manhattan) that the walker can reach, in any territory: pull 2.8.
+   Next to an enemy house the walker holds and raids it.
+4. **Village alarm.** The nearest active alarm of its tribe within `alarmRadius` (8): pull 3.0
+   ([combat](combat-stances-banners.md#settlers-fight-without-orders)).
+5. **Expand** pioneers march to the banner (below).
+6. Otherwise no goal: the walker wanders by the settle scores in `chooseStep` and founds a tent with chance
    `settleChance` per tick on a valid site.
 
-A walker that sees an enemy within 3 tiles doesn't settle and moves at `marchMoveTicks` (1 s per tile) instead of
-`walkerMoveTicks` (1.5 s).
-
-**Known problem (#56).** Auto-engage plus automatic melee and raids mean two tribes that are both in `settle` fight and
-capture houses along their border. A capture by the player's settlers also counts as provoking the rival.
-See [#56](https://github.com/RandoRos/godgame-ai/issues/56).
+While its goal is a fight (steps 1, 3 or 4) a walker doesn't settle and moves at `marchMoveTicks` (1 s per tile) instead
+of `walkerMoveTicks` (1.5 s). There is no diplomacy, so both tribes follow these rules from the first minute; captured
+houses are protected by the recapture cooldown, and only fights inside the victim's heartland provoke the rival.
 
 ## Recall
 

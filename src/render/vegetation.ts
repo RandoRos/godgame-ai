@@ -13,6 +13,7 @@ import { layoutSettlements, isClaimed, CLAIM_RES } from './props';
 import type { SettlementLayout } from './props';
 import { ChunkedInstances } from './instanceChunks';
 import { instanceOrigin } from './propsKit';
+import { geometricNormalMRT } from './sceneNormals';
 
 /**
  * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
@@ -650,6 +651,8 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
   const time = uniform(0);
   const treeMat = windMaterial(time, 0.03, 0.004, {});
   const tuftMat = windMaterial(time, 0.022, 0.003, { side: THREE.DoubleSide });
+  // Tuft normals point up (ground shading); GTAO gets the blades' real facet normals instead.
+  tuftMat.mrtNode = geometricNormalMRT();
   const rockMat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, flatShading: true });
   const geos: Record<Kind, THREE.BufferGeometry> = {
     conifer: conifer(),

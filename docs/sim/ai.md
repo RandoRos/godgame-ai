@@ -70,14 +70,16 @@ The rival launches no wave before `aiAttackGraceTicks` (8 min) unless the player
 recorded with `noteProvocation` and ends the grace period for good:
 
 - the player's stance changes to `attack` (in `applyAction`, `setStance`);
-- the player captures a rival house (`stepHouseRaids`);
+- the player captures a rival house under an Attack order (`stepHouseRaids`);
+- the player's walkers fight or raid inside the rival's heartland: a rival house within `territoryRadius` (4) of the
+  spot and no player house within 4 ([`invadesTerritory`](../../src/sim/people.ts#L166); settlers and Defend squads
+  included). Defending at home, contested borders and neutral land don't count;
 - a player power succeeds and `powerProvokes` is true: Flood always, Earthquake or Swamp aimed within
   `aiProvokeRadius` (6 tiles, Chebyshev) of a rival house.
 
-Since #53, settlers attack enemies within 3 tiles and raid adjacent houses on their own
-([orders](orders.md#settle-no-banner-auto-engage-and-settling)). A passive player's settlers can therefore capture a rival
-house at the border and provoke the rival by accident ([#56](https://github.com/RandoRos/godgame-ai/issues/56)). AI powers have
-their own grace (`aiPowerGraceTicks` = 6 min, Earthquake 10 min), both lifted by provocation.
+Settlers fight and raid without orders ([combat](combat-stances-banners.md#settlers-fight-without-orders)), but only
+an invasion of the rival's heartland provokes it, so a passive player's border skirmishes don't end the grace period. AI powers have their own grace
+(`aiPowerGraceTicks` = 6 min, Earthquake 10 min), both lifted by provocation.
 
 ## Attack waves
 

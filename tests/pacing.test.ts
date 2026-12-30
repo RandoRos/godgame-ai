@@ -3,7 +3,7 @@ import { fakeTerrain, flat } from './helpers/fakeTerrain';
 import {
   GRID_SIZE, HOUSE_YARD_RADIUS, MAX_HOUSE_LEVEL, PACING, POWER_COST, addWalker, aiMayCastPower, createTerrain,
   createWorld, houseCapacity, houseLevelFor, housePopulation, houseStrengthBonus, houseUpgradeInfo, isSoldier,
-  mulberry32, stepPeople, tickWorld,
+  mulberry32, stepPeople, tickWorld, walkerCombatStrength,
 } from '../src/sim';
 import type { House, Terrain, WorldState } from '../src/sim';
 
@@ -165,8 +165,10 @@ describe('population', () => {
       stepPeople(w, rng); ticks++;
     }
     expect(w.walkers.length).toBe(1);
-    const expectedStr = Math.min(PACING.maxStrength, Math.max(1, Math.floor(cap / 2)) + houseStrengthBonus(w.houses[0]!));
-    expect(w.walkers[0]!.strength).toBe(expectedStr);
+    // #58: the walker carries exactly the people that left; the veteran bonus is combat-only on top.
+    const half = Math.max(1, Math.floor(cap / 2));
+    expect(w.walkers[0]!.strength).toBe(half);
+    expect(walkerCombatStrength(w.walkers[0]!)).toBe(Math.min(PACING.maxStrength, half + houseStrengthBonus(w.houses[0]!)));
     expect(ticks).toBeGreaterThanOrEqual((cap - 1) * PACING.growthTicks[1]! - 1); // starts with 1 person
   });
 

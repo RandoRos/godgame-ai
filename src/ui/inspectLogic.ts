@@ -1,6 +1,8 @@
 // Pure hover-inspection logic for buildings and walkers. No DOM or three.js, runs in Vitest.
 import { bridgeAxisAt } from '../sim/hydrology';
-import { houseUpgradeInfo, isRaider, isSoldier, type HouseUpgradeInfo } from '../sim/people';
+import {
+  houseUpgradeInfo, isRaider, isSoldier, walkerCombatStrength, walkerVeteranBonus, type HouseUpgradeInfo,
+} from '../sim/people';
 import type { House, TribeId, Walker, WorldState } from '../sim/types';
 
 export const HOUSE_NAMES = ['', 'Tent', 'Hut', 'Cottage', 'Manor', 'Castle'] as const;
@@ -26,7 +28,10 @@ export interface WalkerInspect {
   kind: 'walker';
   walker: Walker;
   tribe: TribeId;
+  /** People in the walker. */
   strength: number;
+  /** Combat-only veteran bonus on top of `strength` (#58); 0 when none. */
+  veteran: number;
   raider: boolean;
   soldier: boolean;
 }
@@ -100,19 +105,27 @@ export function inspectTile(world: WorldState, tx: number, tz: number): TileInsp
       };
     }
   }
-  // No house on tile: check for the strongest walker standing on it.
+  // No house on tile: show the walker with the highest fighting strength (people + veteran bonus) standing on it.
   let best: Walker | null = null;
   for (const w of world.walkers) {
     if (Math.floor(w.x) === tx && Math.floor(w.z) === tz) {
-      if (!best || w.strength > best.strength) best = w;
+      if (!best || walkerCombatStrength(w) > walkerCombatStrength(best)) best = w;
     }
   }
   if (best) {
-    return { kind: 'walker', walker: best, tribe: best.tribe, strength: best.strength, raider: isRaider(best), soldier: isSoldier(best) };
+    return {
+      kind: 'walker', walker: best, tribe: best.tribe, strength: best.strength, veteran: walkerVeteranBonus(best),
+      raider: isRaider(best), soldier: isSoldier(best),
+    };
   }
   const axis = bridgeAxisAt(world, tx, tz);
   if (axis === 1 || axis === 2) {
     return { kind: 'bridge', x: tx, z: tz, axis };
   }
   return null;
+}
+
+/** Strength label for a walker card: people, plus the veteran bonus when it has one, e.g. `Str 3 (+2)`. */
+export function walkerStrengthLabel(w: Pick<WalkerInspect, 'strength' | 'veteran'>): string {
+  return w.veteran > 0 ? `Str ${w.strength} (+${w.veteran})` : `Str ${w.strength}`;
 }

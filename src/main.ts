@@ -110,7 +110,7 @@ async function boot(): Promise<void> {
     selected: () => powerBar.selected(),
     affordable: (id) => powerBar.affordable(id),
     terrainMode: () => powerBar.terrainMode(),
-    canEdit: (x, z) => canEditTile(world, 0, x, z).ok,
+    canEdit: (x, z, op) => canEditTile(world, 0, x, z, op).ok,
     orderTarget: () => commandBar.orderTarget(),
     onOrderIssued: () => commandBar.setOrderTarget(null),
     onRightCancel: () => {
@@ -163,6 +163,11 @@ async function boot(): Promise<void> {
   if (disposed) return;
   if (initError !== null) throw initError;
   console.info(`[boot] renderer backend: ${view.backend()}`);
+  if (import.meta.env.DEV) {
+    // Dev-only console handle for testers (#17); stripped from production builds.
+    Object.assign(window, { __gg: { renderStats: () => view.renderStats(), info: view.renderer.info } });
+    disposers.push(() => { Reflect.deleteProperty(window, '__gg'); });
+  }
 
   if (!(await stage('shaders'))) return;
   // Build pipelines asynchronously before the first frame (including initially hidden banners & VFX).
@@ -205,7 +210,7 @@ async function boot(): Promise<void> {
     view.update(world, events);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
-    const editCheck = tMode !== null && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z) : null;
+    const editCheck = tMode !== null && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, tMode) : null;
     const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false);
     brush.setMode(mode);
     cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
