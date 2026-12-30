@@ -3,7 +3,7 @@ import { RenderPipeline } from 'three/webgpu';
 import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
   Fn, uniform, pass, mrt, output, velocity, screenUV, texture, builtinAOContext, sample, unpackRGBToNormal,
-  vec2, vec3, vec4, float, int, dot, mix, smoothstep, length, atan, exp, floor, fract, sin, max,
+  vec2, vec3, vec4, float, int, dot, mix, smoothstep, step, length, atan, exp, floor, fract, sin, max,
   Loop, If,
   cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix,
   getViewPosition, getScreenPosition, isBackgroundDepth,
@@ -122,7 +122,13 @@ export function createPostPipeline(
   const aoPrevTex = texture(aoTex.value);
   const uAoStrength = uniform(1);
   const aoContextNode = builtinAOContext(
-    mix(float(1.0), aoPrevTex.sample(screenUV.sub(velocity.xy.mul(vec2(0.5, -0.5)))).r, uAoStrength),
+    Fn(() => {
+      // Pixels revealed at the screen edge during a pan have no previous-frame AO: use no occlusion instead of
+      // the clamped border texel, which would smear a streak along the edge for a frame.
+      const prevUV = screenUV.sub(velocity.xy.mul(vec2(0.5, -0.5)));
+      const onScreen = step(0.0, prevUV.x).mul(step(prevUV.x, 1.0)).mul(step(0.0, prevUV.y)).mul(step(prevUV.y, 1.0));
+      return mix(float(1.0), aoPrevTex.sample(prevUV).r, uAoStrength.mul(onScreen));
+    })(),
   );
 
   // Native temporal reprojection anti-aliasing (uses scene depth + velocity MRT).
