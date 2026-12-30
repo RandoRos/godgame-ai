@@ -48,7 +48,7 @@ at 1×, not wall-clock time at other speeds.
 | Method | Called by `main.ts` |
 |---|---|
 | `setHover(tile, screen)` | From the input `onHover` callback with the picked tile and pointer position; `null` hides it. |
-| `setBlockReason(reason)` | Every frame: the [`EditBlockReason`](../../src/sim/actions.ts#L20) of `canEditTile(world, 0, …)` for the hovered tile while a terrain tool is armed, else `null`. |
+| `setBlockReason(reason)` | Every frame: the [`EditBlockReason`](../../src/sim/actions.ts#L20) of `canEditTile(world, 0, x, z, op)` for the hovered tile and the armed op while a terrain tool is armed, else `null`. |
 | `update(world, inspectEnabled)` | Every frame. `inspectEnabled` is true when no order is armed and the brush mode is `none`. |
 | `dispose()` | On teardown. |
 

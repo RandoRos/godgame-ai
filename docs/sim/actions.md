@@ -21,8 +21,9 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L91), which keeps 
 | [`queueAction`](../../src/sim/actions.ts#L102) | `(world, action) => void` | Appends to `world.actions`. |
 | [`applyQueuedActions`](../../src/sim/actions.ts#L209) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
 | [`applyAction`](../../src/sim/actions.ts#L200) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
-| [`canEditTile`](../../src/sim/actions.ts#L88) | `(world, tribe, x, z) => TileEditCheck` | Bounds, territory and mana check shared with the UI ([sculpt cost](sculpt-cost-and-territory.md)). |
+| [`canEditTile`](../../src/sim/actions.ts#L88) | `(world, tribe, x, z, op?) => TileEditCheck` | Bounds, territory (including corners moved by propagation) and mana check shared with the UI ([sculpt cost](sculpt-cost-and-territory.md)). |
 | [`isEnemyTerritory`](../../src/sim/actions.ts#L28) | `(world, tribe, tx, tz) => boolean` | Tiles near enemy houses that can't be edited. |
+| [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L55) | `(world, tribe, x, z, op) => boolean` | The edit would move a vertex whose surrounding tiles are all enemy territory ([propagation](sculpt-cost-and-territory.md#propagation-and-territory)). |
 | [`SCULPT_COST`](../../src/sim/actions.ts#L14), [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L16), [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L18) | 1, 2, 4 | From `PACING`. |
 | [`EditBlockReason`](../../src/sim/actions.ts#L20), [`TileEditCheck`](../../src/sim/actions.ts#L21) | types | `'bounds' \| 'mana' \| 'territory'`; `{ ok: true } \| { ok: false, reason }`. |
 

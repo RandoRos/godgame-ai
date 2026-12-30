@@ -9,8 +9,8 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
   selected (the neutral [inspect cursor](inspect-tooltip.md)) it does nothing.
 - **RTS order** (Expand/Defend/Attack armed): one click emits `placeBanner` + `setStance`, then `onOrderIssued` disarms targeting.
 - **Power** selected: one click emits a `power` action if `affordable(id)` is true.
-- **Raise/lower**: emits immediately, then repeats while held. Every emit first asks `canEdit(x, z)`; a blocked tile (enemy
-  territory or too little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing
+- **Raise/lower**: emits immediately, then repeats while held. Every emit first asks `canEdit(x, z, op)` with the armed `'raise'` or
+  `'lower'`; a blocked tile (the edit would move a corner inside enemy territory, or too little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing
   ([sculpt cost](../sim/sculpt-cost-and-territory.md)). A timer runs every `max(16, intervalMs / 2)` ms and a throttle
   allows one action per `intervalMs` (default **90 ms**). Each repeat re-picks under the last pointer position, so a moving
   camera or a still pointer always targets the current tile.
@@ -44,8 +44,8 @@ additive materials. It never touches sim state.
 
 [`brushModeOf`](../../src/ui/brushFeedback.ts#L43)`(powerSource, blocked = false)` maps the power bar state to a
 [`BrushMode`](../../src/ui/brushFeedback.ts#L14) (`none`, `raise`/`lower` with `blocked`, or `power`). Each frame `main.ts`
-uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked)` with `blocked` from `canEditTile` for
-the hovered tile.
+uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked)` with `blocked` from `canEditTile(world, 0, x, z, op)` for
+the hovered tile and the armed op, so only the edit you would make is checked.
 
 ## Tile outline: `highlight.ts`
 

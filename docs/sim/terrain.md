@@ -19,6 +19,7 @@
 | [`mulberry32`](../../src/sim/terrain.ts#L7) | `(seed) => () => number` | Seeded PRNG in [0, 1). The only randomness source allowed in the sim. |
 | [`raiseTile`](../../src/sim/terrain.ts#L81) | `(t, tx, tz) => boolean` | Raise the tile's lowest corners by one level. |
 | [`lowerTile`](../../src/sim/terrain.ts#L86) | `(t, tx, tz) => boolean` | Lower the tile's highest corners by one level. |
+| [`tileEditFootprint`](../../src/sim/terrain.ts#L118) | `(t, tx, tz, dir, out?) => number[]` | Vertex indices `raiseTile` (`dir` 1) or `lowerTile` (`dir` −1) would change, propagation included, without editing. |
 | [`tileCornerHeights`](../../src/sim/terrain.ts#L55) | `(t, x, z) => [h00, h10, h01, h11]` | The four corner heights. |
 | [`isWaterTile`](../../src/sim/terrain.ts#L68) | `(t, x, z) => boolean` | Water when all four corners are ≤ `WATER_LEVEL`. Off-grid counts as water. |
 | [`MIN_HEIGHT`](../../src/sim/terrain.ts#L3), [`MAX_HEIGHT`](../../src/sim/terrain.ts#L4) | `-4`, `12` | Height limits. |
@@ -107,6 +108,11 @@ pairs; `MARK_FLAT=1` prints non-flat land as `/`).
 Corners are chosen before editing, and a corner already moved by propagation from an earlier corner is skipped,
 so a flat tile rises as one block and a sloped tile levels upward. `lowerTile` mirrors this with the maximum.
 Both return `false` for non-integer or off-grid tiles, and `true` otherwise, even if `MAX_HEIGHT`/`MIN_HEIGHT` stopped the edit.
+
+[`tileEditFootprint`](../../src/sim/terrain.ts#L118) simulates the same edit on a scratch overlay (same corner choice and
+step-rule propagation) and returns the row-major indices of the vertices that would change; vertices pushed away and back
+are left out. The territory check ([sculpt cost](sculpt-cost-and-territory.md#propagation-and-territory)) and the rival AI's
+`riskyEdit` use it. `tests/territory.test.ts` checks that it matches `raiseTile`/`lowerTile` exactly.
 
 The player and AI never call these directly; they queue `raise`/`lower` actions ([actions](actions.md)).
 
