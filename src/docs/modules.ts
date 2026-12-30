@@ -56,7 +56,7 @@ const INFO: Record<string, [string, string?]> = {
   'src/ui/highlight.ts': ['Tile outline (exported, unused by main.ts).', 'docs/ui/brush.md'],
   'src/ui/inputLogic.ts': ['Pure click/key decisions.', 'docs/ui/input-logic.md'],
   'src/ui/powerBar.ts': ['Bottom power bar: terrain tools, powers, mana orb.', 'docs/ui/power-bar.md'],
-  'src/ui/commandBar.ts': ['Settle / Gather / Attack / Cancel commands.', 'docs/ui/command-bar.md'],
+  'src/ui/commandBar.ts': ['Settle / Defend / Attack / Cancel commands.', 'docs/ui/command-bar.md'],
   'src/ui/hud.ts': ['Tribe population and mana panel.', 'docs/ui/hud.md'],
   'src/ui/hudLogic.ts': ['Pure HUD helpers: bar fractions, mana ring.', 'docs/ui/hud.md'],
   'src/ui/minimap.ts': ['Minimap with camera footprint, click to navigate.', 'docs/ui/minimap.md'],

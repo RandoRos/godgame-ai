@@ -31,7 +31,7 @@ function bindings(): Binding[] {
     ...powerBarBindings(),
     B('Esc', 'Deselect power / disarm order', 'src/ui/inputLogic.ts', /e\.key === 'Escape'/, 'docs/ui/input-logic.md'),
     B('Q', 'Settle (clear banner)', cmd, /k === 'q'/, 'docs/ui/command-bar.md'),
-    B('E', 'Arm Gather, then click the map', cmd, /k === 'e'/, 'docs/ui/command-bar.md'),
+    B('E', 'Arm Defend, then click the map', cmd, /k === 'e'/, 'docs/ui/command-bar.md'),
     B('R', 'Arm Attack, then click the map', cmd, /k === 'r'/, 'docs/ui/command-bar.md'),
     B('X', 'Cancel order or selected power', cmd, /k === 'x'/, 'docs/ui/command-bar.md'),
     B('`', 'Toggle the debug panel', dbg, /e\.code === 'Backquote'/, 'docs/ui/debug-panel.md'),

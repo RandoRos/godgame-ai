@@ -30,7 +30,7 @@ export const LOAD_STAGES: readonly LoadStage[] = [
 export const LOAD_TIPS: readonly string[] = [
   'Press [[1]] to raise land and [[2]] to lower it. Followers only settle on flat ground.',
   'Divine powers: [[3]] Swamp, [[4]] Earthquake, [[5]] Flood. Each one costs mana.',
-  'Orders: [[Q]] settle, [[E]] gather at a banner, [[R]] attack, [[X]] cancel.',
+  'Orders: [[Q]] settle, [[E]] defend at a banner, [[R]] attack, [[X]] cancel.',
   'Press [[F2]] to open the visual settings and pick a quality preset.',
   'Press [[`]] to open the debug panel with speed, pause and step controls.',
   'Move the camera with [[W]][[A]][[S]][[D]], drag the right mouse button to turn it, scroll to zoom.',

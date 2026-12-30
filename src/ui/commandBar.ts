@@ -48,8 +48,9 @@ const CSS = `
 const SVG_SETTLE = `<svg viewBox="0 0 24 24" fill="none" stroke="#fff4d6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path d="M3 11.5 12 4l9 7.5"/><path d="M6 10.5V20h12v-9.5"/><path d="M10 20v-5h4v5"/>
 </svg>`;
-const SVG_GATHER = `<svg viewBox="0 0 24 24" fill="none" stroke="#e4f6ff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-<path d="M6 3v18"/><path d="M6 4h11l-2.5 4.5L17 13H6" fill="rgba(90,195,255,.35)"/>
+const SVG_DEFEND = `<svg viewBox="0 0 24 24" fill="none" stroke="#e4f6ff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M12 3 5 6v6c0 4.6 3 7.8 7 9.5 4-1.7 7-4.9 7-9.5V6l-7-3Z" fill="rgba(90,195,255,.32)"/>
+<path d="M12 7v9M8.5 11.5h7" stroke="#ffffff" stroke-width="1.6"/>
 </svg>`;
 const SVG_ATTACK = `<svg viewBox="0 0 24 24" fill="none" stroke="#ffe4dc" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path d="M5 19 19 5M14 5h5v5M5 5l6 6M13 13l6 6M5 10V5h5"/>
@@ -60,10 +61,10 @@ const SVG_CANCEL = `<svg viewBox="0 0 24 24" fill="none" stroke="#ffd8d0" stroke
 
 /**
  * Bottom-left RTS Tribe Command panel:
- * - Settle (Q): return to peaceful village building and clear active rally/attack banner.
- * - Gather (E): click map to drop a Gather Banner and muster/merge troops there.
- * - Attack (R): click map to drop an Attack Banner and send a war party to fight & capture houses.
- * - Cancel (X / Esc): cancel armed targeting or abort active Gather/Attack order.
+ * - Settle (Q): build villages (settlers still auto-engage nearby enemies) and clear active banner.
+ * - Defend (E): click map to drop a Defend Banner, muster/merge defenders, and intercept nearby attackers.
+ * - Attack (R): click map to drop an Attack Banner and launch a mass assault on an enemy settlement.
+ * - Cancel (X / Esc): cancel armed targeting or abort active Defend/Attack order.
  */
 export function createCommandBar(container: HTMLElement, opts: CommandBarOptions): CommandBar {
   acquireTheme();
@@ -119,20 +120,20 @@ export function createCommandBar(container: HTMLElement, opts: CommandBarOptions
   settleBtn.setAttribute('aria-label', 'Settle stance (Q)');
   settleBtn.addEventListener('click', () => { setOrderTarget(null); opts.onSettle(); });
   settleBtn.addEventListener('pointerenter', () => showTip(settleBtn,
-    `<b>Settle</b>Followers build and grow your villages peacefully. Clears any active rally or attack banner.<div class="gg-tip-meta"><span>Key <span class="gg-kbd">Q</span></span></div>`));
+    `<b>Settle</b>Followers build and grow villages, and automatically fight nearby enemies. Clears any active Defend or Attack banner.<div class="gg-tip-meta"><span>Key <span class="gg-kbd">Q</span></span></div>`));
 
-  const gatherBtn = mkBtn('Gather', 'E', SVG_GATHER, '#255f8a', '#0e283e');
-  gatherBtn.setAttribute('aria-label', 'Gather order: click land to rally (E)');
+  const gatherBtn = mkBtn('Defend', 'E', SVG_DEFEND, '#255f8a', '#0e283e');
+  gatherBtn.setAttribute('aria-label', 'Defend order: click land to rally and defend (E)');
   gatherBtn.addEventListener('click', () => setOrderTarget(armed === 'gather' ? null : 'gather'));
   gatherBtn.addEventListener('pointerenter', () => showTip(gatherBtn,
-    `<b>Gather &amp; Rally</b>Select, then click any land tile to rally followers and merge stronger squads there.<div class="gg-tip-meta"><span>Key <span class="gg-kbd">E</span></span><span>Click map to place</span></div>`));
+    `<b>Defend &amp; Rally</b>Select, then click land to rally defenders, merge stronger squads, and automatically counter-attack approaching enemies.<div class="gg-tip-meta"><span>Key <span class="gg-kbd">E</span></span><span>Click map to defend</span></div>`));
 
   const attackBtn = mkBtn('Attack', 'R', SVG_ATTACK, '#943228', '#3d100c');
   attackBtn.classList.add('gg-atk');
   attackBtn.setAttribute('aria-label', 'Attack order: click target on map (R)');
   attackBtn.addEventListener('click', () => setOrderTarget(armed === 'attack' ? null : 'attack'));
   attackBtn.addEventListener('pointerenter', () => showTip(attackBtn,
-    `<b>Attack Target</b>Select, then click the map to muster a war party and assault that area.<div class="gg-tip-meta"><span>Key <span class="gg-kbd">R</span></span><span>Click map to attack</span></div>`));
+    `<b>Mass Attack</b>Select, then click the map to muster your army and launch a full assault on an enemy settlement.<div class="gg-tip-meta"><span>Key <span class="gg-kbd">R</span></span><span>Click map to attack</span></div>`));
 
   const sep = document.createElement('div');
   sep.className = 'gg-cmd-sep';
@@ -148,7 +149,7 @@ export function createCommandBar(container: HTMLElement, opts: CommandBarOptions
     }
   });
   cancelBtn.addEventListener('pointerenter', () => showTip(cancelBtn,
-    `<b>Cancel</b>Cancel targeting or call off your active Gather/Attack order.<div class="gg-tip-meta"><span>Keys <span class="gg-kbd">X</span> / <span class="gg-kbd">Esc</span></span></div>`));
+    `<b>Cancel</b>Cancel targeting or call off your active Defend/Attack order.<div class="gg-tip-meta"><span>Keys <span class="gg-kbd">X</span> / <span class="gg-kbd">Esc</span></span></div>`));
 
   body.append(settleBtn, gatherBtn, attackBtn, sep, cancelBtn);
   container.append(root);
