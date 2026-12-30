@@ -88,9 +88,13 @@ export const PACING = {
   castleFree5x5: 25,
   /**
    * Build time in ticks to go from level L-1 to level L (index L). Houses climb one level at a time:
-   * tent->hut 45 s, hut->cottage 1.5 min, cottage->manor 3 min, manor->castle 4 min (9.25 min in total).
+   * tent->hut 45 s, hut->cottage 1.4 min, cottage->manor 2.5 min, manor->castle 3 min (~7.6 min in total).
    */
-  upgradeTicks: [0, 0, 450, 900, 1800, 2400] as const,
+  upgradeTicks: [0, 0, 450, 850, 1500, 1800] as const,
+  /** Ticks between friendly house consolidation checks (larger hubs absorb crowding houses in a flat 5x5, #54). */
+  houseMergePeriodTicks: 300,
+  /** Build progress bonus granted to a hub when it absorbs a smaller neighbouring house (#54). */
+  houseMergeBuildBonus: 100,
   /** Ticks a house keeps a level its land no longer supports before dropping one level. */
   downgradeTicks: 50,
   /** Population capacity per level: tent, hut, cottage, manor, castle. */
@@ -150,7 +154,7 @@ export const PACING = {
   /** Spare mana means at least this multiple of the power's cost. */
   aiManaSpareFactor: 1.4,
   /** From this tick on, the AI also flattens the 5x5 yard around its cottages (enables AI manors/castles). */
-  aiBigYardAfterTick: 6 * 600,
+  aiBigYardAfterTick: 8 * 600,
   /**
    * Grace period in ticks (8 min at 1x): the rival launches no attack wave before this tick unless the
    * player provoked it first (an attack order, capturing a rival house, or a power cast within

@@ -97,6 +97,11 @@ export function addHouseTile(ix: SimIndex, x: number, z: number): void {
   ix.stamped.push(t);
 }
 
+export function removeHouseTile(ix: SimIndex, x: number, z: number): void {
+  const t = tileIndex(ix, x, z);
+  if (t >= 0 && ix.houseCount[t]! > 0) ix.houseCount[t]!--;
+}
+
 /** Swamps are matched by exact tile coords (see people.ts swampAt), so non-integer ones are not indexed. */
 export function addSwampTile(ix: SimIndex, x: number, z: number): void {
   if (!Number.isInteger(x) || !Number.isInteger(z)) return;

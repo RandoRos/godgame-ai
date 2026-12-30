@@ -11,7 +11,7 @@ import {
 import { MAX_HOUSE_LEVEL, PACING } from './pacing';
 import {
   type SimIndex, addHouseTile, beginFlatPass, compactMarked, flatHeight, foughtMarks, hasHouse, hasSwamp, houseWithin, peekIndex,
-  removeMarks, removeSwampTile, setYards, syncIndex,
+  removeHouseTile, removeMarks, removeSwampTile, setYards, syncIndex,
 } from './spatial';
 import { isWaterTile } from './terrain';
 import type { House, Swamp, TribeId, TribeStance, Walker, WorldState } from './types';
@@ -957,6 +957,12 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     stepHouseRaids(world, ix, rng);
   }
 
+  // 2d. Populous-style friendly house consolidation (#54): on a flat 5x5 plateau, a Cottage/Manor hub
+  // absorbs crowding friendly houses inside its 5x5 yard so settlements naturally grow into Castles.
+  if (world.tick > 0 && world.tick % PACING.houseMergePeriodTicks === 0 && world.houses.length >= 2) {
+    stepHouseConsolidation(world, ix);
+  }
+
   // 3. Houses: upgrade/downgrade toward what the land supports, grow, release walkers when full.
   // Muster accounting. Under an Attack order a partial-wave tribe drafts against its wave budget (see
   // recruitRaiders); otherwise every walker out counts against musterMaxWalkers and musterShare.
@@ -999,7 +1005,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     } else if (supported < h.level) {
       if (++h.decay >= PACING.downgradeTicks) {
         const from = h.level;
-        h.level--; h.decay = 0; h.build = 0;
+        h.level--; h.decay = 0; h.build = Math.floor(h.build * 0.5);
         emitEvent(world, { kind: 'houseDowngraded', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, from, to: h.level });
       }
     } else h.decay = 0;
@@ -1186,6 +1192,111 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
     }
   }
   if (anyDead) compactMarked(walkers, dead);
+}
+
+/**
+ * Populous-style friendly house consolidation (#54):
+ * When a Cottage (L3) or Manor (L4) sits on a flat 5x5 plateau where the only barrier to reaching Manor/Castle
+ * is one or more crowding friendly houses inside its 5x5 yard, the dominant hub absorbs one crowding house,
+ * transfers its people into the hub (releasing overflow as a walker so zero people are lost), and frees the
+ * yard tile so the settlement naturally grows into a Castle.
+ */
+function stepHouseConsolidation(world: WorldState, ix: SimIndex): void {
+  const houses = world.houses;
+  const s = ix.size, gen = ix.flatGeneration;
+  const { flatGen, flatH, houseCount, swampCount } = ix;
+
+  // Count how many 5x5 tiles are flat at the hub's height when friendly houses inside the 5x5 are allowed to merge.
+  const potentialLevel = (hub: House, tx: number, tz: number): { level: number; blockers: House[] } => {
+    const h = flatHeight(world, ix, tx, tz);
+    if (Number.isNaN(h) || isRiverTile(world, tx, tz)) return { level: 0, blockers: [] };
+    const self = tz * s + tx;
+    let in3 = 0, in5 = 0;
+    const blockers: House[] = [];
+    for (let z = Math.max(0, tz - 2), z1 = Math.min(s - 1, tz + 2); z <= z1; z++) {
+      const near3z = z >= tz - 1 && z <= tz + 1;
+      for (let x = Math.max(0, tx - 2), x1 = Math.min(s - 1, tx + 2); x <= x1; x++) {
+        const t = z * s + x;
+        const fh = flatGen[t] === gen ? flatH[t]! : flatHeight(world, ix, x, z);
+        if (fh !== h) continue;
+        if (t !== self && (swampCount[t]! > 0 || isRiverTile(world, x, z))) continue;
+        if (t !== self && houseCount[t]! > 0) {
+          let friendlyOnly = true;
+          for (const o of houses) {
+            if (Math.floor(o.x) !== x || Math.floor(o.z) !== z) continue;
+            if (o.tribe !== hub.tribe) { friendlyOnly = false; break; }
+            blockers.push(o);
+          }
+          if (!friendlyOnly) continue;
+        }
+        in5++;
+        if (near3z && x >= tx - 1 && x <= tx + 1) in3++;
+      }
+    }
+    let level = 1;
+    if (in5 >= PACING.castleFree5x5) level = Math.min(5, MAX_HOUSE_LEVEL);
+    else if (in3 >= PACING.cottageFree3x3 && in5 >= PACING.manorFree5x5) level = Math.min(4, MAX_HOUSE_LEVEL);
+    else if (in3 >= PACING.cottageFree3x3) level = 3;
+    else if (in3 >= PACING.hutFree3x3) level = 2;
+    return { level, blockers };
+  };
+
+  const outranks = (a: House, b: House): boolean => {
+    if (a.level !== b.level) return a.level > b.level;
+    const pa = housePopulation(a), pb = housePopulation(b);
+    if (pa !== pb) return pa > pb;
+    const aa = state(a).age, ab = state(b).age;
+    if (aa !== ab) return aa > ab;
+    return a.id < b.id;
+  };
+
+  // Process hubs highest-level first (deterministic tie-break) so Manors/Cottages absorb smaller neighbours cleanly.
+  const order = houses.slice().sort((a, b) => (outranks(a, b) ? -1 : outranks(b, a) ? 1 : 0));
+  const absorbed = new Set<House>();
+
+  for (const hub of order) {
+    if (absorbed.has(hub)) continue;
+    if (hub.level < 3 || hub.level >= MAX_HOUSE_LEVEL) continue;
+    const hs = state(hub);
+    if (hs.age < PACING.houseMergePeriodTicks) continue;
+    const tx = Math.floor(hub.x), tz = Math.floor(hub.z);
+    const curSupported = levelFor(world, ix, tx, tz);
+    const pot = potentialLevel(hub, tx, tz);
+    if (pot.level <= curSupported || pot.level <= hub.level || pot.blockers.length === 0) continue;
+
+    // Pick the smallest (or lowest-ranked) absorbable friendly neighbour inside the 5x5 yard.
+    let victim: House | null = null;
+    for (const o of pot.blockers) {
+      if (absorbed.has(o) || !outranks(hub, o)) continue;
+      if (!victim || outranks(victim, o)) victim = o;
+    }
+    if (!victim) continue;
+
+    absorbed.add(victim);
+    const vs = state(victim);
+    const cap = houseCapacity(hub.level);
+    const transfer = Math.max(1, housePopulation(victim));
+    const room = Math.max(0, cap - hs.pop);
+    const intoHub = Math.min(room, transfer);
+    hs.pop += intoHub;
+    hs.age = Math.max(hs.age, vs.age);
+    hs.build += PACING.houseMergeBuildBonus;
+    const overflow = Math.floor(transfer - intoHub);
+    if (overflow > 0) {
+      const w = addWalker(world, hub.tribe, Math.floor(victim.x), Math.floor(victim.z), Math.min(MAX_STRENGTH, overflow));
+      emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
+    }
+    removeHouseTile(ix, victim.x, victim.z);
+    emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: victim.id, tribe: victim.tribe, x: victim.x, z: victim.z, level: victim.level });
+  }
+
+  if (absorbed.size > 0) {
+    let j = 0;
+    for (let i = 0; i < houses.length; i++) {
+      if (!absorbed.has(houses[i]!)) houses[j++] = houses[i]!;
+    }
+    houses.length = j;
+  }
 }
 
 export type { House };
