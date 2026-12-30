@@ -105,6 +105,52 @@ describe('housing tiers', () => {
     for (let i = 0; i < 3 * PACING.downgradeTicks; i++) stepPeople(w, rng);
     expect(w.houses[0]!.level).toBe(2); // hut land supports a hut
   });
+
+  it('a Cottage on a flat 5x5 plateau absorbs crowding friendly tents/huts and upgrades to Castle (#54)', () => {
+    const w = mkWorld(flat(16));
+    const hub = { id: 1, tribe: 0 as const, x: 8.5, z: 8.5, level: 3, pop: 5, build: 0, decay: 0, age: PACING.houseMergePeriodTicks };
+    const tentA = { id: 2, tribe: 0 as const, x: 6.5, z: 8.5, level: 1, pop: 2, build: 0, decay: 0, age: 0 };
+    const tentB = { id: 3, tribe: 0 as const, x: 10.5, z: 8.5, level: 1, pop: 3, build: 0, decay: 0, age: 0 };
+    w.houses.push(hub, tentA, tentB);
+    const rng = mulberry32(5);
+    const popBefore = housePopulation(hub) + housePopulation(tentA) + housePopulation(tentB);
+
+    // Run across 2 consolidation periods so both crowding tents merge into the hub.
+    for (let i = 0; i < PACING.houseMergePeriodTicks * 2 + 5; i++) tickWorld(w, rng);
+    expect(w.houses.includes(tentA)).toBe(false);
+    expect(w.houses.includes(tentB)).toBe(false);
+    expect(w.houses.includes(hub)).toBe(true);
+    const totalPeopleNow =
+      w.houses.reduce((s, h) => s + housePopulation(h), 0) +
+      w.walkers.reduce((s, k) => s + k.strength, 0);
+    expect(totalPeopleNow).toBeGreaterThanOrEqual(popBefore); // no people lost on consolidation
+
+    // With its 5x5 yard freed, the hub climbs to Manor and then Castle.
+    for (let i = 0; i < PACING.upgradeTicks[4]! + PACING.upgradeTicks[5]! + 200; i++) {
+      tickWorld(w, rng);
+      if (hub.level === MAX_HOUSE_LEVEL) break;
+    }
+    expect(hub.level).toBe(MAX_HOUSE_LEVEL);
+  });
+
+  it('two equal Cottages crowding one flat 5x5 plateau consolidate deterministically; enemy houses are never absorbed (#54)', () => {
+    const w = mkWorld(flat(16));
+    const c1 = { id: 1, tribe: 0 as const, x: 8.5, z: 8.5, level: 3, pop: 6, build: 0, decay: 0, age: PACING.houseMergePeriodTicks };
+    const c2 = { id: 2, tribe: 0 as const, x: 10.5, z: 8.5, level: 3, pop: 3, build: 0, decay: 0, age: PACING.houseMergePeriodTicks };
+    w.houses.push(c1, c2);
+    const rng = mulberry32(9);
+    for (let i = 0; i < PACING.houseMergePeriodTicks + 5; i++) tickWorld(w, rng);
+    expect(w.houses.includes(c1)).toBe(true);
+    expect(w.houses.includes(c2)).toBe(false);
+
+    // Hostile house inside the 5x5 yard is never absorbed by consolidation.
+    const w2 = mkWorld(flat(16));
+    const mine = { id: 1, tribe: 0 as const, x: 8.5, z: 8.5, level: 3, pop: 6, build: 0, decay: 0, age: PACING.houseMergePeriodTicks };
+    const enemy = { id: 2, tribe: 1 as const, x: 10.5, z: 8.5, level: 1, pop: 2, build: 0, decay: 0, age: 0 };
+    w2.houses.push(mine, enemy);
+    for (let i = 0; i < PACING.houseMergePeriodTicks + 5; i++) tickWorld(w2, rng);
+    expect(w2.houses.includes(enemy)).toBe(true);
+  });
 });
 
 describe('population', () => {
