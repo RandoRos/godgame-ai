@@ -102,7 +102,7 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(new THREE.Color(0.62, 0.7, 0.78), FOG_DENSITY);
-  scene.environmentIntensity = 0.55;
+  scene.environmentIntensity = DEFAULT_SETTINGS.environmentIntensity;
 
   // Physically based sky, PMREM environment (IBL) and fog colour.
   const env = createSkyEnvironment(renderer, scene);
@@ -371,7 +371,8 @@ export function createWorldView(container: HTMLElement): WorldView {
   /** The post pipeline is only needed for screen-space effects or the grade; otherwise render direct. */
   const needsPost = (): boolean =>
     settings.ao || settings.contactShadows || settings.bloom || (settings.clouds && settings.cloudShadows)
-    || settings.godRays || settings.antialias || Math.abs(settings.saturation - 1) > 1e-3;
+    || settings.godRays || settings.antialias || Math.abs(settings.saturation - 1) > 1e-3
+    || settings.vignette > 1e-3 || settings.shadowTint > 1e-3 || settings.highlightTint > 1e-3;
   function getPost(): PostPipeline {
     if (post) return post;
     post = createPostPipeline(renderer, scene, camera, clouds.uniforms); // [landscape] cloud shadows match the cloud layer
@@ -595,6 +596,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     }
     if (changed('fogDensity')) (scene.fog as THREE.FogExp2).density = FOG_DENSITY * s.fogDensity;
     if (changed('exposure')) renderer.toneMappingExposure = s.exposure;
+    if (changed('environmentIntensity')) scene.environmentIntensity = s.environmentIntensity;
     if (changed('sunAzimuth') || changed('sunElevation')) setSunAngles(s.sunAzimuth, Math.min(1.5, Math.max(0.05, s.sunElevation)));
     if (OCEAN_KEYS.some(changed)) applyOceanSettings(s);
   }
@@ -715,6 +717,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   sun.castShadow = settings.shadows;
   rig.setShadowMapSize(settings.shadowMapSize);
   renderer.toneMappingExposure = settings.exposure;
+  scene.environmentIntensity = settings.environmentIntensity;
   (scene.fog as THREE.FogExp2).density = FOG_DENSITY * settings.fogDensity;
   vegetation.setDensity(settings.vegetationDensity);
   vegetation.setGrass(settings.grass);

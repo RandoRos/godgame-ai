@@ -33,14 +33,23 @@ import { SCENE_NORMAL, sceneNormalNode } from './sceneNormals';
 export interface PostSettings {
   ao: boolean;
   aoIntensity: number;
+  aoRadius: number;
+  aoSamples: number;
   contactShadows: boolean;
   bloom: boolean;
   bloomStrength: number;
+  bloomThreshold: number;
+  bloomRadius: number;
   godRays: boolean;
+  godRayStrength: number;
   clouds: boolean;
   cloudShadows: boolean;
+  cloudShadowDarkness: number;
   antialias: boolean;
   saturation: number;
+  shadowTint: number;
+  highlightTint: number;
+  vignette: number;
 }
 
 export interface PostPipeline {
@@ -58,6 +67,12 @@ export interface PostPipeline {
 const BLOOM_STRENGTH = 0.18;
 /** GTAO falloff scale; >1 widens and deepens occlusion. Tuned for AO on indirect light only. */
 const AO_SCALE = 2.0;
+/** Colour-grade tints at `shadowTint` / `highlightTint` = 1. The settings scale their distance from white. */
+const SHADOW_TINT = new THREE.Vector3(0.93, 0.98, 1.08);
+const HIGH_TINT = new THREE.Vector3(1.06, 1.0, 0.9);
+/** God-ray strength at full sun elevation and facing, before `godRayStrength`. */
+const GOD_RAYS = 0.28;
+const ONE = new THREE.Vector3(1, 1, 1);
 
 const gHash = Fn(([x]: [Node<'float'>]) => fract(sin(x.mul(127.1)).mul(43758.5453)));
 const gNoise = Fn(([x]: [Node<'float'>]) => {
@@ -121,8 +136,8 @@ export function createPostPipeline(
   const uSunDir = uniform(new THREE.Vector3(0, 1, 0));
   const uSunView = uniform(new THREE.Vector3(0, 1, 0));
 
-  const uShadowTint = uniform(new THREE.Vector3(0.93, 0.98, 1.08));
-  const uHighTint = uniform(new THREE.Vector3(1.06, 1.0, 0.9));
+  const uShadowTint = uniform(SHADOW_TINT.clone());
+  const uHighTint = uniform(HIGH_TINT.clone());
   const uSaturation = uniform(1.1);
   const uVignette = uniform(0.22);
   const uAspect = uniform(16 / 9);
@@ -223,6 +238,9 @@ export function createPostPipeline(
   let aoOn = true;
   let bloomOn = true;
   let bloomStrength = BLOOM_STRENGTH;
+  let bloomThreshold = 1.1;
+  let bloomRadius = 0.55;
+  let godRayGain = 1;
   let antialiasOn = true;
   let godRaysOn = true;
   let cloudShadowsOn = true;
@@ -250,7 +268,7 @@ export function createPostPipeline(
       bloomPass = null;
     }
     if (bloomOn) {
-      bloomPass = bloom(litColor, bloomStrength, 0.55, 1.1);
+      bloomPass = bloom(litColor, bloomStrength, bloomRadius, bloomThreshold);
       bloomPass.setResolutionScale(0.25);
       combined = litColor.add(bloomPass) as Node<'vec4'>;
     }
@@ -272,14 +290,27 @@ export function createPostPipeline(
       // AO only touches indirect light now, so it can run at full strength; intensity > 1 deepens it via scale.
       uAoStrength.value = Math.min(1, Math.max(0, st.aoIntensity));
       aoPass.scale.value = AO_SCALE * Math.max(0.25, st.aoIntensity);
+      aoPass.radius.value = st.aoRadius;
+      aoPass.samples.value = st.aoSamples;
       cloudShadowsOn = st.clouds && st.cloudShadows;
+      if (cloudUniforms) uCloudDark.value = st.cloudShadowDarkness;
       bloomStrength = BLOOM_STRENGTH * (st.bloomStrength / 0.35);
       bloomOn = st.bloom && st.bloomStrength > 0;
+      bloomThreshold = st.bloomThreshold;
+      bloomRadius = st.bloomRadius;
       godRaysOn = st.godRays;
+      godRayGain = st.godRayStrength;
       antialiasOn = st.antialias;
       uSaturation.value = st.saturation;
+      uShadowTint.value.copy(ONE).lerp(SHADOW_TINT, st.shadowTint);
+      uHighTint.value.copy(ONE).lerp(HIGH_TINT, st.highlightTint);
+      uVignette.value = st.vignette;
       rebuildGraph();
-      if (bloomPass) bloomPass.strength.value = bloomStrength;
+      if (bloomPass) {
+        bloomPass.strength.value = bloomStrength;
+        bloomPass.threshold.value = bloomThreshold;
+        bloomPass.radius.value = bloomRadius;
+      }
     },
     setClouds(sunDir, timeSec, on) {
       sunDirNorm.copy(sunDir).normalize();
@@ -298,7 +329,7 @@ export function createPostPipeline(
           const sv = Math.max(-0.4, Math.min(1.5, 0.5 - sunWorld.y * 0.5));
           uSunUv.value.set(su, sv);
           const elev = Math.min(1, Math.max(0, (sunDirNorm.y - 0.08) / 0.38));
-          uRays.value = 0.28 * elev * facing;
+          uRays.value = GOD_RAYS * godRayGain * elev * facing;
         } else {
           uRays.value = 0;
         }

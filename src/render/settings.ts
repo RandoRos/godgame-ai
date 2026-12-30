@@ -13,13 +13,24 @@ export interface RenderSettings {
   /** Half-resolution Ground-Truth Ambient Occlusion (GTAO). */
   ao: boolean;
   aoIntensity: number; // 0..2
+  /** GTAO world-space radius. 0.5..4. */
+  aoRadius: number;
+  /** GTAO samples per pixel (8 / 12 / 16). More is smoother and slower. */
+  aoSamples: 8 | 12 | 16;
   /** Short screen-space contact shadow raymarch along the sun (grounds villagers, fences, grass). */
   contactShadows: boolean;
   bloom: boolean;
   bloomStrength: number; // 0..1.5
+  /** HDR luminance above which pixels bloom. 0..3. */
+  bloomThreshold: number;
+  /** Bloom spread. 0..1. */
+  bloomRadius: number;
   godRays: boolean;
+  godRayStrength: number; // 0..2, 1 = default
   clouds: boolean;
   cloudShadows: boolean;
+  /** How much a cloud darkens the ground under it. 0..1. */
+  cloudShadowDarkness: number;
   /** Temporal Reprojection Anti-Aliasing (TRAA). */
   antialias: boolean;
   /** Planar reflections on the sea. */
@@ -35,6 +46,13 @@ export interface RenderSettings {
   fogDensity: number; // 0..2, 1 = default
   exposure: number; // 0.5..2
   saturation: number; // 0..2
+  /** Image-based sky light on every PBR material (`scene.environmentIntensity`). 0..1.5. */
+  environmentIntensity: number;
+  /** Cool tint in the darks: 0 = neutral, 1 = default, 2 = double. */
+  shadowTint: number;
+  /** Warm tint in the highlights: 0 = neutral, 1 = default, 2 = double. */
+  highlightTint: number;
+  vignette: number; // 0..0.6
   sunAzimuth: number; // radians
   sunElevation: number; // radians, 0.05..1.5
 }
@@ -42,11 +60,13 @@ export interface RenderSettings {
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 const BASE: RenderSettings = {
-  renderScale: 1, shadows: true, shadowMapSize: 4096, ao: true, aoIntensity: 1, contactShadows: true,
-  bloom: true, bloomStrength: 0.35, godRays: true, clouds: true, cloudShadows: true,
+  renderScale: 1, shadows: true, shadowMapSize: 4096, ao: true, aoIntensity: 1, aoRadius: 2, aoSamples: 12,
+  contactShadows: true, bloom: true, bloomStrength: 0.35, bloomThreshold: 1.1, bloomRadius: 0.55,
+  godRays: true, godRayStrength: 1, clouds: true, cloudShadows: true, cloudShadowDarkness: 0.45,
   antialias: true, reflections: true, reflectionScale: 0.5, waveHeight: 1,
   waveChoppiness: 1, waterClarity: 0.7, foam: 1, vegetationDensity: 1, grass: true,
-  props: true, fogDensity: 1, exposure: 1.0, saturation: 1.1, sunAzimuth: 2.0, sunElevation: 0.66,
+  props: true, fogDensity: 1, exposure: 1.0, saturation: 1.1,
+  environmentIntensity: 0.55, shadowTint: 1, highlightTint: 1, vignette: 0.22, sunAzimuth: 2.0, sunElevation: 0.66,
 };
 
 export const PRESETS: Record<QualityPreset, RenderSettings> = {
