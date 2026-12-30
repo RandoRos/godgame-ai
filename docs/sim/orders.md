@@ -136,3 +136,5 @@ away, else Manhattan) and `−0.55 × pull` to one that moves away. A pull of �
 Tests: `tests/aiPacing.test.ts` "local auto-engage & defend stance (#48)": settlers engage nearby rival walkers, settlers damage
 an adjacent enemy house but need a siege to capture, Defend squads intercept within the leash, Recall pulls distant walkers home,
 Expand sends pioneers while home keeps growing.
+`tests/settlerCombat.test.ts` covers settler engage, village alarms, raids inside enemy territory and provocation;
+`tests/expand.test.ts` covers the pioneer cap, giving up on a banner across the sea, and defenders not waiting at the shore.
