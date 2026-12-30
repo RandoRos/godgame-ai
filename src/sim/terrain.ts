@@ -113,10 +113,14 @@ const ovStack: number[] = [];
  * Vertex indices (row-major, `z * (size + 1) + x`) that `raiseTile` (dir 1) or `lowerTile` (dir -1) on tile (tx, tz)
  * would change, including corners moved by the step-rule propagation. The terrain is not modified: the edit is
  * simulated on an overlay with the same corner choice and propagation as `createTerrain`'s raise/lower.
- * Each index appears once; `out` is cleared and returned. Non-integer or off-grid tiles change nothing.
+ * Each index appears once; `out` is cleared and returned. When `outHeights` is given, it is cleared and filled
+ * with the simulated post-edit height for each corresponding vertex in `out`. Non-integer or off-grid tiles change nothing.
  */
-export function tileEditFootprint(t: Terrain, tx: number, tz: number, dir: 1 | -1, out: number[] = []): number[] {
+export function tileEditFootprint(
+  t: Terrain, tx: number, tz: number, dir: 1 | -1, out: number[] = [], outHeights?: number[],
+): number[] {
   out.length = 0;
+  if (outHeights) outHeights.length = 0;
   if (!Number.isInteger(tx) || !Number.isInteger(tz) || tx < 0 || tz < 0 || tx >= t.size || tz >= t.size) return out;
   const n = t.size + 1;
   const verts = n * n;
@@ -162,8 +166,16 @@ export function tileEditFootprint(t: Terrain, tx: number, tz: number, dir: 1 | -
   if (c3 === pick && get(i + n + 1) === c3) editVertex(tx + 1, tz + 1);
   // A vertex pushed away and back again ends unchanged; drop it so the footprint lists only real changes.
   let k = 0;
-  for (const v of out) if (ovH[v] !== src[v]) out[k++] = v;
+  for (const v of out) {
+    const nh = ovH[v]!;
+    if (nh !== src[v]) {
+      out[k] = v;
+      if (outHeights) outHeights[k] = nh;
+      k++;
+    }
+  }
   out.length = k;
+  if (outHeights) outHeights.length = k;
   return out;
 }
 

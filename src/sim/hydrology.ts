@@ -236,6 +236,9 @@ interface HydroScratch {
   channel: Uint8Array;
   bankOf: Int32Array;
   moistureScratch: Float32Array;
+  trialFlow: Float32Array;
+  trialFlowDir: Int8Array;
+  trialSurface: Float32Array;
   heap: TileHeap;
 }
 
@@ -255,6 +258,9 @@ function getHydroScratch(tiles: number): HydroScratch {
     channel: new Uint8Array(tiles),
     bankOf: new Int32Array(tiles),
     moistureScratch: new Float32Array(tiles),
+    trialFlow: new Float32Array(tiles),
+    trialFlowDir: new Int8Array(tiles),
+    trialSurface: new Float32Array(tiles),
     heap: new TileHeap(tiles),
   };
   return cachedScratch;
@@ -276,11 +282,16 @@ function getHydroScratch(tiles: number): HydroScratch {
  * Surfaces: channel tiles = their filled height (= ground), lakes = spill level, banks = their channel's surface.
  * Following flowDir, the surface never rises.
  */
-function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array, ws: HydroScratch): void {
-  const terrain = world.terrain;
+function routeWater(
+  terrain: Terrain,
+  springs: readonly Spring[],
+  flow: Float32Array,
+  flowDir: Int8Array,
+  surface: Float32Array,
+  ws: HydroScratch,
+): void {
   const size = terrain.size;
   const tiles = size * size;
-  const { flow, flowDir } = eco;
 
   const { elev, outlet, filled, recv, closed, pit, lakeOf, channel, bankOf, heap } = ws;
   for (let z = 0; z < size; z++) {
@@ -418,7 +429,7 @@ function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array,
   };
 
   // 2. Trace springs.
-  for (const sp of eco.springs) {
+  for (const sp of springs) {
     if (!Number.isInteger(sp.x) || !Number.isInteger(sp.z) || sp.x < 0 || sp.z < 0 || sp.x >= size || sp.z >= size) continue;
     const q = sp.discharge !== undefined && Number.isFinite(sp.discharge) && sp.discharge > 0 ? sp.discharge : 1;
     let c = sp.z * size + sp.x;
@@ -480,6 +491,49 @@ function routeWater(world: WorldState, eco: WorldEcology, surface: Float32Array,
   }
 }
 
+const trialSavedH: number[] = [];
+
+/**
+ * Run a trial water-routing pass (`routeWater`) after temporarily applying vertex height overrides
+ * (`verts[k] -> newHeights[k]`) without mutating `world.terrain.heights` permanently or touching
+ * `world.ecology` (no moisture diffusion, bridge validation or events). Returns true if any currently
+ * dry tile index in `protectedTiles` (`tz * size + tx`) would receive freshwater (`flow > 0`).
+ * Used by the rival AI to reject terrain edits that reroute rivers onto its own houses at any distance (#86).
+ */
+export function wouldFloodTiles(
+  world: WorldState,
+  verts: readonly number[],
+  newHeights: readonly number[],
+  protectedTiles: readonly number[],
+): boolean {
+  const eco = world.ecology;
+  if (!eco || eco.springs.length === 0 || protectedTiles.length === 0) return false;
+  const terrain = world.terrain;
+  const tiles = terrain.size * terrain.size;
+  const ws = getHydroScratch(tiles);
+  const heights = terrain.heights;
+  const len = Math.min(verts.length, newHeights.length);
+  trialSavedH.length = len;
+  for (let i = 0; i < len; i++) {
+    const v = verts[i]!;
+    trialSavedH[i] = heights[v]!;
+    heights[v] = newHeights[i]!;
+  }
+  try {
+    ws.trialFlow.fill(0);
+    ws.trialFlowDir.fill(-1);
+    ws.trialSurface.fill(Number.NaN);
+    routeWater(terrain, eco.springs, ws.trialFlow, ws.trialFlowDir, ws.trialSurface, ws);
+    for (let i = 0; i < protectedTiles.length; i++) {
+      const ti = protectedTiles[i]!;
+      if (ti >= 0 && ti < tiles && ws.trialFlow[ti]! > 0 && !(eco.flow[ti]! > 0)) return true;
+    }
+    return false;
+  } finally {
+    for (let i = len - 1; i >= 0; i--) heights[verts[i]!] = trialSavedH[i]!;
+  }
+}
+
 /**
  * Recompute rivers, lakes, `waterSurface` and soil moisture/fertility from `world.ecology.springs` (see `routeWater`).
  * Pure & deterministic. Called on world creation and once per tick at most after terrain-changing actions.
@@ -498,7 +552,7 @@ export function recomputeHydrology(world: WorldState, emit = false): void {
   flowDir.fill(-1);
   surface.fill(Number.NaN);
   const ws = getHydroScratch(tiles);
-  if (eco.springs.length > 0) routeWater(world, eco, surface, ws);
+  if (eco.springs.length > 0) routeWater(terrain, eco.springs, flow, flowDir, surface, ws);
   validateBridges(world);
 
   // Base soil moisture from rivers, swamps, coast proximity, and elevation.
