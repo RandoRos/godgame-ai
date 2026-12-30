@@ -4,7 +4,7 @@ import { createInputController, type PointerLike, type RepeatTimers } from '../s
 import {
   actionFor, canAfford, decideInputMode, matchHotkey, toggleSelection, toggleTerrainMode, type TerrainMode,
 } from '../src/ui/inputLogic';
-import { formatSimCountdown, inspectTile } from '../src/ui/inspectLogic';
+import { formatSimCountdown, inspectTile, walkerStrengthLabel } from '../src/ui/inspectLogic';
 import { createWorld, mulberry32, tickWorld } from '../src/sim';
 import { flat } from './helpers/fakeTerrain';
 import { worldToCell, type PickResult, type ScreenPos } from '../src/ui/picking';
@@ -223,6 +223,25 @@ describe('inspectTile hover info (#35)', () => {
     w.walkers = [{ id: 9, tribe: 0, x: 2.5, z: 2.5, strength: 3 }];
     const wk = inspectTile(w, 2, 2);
     expect(wk?.kind).toBe('walker');
-    if (wk?.kind === 'walker') expect(wk.strength).toBe(3);
+    if (wk?.kind === 'walker') {
+      expect(wk.strength).toBe(3);
+      expect(wk.veteran).toBe(0);
+      expect(walkerStrengthLabel(wk)).toBe('Str 3');
+    }
+  });
+
+  it('walker card picks the strongest fighter and shows its veteran bonus (#58)', () => {
+    const w = createWorld(flat(16), 1);
+    const plain = { id: 1, tribe: 0 as const, x: 2.5, z: 2.5, strength: 4 };
+    const veteran = Object.assign({ id: 2, tribe: 0 as const, x: 2.5, z: 2.5, strength: 3 }, { veteran: 2 }); // fights as 5
+    w.walkers = [plain, veteran];
+    const wk = inspectTile(w, 2, 2);
+    expect(wk?.kind).toBe('walker');
+    if (wk?.kind === 'walker') {
+      expect(wk.walker).toBe(veteran);
+      expect(wk.strength).toBe(3);
+      expect(wk.veteran).toBe(2);
+      expect(walkerStrengthLabel(wk)).toBe('Str 3 (+2)');
+    }
   });
 });
