@@ -1,5 +1,5 @@
 // Rival AI: simple, deterministic. Queues actions only; they apply at the start of the next tick.
-import { isEnemyTerritory, queueAction, SCULPT_COST } from './actions';
+import { editTouchesEnemyTerritory, isEnemyTerritory, queueAction, SCULPT_COST } from './actions';
 import { aiMemory, isProvoked } from './aiState';
 import { PACING } from './pacing';
 import { isRaider, tribePopulation } from './people';
@@ -212,7 +212,8 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
       let touchesHouse = false;
       for (let k = 0; k < 4 && !touchesHouse; k++)
         if (c[k] === moved && houseCorner(x + (k & 1), z + (k >> 1))) touchesHouse = true;
-      if (touchesHouse || isEnemyTerritory(world, tribe, x, z)) continue;
+      // #57: the same territory rule as player edits, including corners moved by propagation.
+      if (touchesHouse || isEnemyTerritory(world, tribe, x, z) || editTouchesEnemyTerritory(world, tribe, x, z, kind)) continue;
       edits.push({ kind, x, z, dev: Math.abs(moved - target) });
     }
   edits.sort((a, b) => b.dev - a.dev); // stable
