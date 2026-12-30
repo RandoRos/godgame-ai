@@ -39,7 +39,7 @@ function rows(fertility: number, timber: number, housed: number): { group: strin
     { group: 'Houses (build)', items: houses },
     { group: 'Houses (growth)', items: growth },
     { group: 'Houses (veterans, consolidation)', items: [
-      { what: '+1 veteran strength', ticks: P.houseVeteranTicks, note: `cap per tier: ${P.houseMaxBonus.slice(1).join(', ')}` },
+      { what: '+1 veteran combat strength', ticks: P.houseVeteranTicks, note: `cap per tier: ${P.houseMaxBonus.slice(1).join(', ')}` },
       { what: 'Consolidation check', ticks: P.houseMergePeriodTicks },
     ] },
     { group: 'Mana', items: mana },
@@ -48,6 +48,8 @@ function rows(fertility: number, timber: number, housed: number): { group: strin
       { what: 'Raid round', ticks: P.raidPeriodTicks },
       { what: 'Muster a fighter (per house)', ticks: P.musterPeriodTicks },
       { what: 'Recall window', ticks: P.recallDurationTicks },
+      { what: 'Village alarm after the last enemy hit', ticks: P.alarmTicks },
+      { what: 'Recapture cooldown after a capture', ticks: P.recaptureCooldownTicks },
     ] },
     { group: 'Rival AI', items: [
       { what: 'AI decision step', ticks: P.aiPeriod },
