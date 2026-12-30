@@ -30,6 +30,7 @@ There is also an interactive page, [`docs.html`](../docs.html), that imports the
      [perf harness and preview](render/perf-harness.md), [settings and presets](render/settings.md).
      Summary page: [architecture/rendering.md](architecture/rendering.md).
      Migration history: [architecture/webgpu-migration.md](architecture/webgpu-migration.md).
+     Target look and technology: [render/graphics-spec.md](render/graphics-spec.md).
    - UI: [camera](ui/camera.md), [picking](ui/picking.md), [brush and feedback](ui/brush.md),
      [input logic](ui/input-logic.md), [power bar](ui/power-bar.md), [command bar](ui/command-bar.md),
      [HUD](ui/hud.md), [minimap](ui/minimap.md), [alerts](ui/alerts.md), [game over](ui/game-over.md),
