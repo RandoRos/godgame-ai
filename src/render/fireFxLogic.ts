@@ -79,32 +79,32 @@ export function stageTargets(stage: number, p: number, out: FireLevels): FireLev
   const q = clamp01(p);
   for (const k of LEVEL_KEYS) out[k] = 0;
   if (stage === 1) {
-    out.ignite = 0.35 + 0.65 * q;
-    out.smoke = 0.25 + 0.35 * q;
-    out.dark = 0.15 + 0.25 * q;
-    out.spark = 0.12 + 0.2 * q;
-    out.glow = 0.15 + 0.25 * q;
-    out.scorch = 0.2 + 0.3 * q;
-    out.ember = 0.1;
+    out.ignite = 0.42 + 0.58 * q;
+    out.smoke = 0.38 + 0.32 * q;
+    out.dark = 0.18 + 0.22 * q;
+    out.spark = 0.18 + 0.24 * q;
+    out.glow = 0.22 + 0.28 * q;
+    out.scorch = 0.22 + 0.3 * q;
+    out.ember = 0.15;
   } else if (stage === 2) {
     out.engulf = q < 0.08 ? 0.65 + 0.35 * (q / 0.08) : q > 0.8 ? 1 - 0.35 * ((q - 0.8) / 0.2) : 1;
     out.smoke = 1;
     out.dark = 1;
     out.spark = q > 0.8 ? 1 - 0.4 * ((q - 0.8) / 0.2) : 1;
-    out.ash = 0.8;
+    out.ash = 0.9;
     out.glow = 1;
     out.scorch = 0.6 + 0.4 * q;
-    out.ember = 0.6 + 0.4 * q;
+    out.ember = 0.65 + 0.35 * q;
   } else if (stage === 3) {
     const k = Math.pow(1 - q, 1.3);
     out.ruin = Math.pow(1 - q, 0.8);
-    out.smoke = 0.18 + 0.5 * k;
-    out.dark = 0.35;
-    out.spark = 0.3 * k;
-    out.ash = 0.35 * k;
-    out.glow = 0.4 * k;
+    out.smoke = 0.28 + 0.52 * k;
+    out.dark = 0.28;
+    out.spark = 0.35 * k;
+    out.ash = 0.45 * k;
+    out.glow = 0.45 * k;
     out.scorch = 1 - 0.4 * clamp01((q - 0.7) / 0.3);
-    out.ember = 0.15 + 0.85 * k;
+    out.ember = 0.2 + 0.8 * k;
   }
   return out;
 }

@@ -35,7 +35,7 @@ and `spawnRing(x, y, z, r0, r1, life, colour)` in the `onEvents` switch.
 Burning houses, ruins and forest fires (#77). Art targets: [`reference-fire-vfx.jpg`](../art/reference-fire-vfx.jpg)
 (layered emitters, flipbook, heat ramp), plus [`reference-fire.jpg`](../art/reference-fire.jpg) and
 [`reference-fire-sequence.jpg`](../art/reference-fire-sequence.jpg) for the stages. Unlike the event effects above, the
-fire layer is drawn from `world.fires` every frame: [`createFireLayer`](../../src/render/fireFx.ts#L295)`(scene)` returns a
+fire layer is drawn from `world.fires` every frame: [`createFireLayer`](../../src/render/fireFx.ts#L309)`(scene)` returns a
 [`FireLayer`](../../src/render/fireFx.ts#L44) with `update(fires, dt, ground, camera, tiers?)`, `sounds()`, `stats()` and
 `dispose()`. `worldView.ts` calls `update` every frame on both update paths and exposes `sounds()` as
 `view.fireSounds()` for the [fire crackle](../ui/audio.md). Pure helpers (flipbook maths, stage targets, smoothing, LOD,

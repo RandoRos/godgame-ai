@@ -76,30 +76,30 @@ const WIND_X = 0.24, WIND_Z = 0.09;
  */
 type Slot = readonly [FlameGroup, number, number, 0 | 1 | 2, number, number, number, number, number, number, number, 0 | 1];
 const SLOTS: readonly Slot[] = [
-  // Ignition: tongues licking up from one roof corner, then a small blaze there.
-  [1, 0.62, 0.42, 2, 0.78, 0.46, -0.04, 1, 0, 0, 0, 1],
-  [1, 0.36, 0.56, 2, 0.86, 0.34, -0.08, 1, 0, 0, 0.3, 0],
-  [1, 0.75, 0.15, 2, 0.7, 0.3, -0.1, 1, 0, 0, 0.5, 0],
-  [0, 0.55, 0.45, 2, 0.72, 0.62, -0.02, 1, 0, 0, 0.7, 1],
-  // Engulfed: the video blaze over the body, two flanking blazes, then tongues all round and at the doors.
-  [0, 0, 0, 1, 1, 1.0, 0.04, 0, 1, 0, 0, 1],
-  [0, -0.55, 0.18, 1, 0.9, 0.74, -0.02, 0, 1, 0, 0.1, 1],
-  [0, 0.58, -0.14, 1, 0.92, 0.78, 0, 0, 1, 0, 0.1, 0],
-  [1, 0.25, 0.1, 2, 0.95, 0.6, -0.02, 0, 1, 0, 0.15, 1],
-  [1, -0.35, -0.15, 2, 0.9, 0.52, -0.05, 0, 1, 0, 0.2, 0],
-  [1, 0.55, 0.3, 2, 0.85, 0.48, -0.06, 0, 1, 0, 0.25, 0],
-  [1, 0.85, 0.5, 1, 0.6, 0.5, -0.06, 0, 1, 0, 0.2, 0],
-  [1, -0.8, -0.55, 1, 0.55, 0.48, -0.08, 0, 1, 0, 0.2, 0],
-  [1, 0.2, 0.85, 1, 0.75, 0.58, -0.04, 0, 1, 0, 0.15, 1],
-  [1, -0.3, -0.85, 1, 0.8, 0.55, -0.06, 0, 1, 0, 0.25, 0],
-  [1, 0.7, -0.75, 0, 0, 0.3, -0.12, 0, 1, 0, 0.3, 0],
-  [1, -0.75, 0.7, 0, 0, 0.28, -0.12, 0, 1, 0, 0.3, 0],
-  // Ruin: low ember flickers among the wall stubs.
-  [1, 0.3, -0.2, 1, 0.5, 0.26, -0.16, 0, 0, 1, 0, 1],
-  [1, -0.35, 0.3, 1, 0.4, 0.22, -0.18, 0, 0, 1, 0.15, 0],
-  [1, 0.05, 0.42, 1, 0.3, 0.2, -0.2, 0, 0, 1, 0.3, 0],
-  [1, -0.1, -0.45, 0, 0, 0.24, -0.16, 0, 0, 1, 0.45, 0],
-  [1, 0.6, 0.55, 0, 0, 0.16, -0.22, 0, 0, 1, 0.55, 0],
+  // Ignition: vivid licking tongues climbing from one roof corner, building into a small blaze.
+  [1, 0.60, 0.40, 2, 0.74, 0.56, 0.08, 1, 0, 0, 0, 1],
+  [1, 0.34, 0.54, 2, 0.82, 0.44, 0.04, 1, 0, 0, 0.22, 0],
+  [1, 0.74, 0.16, 2, 0.68, 0.38, 0.02, 1, 0, 0, 0.42, 0],
+  [0, 0.54, 0.44, 2, 0.68, 0.70, 0.04, 1, 0, 0, 0.62, 1],
+  // Engulfed: sculpted central video blaze + staggered flanking blazes + crisp licking tongues around eaves & walls.
+  [0, 0, 0, 1, 0.96, 1.0, 0.05, 0, 1, 0, 0, 1],
+  [0, -0.56, 0.20, 1, 0.88, 0.68, -0.02, 0, 1, 0, 0.1, 1],
+  [0, 0.58, -0.16, 1, 0.90, 0.72, 0.0, 0, 1, 0, 0.1, 0],
+  [1, 0.22, 0.08, 2, 0.92, 0.72, 0.06, 0, 1, 0, 0.12, 1],
+  [1, -0.36, -0.14, 2, 0.88, 0.64, 0.02, 0, 1, 0, 0.18, 0],
+  [1, 0.56, 0.32, 2, 0.82, 0.58, 0.01, 0, 1, 0, 0.22, 0],
+  [1, 0.86, 0.48, 1, 0.58, 0.58, 0.0, 0, 1, 0, 0.18, 0],
+  [1, -0.82, -0.52, 1, 0.54, 0.56, -0.02, 0, 1, 0, 0.18, 0],
+  [1, 0.18, 0.86, 1, 0.72, 0.64, 0.02, 0, 1, 0, 0.15, 1],
+  [1, -0.32, -0.84, 1, 0.76, 0.60, 0.0, 0, 1, 0, 0.22, 0],
+  [1, 0.70, -0.74, 0, 0, 0.38, -0.04, 0, 1, 0, 0.28, 0],
+  [1, -0.74, 0.70, 0, 0, 0.36, -0.04, 0, 1, 0, 0.28, 0],
+  // Ruin: bright low ember licks flickering among the charred wall stubs.
+  [1, 0.28, -0.18, 1, 0.45, 0.32, -0.05, 0, 0, 1, 0, 1],
+  [1, -0.34, 0.28, 1, 0.38, 0.28, -0.07, 0, 0, 1, 0.15, 0],
+  [1, 0.06, 0.40, 1, 0.28, 0.24, -0.09, 0, 0, 1, 0.3, 0],
+  [1, -0.12, -0.44, 0, 0, 0.28, -0.06, 0, 0, 1, 0.45, 0],
+  [1, 0.56, 0.50, 0, 0, 0.20, -0.10, 0, 0, 1, 0.55, 0],
 ];
 
 interface FireState {
@@ -185,14 +185,20 @@ function flameMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
     return vec2(col.add(u.x).div(FLIPBOOK.cols), row.add(float(1).sub(u.y)).div(FLIPBOOK.rows));
   };
   const s = mix(texture(tex, cell(fi.mod(frames))), texture(tex, cell(fi.add(1).mod(frames))), blend);
-  // The video blaze is mostly blown-out white; a steeper curve puts more of its body into yellow-orange.
-  const heat = clamp(pow(s.r, mix(float(2.6), float(1.35), g)).add(a.z), 0.0, 1.0);
-  const red = vec3(0.42, 0.03, 0.0), orange = vec3(1.0, 0.26, 0.006), amber = vec3(1.0, 0.5, 0.04), core = vec3(1.0, 0.74, 0.32);
-  let c = mix(red, orange, smoothstep(0.04, 0.38, heat));
-  c = mix(c, amber, smoothstep(0.42, 0.75, heat));
-  c = mix(c, core, smoothstep(0.88, 1.0, heat));
-  const energy = mix(float(0.7), float(2.3), pow(smoothstep(0.78, 1.0, heat), 2.0));
-  const alpha = s.a.mul(a.x).mul(smoothstep(0.02, 0.2, heat));
+  // Upward-scrolling internal flame veins carve live shimmering ribbons into the flame core.
+  const vein = mx_noise_float(vec3(u.x.mul(4.5).add(a.y.mul(0.7)), u.y.mul(2.2).sub(time.mul(3.6)), a.y.mul(0.37)))
+    .mul(mix(float(0.15), float(0.07), g))
+    .mul(smoothstep(0.06, 0.48, s.r));
+  // Steep curve keeps 70% of each flame in saturated red-orange-amber under AgX, reserving white-yellow for the core.
+  const heat = clamp(pow(s.r, mix(float(2.25), float(1.45), g)).add(vein).add(a.z), 0.0, 1.0);
+  const red = vec3(0.55, 0.018, 0.0), orange = vec3(1.0, 0.19, 0.002), amber = vec3(1.0, 0.48, 0.025), core = vec3(1.0, 0.86, 0.45);
+  let c = mix(red, orange, smoothstep(0.04, 0.36, heat));
+  c = mix(c, amber, smoothstep(0.38, 0.74, heat));
+  c = mix(c, core, smoothstep(0.84, 1.0, heat));
+  // Calibrated for AgX with multi-layer overlap: saturated fiery orange body (~0.85) + incandescent core (~2.5)
+  // so stacked engulfed billboards stay deeply fiery instead of clipping to pale peach.
+  const energy = mix(float(0.85), float(2.5), pow(smoothstep(0.60, 1.0, heat), 1.8));
+  const alpha = s.a.mul(a.x).mul(smoothstep(0.03, 0.22, heat));
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   m.name = 'fire-flames';
   m.blending = THREE.CustomBlending;
@@ -201,23 +207,26 @@ function flameMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
   m.blendSrcAlpha = THREE.OneFactor;
   m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
   m.colorNode = c.mul(energy).mul(alpha);
-  m.opacityNode = alpha.mul(mix(float(0.7), float(1.0), smoothstep(0.1, 0.5, heat)));
+  m.opacityNode = alpha.mul(mix(float(0.42), float(0.86), smoothstep(0.18, 0.80, heat)));
   m.mrtNode = overlayMRT();
   m.fog = false; // fog would add its colour to the premultiplied quad
   return m;
 }
 
-/** Smoke puffs: sprite atlas density, charcoal shading, warm underlight near the fire. Alpha blended. */
+/** Smoke puffs: volumetric billowing charcoal shading (top-lit ridges, dark underside) + warm orange underlight. */
 function smokeMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
   const a = attribute('aPuff', 'vec4'); // x grey, y alpha, z warm underglow, w sprite 0..3
   const u = uv();
   const col = mod(a.w, 2.0), row = floor(a.w.div(2.0));
   const s = texture(tex, vec2(col.add(u.x).div(2.0), row.add(float(1).sub(u.y)).div(2.0)));
   const shade = s.r;
-  const grey = vec3(a.x).mul(mix(float(0.5), float(1.5), shade));
-  // Underlight from the fire: strongest in the puff's dense lower half while it is young (CPU decays a.z).
-  const under = smoothstep(0.6, 0.0, u.y).mul(float(1.0).sub(shade.mul(0.6)));
-  const glow = vec3(1.0, 0.28, 0.05).mul(a.z).mul(under).mul(1.2);
+  // Directional volumetric lighting across each puff: sunlit upper cauliflower ridges vs dark shadowed underside.
+  const topLight = mix(float(0.55), float(1.45), smoothstep(0.1, 0.9, u.y));
+  const billow = mix(float(0.48), float(1.5), shade).mul(topLight);
+  const grey = vec3(a.x.mul(0.95), a.x.mul(0.97), a.x.mul(1.03)).mul(billow);
+  // Warm orange underlighting from the fire below: illuminates the lower charcoal folds while the puff is young.
+  const under = smoothstep(0.62, 0.04, u.y).mul(float(1.0).sub(shade.mul(0.4)));
+  const glow = vec3(1.0, 0.28, 0.03).mul(a.z).mul(under).mul(2.4);
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   m.name = 'fire-smoke';
   m.colorNode = grey.add(glow);
@@ -226,31 +235,36 @@ function smokeMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
   return m;
 }
 
-/** Sparks: additive glowing dots, stretched along their velocity on the CPU into motion-blur streaks. */
+/** Sparks: additive glowing embers & velocity-stretched streaks with bright leading head and tapered motion tail. */
 function sparkMaterial(): MeshBasicNodeMaterial {
-  const a = attribute('aEmber', 'vec4'); // x brightness, y seed, z heat (0 orange .. 1 yellow)
+  const a = attribute('aEmber', 'vec4'); // x brightness, y seed, z heat (0 orange .. 1 yellow), w streak flag
   const p = uv().sub(0.5).mul(2.0);
-  const d = length(p);
-  const core = pow(smoothstep(1.0, 0.0, d), 2.4);
+  // Shift the hot core slightly forward (+y along velocity) on streaks for a crisp head-to-tail comet taper.
+  const headShift = a.w.mul(0.32);
+  const dx = p.x;
+  const dy = p.y.sub(headShift).div(mix(float(1.0), float(1.25), a.w));
+  const d = length(vec2(dx, dy));
+  const core = pow(smoothstep(1.0, 0.0, d), 2.0);
+  const tail = mix(float(1.0), smoothstep(-1.0, 0.55, p.y), a.w.mul(0.75));
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   m.name = 'fire-embers';
-  m.colorNode = mix(vec3(1.0, 0.22, 0.02), vec3(1.0, 0.7, 0.28), core.mul(a.z)).mul(core).mul(a.x).mul(5.0);
+  m.colorNode = mix(vec3(1.0, 0.24, 0.015), vec3(1.0, 0.85, 0.42), core.mul(a.z)).mul(core).mul(tail).mul(a.x).mul(7.5);
   m.mrtNode = overlayMRT();
   m.fog = false;
   return m;
 }
 
-/** Ash flakes: irregular dark flakes with a fading ember rim. Alpha blended. */
+/** Ash flakes: crisp irregular dark charred bits with a fading ember rim. Alpha blended. */
 function ashMaterial(): MeshBasicNodeMaterial {
   const a = attribute('aAsh', 'vec4'); // x alpha, y seed, z ember rim
   const u = uv();
-  const n = mx_noise_float(vec3(u.mul(3.2).add(a.y.mul(13.0)), a.y.mul(7.0)));
-  const d = length(u.sub(0.5)).mul(2.0).add(n.mul(0.5));
-  const mask = smoothstep(0.95, 0.72, d);
-  const rim = smoothstep(0.45, 0.9, d).mul(mask).mul(a.z);
+  const n = mx_noise_float(vec3(u.mul(3.4).add(a.y.mul(13.0)), a.y.mul(7.0)));
+  const d = length(u.sub(0.5)).mul(2.0).add(n.mul(0.52));
+  const mask = smoothstep(0.95, 0.65, d);
+  const rim = smoothstep(0.42, 0.88, d).mul(mask).mul(a.z);
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   m.name = 'fire-ash';
-  m.colorNode = mix(vec3(0.03, 0.027, 0.025), vec3(1.0, 0.28, 0.04).mul(3.0), rim);
+  m.colorNode = mix(vec3(0.035, 0.03, 0.028), vec3(1.0, 0.32, 0.04).mul(3.8), rim);
   m.opacityNode = mask.mul(a.x);
   m.mrtNode = overlayMRT();
   return m;
@@ -262,31 +276,31 @@ function scorchMaterial(): MeshBasicNodeMaterial {
   const u = uv();
   const d = length(u.sub(0.5)).mul(2.0);
   const n = mx_noise_float(vec3(u.mul(5.0).add(a.y.mul(11.0)), a.y));
-  const mask = smoothstep(1.0, 0.35, d.add(n.mul(0.3)));
+  const mask = smoothstep(1.0, 0.32, d.add(n.mul(0.32)));
   const cells = mx_noise_float(vec3(u.mul(16.0).add(a.y.mul(5.0)), time.mul(0.35)));
-  const coal = smoothstep(0.35, 0.8, cells).mul(smoothstep(0.85, 0.15, d)).mul(a.z);
-  const pulse = float(0.75).add(abs(mx_noise_float(vec3(u.mul(4.0), time.mul(1.3)))).mul(0.5));
+  const coal = smoothstep(0.30, 0.78, cells).mul(smoothstep(0.88, 0.14, d)).mul(a.z);
+  const pulse = float(0.72).add(abs(mx_noise_float(vec3(u.mul(4.0), time.mul(1.4)))).mul(0.55));
   const m = new MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   m.name = 'fire-scorch';
-  m.colorNode = mix(vec3(0.026, 0.02, 0.016), vec3(1.0, 0.24, 0.03).mul(mix(float(1.2), float(2.6), a.w)).mul(pulse), coal);
-  m.opacityNode = mask.mul(a.x).mul(0.92).add(coal.mul(0.08));
+  m.colorNode = mix(vec3(0.022, 0.017, 0.014), vec3(1.0, 0.25, 0.025).mul(mix(float(1.6), float(3.2), a.w)).mul(pulse), coal);
+  m.opacityNode = mask.mul(a.x).mul(0.94).add(coal.mul(0.06));
   m.mrtNode = overlayMRT();
   return m;
 }
 
-/** Dynamic ground illumination: a warm additive radial glow, its flicker driven per fire from the CPU. */
+/** Dynamic ground illumination: warm fiery orange-amber radial bounce light driven per fire from the CPU. */
 function glowMaterial(): MeshBasicNodeMaterial {
   const a = attribute('aGlow', 'vec4'); // x intensity
   const d = length(uv().sub(0.5)).mul(2.0);
-  const g = pow(smoothstep(1.0, 0.0, d), 2.0);
+  const g = pow(smoothstep(1.0, 0.0, d), 2.4).mul(0.82).add(pow(smoothstep(1.0, 0.0, d), 1.35).mul(0.24));
   const m = new MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
   });
   m.name = 'fire-glow';
-  m.colorNode = vec3(1.0, 0.3, 0.07).mul(g).mul(a.x);
+  m.colorNode = vec3(1.0, 0.19, 0.015).mul(g).mul(a.x);
   m.mrtNode = overlayMRT();
   m.fog = false;
   return m;
@@ -486,7 +500,7 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
       }
 
       // Flame licks: short-lived tongues over the burning area.
-      const lickRate = (L.engulf * 13 + L.ignite * 4 + L.ruin * 1.5) * lod;
+      const lickRate = (L.engulf * 15 + L.ignite * 6 + L.ruin * 2.2) * lod;
       for (let n = emitCount(st.acc.lick, lickRate, step); n > 0; n--) {
         const o = licks.spawn();
         if (o < 0) break;
@@ -494,67 +508,68 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
         const d = licks.data;
         const big = L.engulf / (L.engulf + L.ignite + L.ruin + 1e-3);
         d[o + LK.x] = pos.x; d[o + LK.y] = pos.y; d[o + LK.z] = pos.z;
-        d[o + LK.life] = 0.45 + rnd() * 0.5;
-        d[o + LK.h] = pr.flame * (0.22 + 0.3 * big) * (0.7 + 0.6 * rnd());
+        d[o + LK.life] = 0.42 + rnd() * 0.48;
+        d[o + LK.h] = pr.flame * (0.26 + 0.34 * big) * (0.7 + 0.6 * rnd());
         d[o + LK.frame] = rnd() * 8;
-        d[o + LK.heat] = -0.05 - rnd() * 0.12 - L.ruin * 0.1;
-        d[o + LK.roll] = (rnd() - 0.5) * 0.5;
-        d[o + LK.vy] = pr.flame * (0.25 + 0.3 * rnd());
+        d[o + LK.heat] = 0.02 - rnd() * 0.08 - L.ruin * 0.08;
+        d[o + LK.roll] = (rnd() - 0.5) * 0.55;
+        d[o + LK.vy] = pr.flame * (0.28 + 0.34 * rnd());
         d[o + LK.pull] = pr.spread * 0.8;
       }
 
-      // Smoke: a light thin wisp on ignition, a heavy charcoal column when engulfed, thinning over the ruin.
-      const smokeRate = L.smoke * (2.5 + 8 * L.dark) * (0.7 + 0.5 * pr.spread) * (near ? 1 : FAR_LOD * 1.5);
+      // Smoke: a readable curling grey wisp on ignition/ruin, a billowing volumetric charcoal column when engulfed.
+      const smokeRate = L.smoke * (4.2 + 7.5 * L.dark) * (0.7 + 0.5 * pr.spread) * (near ? 1 : FAR_LOD * 1.5);
       for (let n = emitCount(st.acc.smoke, smokeRate, step); n > 0; n--) {
         const o = puffs.spawn();
         if (o < 0) break;
-        emitSite(st, pos, 0.6 + 0.5 * L.engulf);
+        emitSite(st, pos, 0.55 + 0.45 * L.engulf);
         const d = puffs.data, sc = pr.flame * 0.62;
         d[o + SM.x] = pos.x; d[o + SM.y] = pos.y; d[o + SM.z] = pos.z;
-        d[o + SM.vx] = (rnd() - 0.5) * 0.12; d[o + SM.vy] = (0.35 + 0.55 * L.dark) * sc * (0.8 + 0.4 * rnd()); d[o + SM.vz] = (rnd() - 0.5) * 0.12;
-        d[o + SM.life] = (3.2 + 3.2 * L.dark) * (0.8 + 0.4 * rnd());
-        d[o + SM.s0] = sc * (0.3 + 0.25 * L.dark);
-        d[o + SM.s1] = sc * (0.9 + 1.7 * L.dark) * (0.8 + 0.4 * rnd()) * (0.8 + 0.4 * pr.spread);
-        d[o + SM.rot] = rnd() * Math.PI * 2; d[o + SM.rotV] = (rnd() - 0.5) * 0.5;
-        d[o + SM.grey] = (0.22 - 0.195 * L.dark) * (0.85 + 0.3 * rnd());
-        d[o + SM.alpha] = (0.35 + 0.65 * L.dark) * Math.min(1, L.smoke * 1.6);
-        d[o + SM.warm] = Math.min(1, L.engulf * 0.7 + L.ignite * 0.4 + L.ruin * 0.3);
+        d[o + SM.vx] = (rnd() - 0.5) * 0.16; d[o + SM.vy] = (0.34 + 0.52 * L.dark) * sc * (0.8 + 0.4 * rnd()); d[o + SM.vz] = (rnd() - 0.5) * 0.16;
+        d[o + SM.life] = (3.4 + 3.0 * L.dark) * (0.8 + 0.4 * rnd());
+        d[o + SM.s0] = sc * (0.32 + 0.24 * L.dark);
+        d[o + SM.s1] = sc * (1.05 + 1.65 * L.dark) * (0.8 + 0.4 * rnd()) * (0.8 + 0.4 * pr.spread);
+        d[o + SM.rot] = rnd() * Math.PI * 2; d[o + SM.rotV] = (rnd() - 0.5) * 0.45;
+        // Billowing charcoal (~0.055 base, sunlit ridges ~0.15) when engulfed; pale cool grey (~0.21) on ignition & ruin.
+        d[o + SM.grey] = (0.26 - 0.205 * L.dark) * (0.85 + 0.3 * rnd());
+        d[o + SM.alpha] = (0.46 + 0.44 * L.dark) * Math.min(1, L.smoke * 1.55);
+        d[o + SM.warm] = Math.min(1, L.engulf * 0.95 + L.ignite * 0.45 + L.ruin * 0.30);
         d[o + SM.sprite] = Math.floor(rnd() * 4);
       }
 
-      // Sparks: glow points and fast streaks rising in a swirl.
-      const sparkRate = L.spark * (5 + 55 * L.engulf) * (0.7 + 0.5 * pr.spread) * lod;
+      // Sparks: pinpoint golden embers and short curved streaks swirling around the flames and smoke.
+      const sparkRate = L.spark * (9 + 64 * L.engulf) * (0.7 + 0.5 * pr.spread) * lod;
       for (let n = emitCount(st.acc.spark, sparkRate, step); n > 0; n--) {
         const o = sparkPool.spawn();
         if (o < 0) break;
-        emitSite(st, pos, 0.3);
-        const d = sparkPool.data, sc = pr.flame * 0.62, streak = rnd() < 0.18 ? 1 : 0;
+        emitSite(st, pos, 0.28);
+        const d = sparkPool.data, sc = pr.flame * 0.62, streak = rnd() < 0.28 ? 1 : 0;
         d[o + SP.x] = pos.x; d[o + SP.y] = pos.y; d[o + SP.z] = pos.z;
-        d[o + SP.vx] = (rnd() - 0.5) * 0.6; d[o + SP.vz] = (rnd() - 0.5) * 0.6;
-        d[o + SP.vy] = sc * (0.9 + 1.5 * rnd()) * (L.ruin > L.engulf ? 0.5 : 1) * (streak ? 1.5 : 1);
-        d[o + SP.life] = 0.9 + rnd() * 1.6;
-        d[o + SP.size] = (0.024 + rnd() * 0.03) * (0.8 + 0.3 * sc);
+        d[o + SP.vx] = (rnd() - 0.5) * 1.1; d[o + SP.vz] = (rnd() - 0.5) * 1.1;
+        d[o + SP.vy] = sc * (0.75 + 1.25 * rnd()) * (L.ruin > L.engulf ? 0.55 : 1) * (streak ? 1.25 : 1);
+        d[o + SP.life] = 0.85 + rnd() * 1.55;
+        d[o + SP.size] = (0.022 + rnd() * 0.028) * (0.85 + 0.28 * sc);
         d[o + SP.seed] = rnd();
         d[o + SP.cx] = st.x; d[o + SP.cz] = st.z;
-        d[o + SP.swirl] = (rnd() < 0.5 ? -1 : 1) * (0.6 + rnd() * 0.9);
+        d[o + SP.swirl] = (rnd() < 0.5 ? -1 : 1) * (1.2 + rnd() * 1.4);
         d[o + SP.streak] = streak;
       }
 
-      // Ash flakes.
+      // Ash flakes: crisp charred bits tumbling outward in the draft.
       if (near) {
-        for (let n = emitCount(st.acc.ash, L.ash * 6 * (0.7 + 0.5 * pr.spread), step); n > 0; n--) {
+        for (let n = emitCount(st.acc.ash, L.ash * 11 * (0.7 + 0.5 * pr.spread), step); n > 0; n--) {
           const o = ashPool.spawn();
           if (o < 0) break;
-          emitSite(st, pos, 0.8);
+          emitSite(st, pos, 0.72);
           const d = ashPool.data;
           d[o + AS.x] = pos.x; d[o + AS.y] = pos.y; d[o + AS.z] = pos.z;
-          d[o + AS.vx] = (rnd() - 0.5) * 0.3; d[o + AS.vy] = pr.flame * 0.62 * (0.4 + 0.5 * rnd()); d[o + AS.vz] = (rnd() - 0.5) * 0.3;
-          d[o + AS.life] = 2.5 + rnd() * 2.5;
-          d[o + AS.size] = (0.03 + rnd() * 0.045) * (0.8 + 0.2 * pr.flame);
+          d[o + AS.vx] = (rnd() - 0.5) * 0.55; d[o + AS.vy] = pr.flame * 0.62 * (0.45 + 0.55 * rnd()); d[o + AS.vz] = (rnd() - 0.5) * 0.55;
+          d[o + AS.life] = 2.6 + rnd() * 2.6;
+          d[o + AS.size] = (0.048 + rnd() * 0.052) * (0.85 + 0.2 * pr.flame);
           d[o + AS.seed] = rnd();
           d[o + AS.ax] = rnd() - 0.5; d[o + AS.ay] = rnd() - 0.5; d[o + AS.az] = rnd() - 0.5;
-          d[o + AS.spin] = (rnd() - 0.5) * 9;
-          d[o + AS.ember] = rnd() < 0.5 ? 0.6 + rnd() * 0.4 : 0;
+          d[o + AS.spin] = (rnd() - 0.5) * 8;
+          d[o + AS.ember] = rnd() < 0.6 ? 0.65 + rnd() * 0.35 : 0;
         }
       }
 
@@ -627,13 +642,13 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
         const age = d[o + SP.age]!, u = age / d[o + SP.life]!;
         if (u >= 1) { sparkPool.kill(i--); continue; }
         const x = d[o + SP.x]!, y = d[o + SP.y]!, z = d[o + SP.z]!, seed = d[o + SP.seed]!;
-        const rx = x - d[o + SP.cx]!, rz = z - d[o + SP.cz]!, rl = Math.hypot(rx, rz) + 0.15;
+        const rx = x - d[o + SP.cx]!, rz = z - d[o + SP.cz]!, rl = Math.hypot(rx, rz) + 0.18;
         const sw = d[o + SP.swirl]! / rl;
-        d[o + SP.vx] += (-rz * sw - rx * 0.6 + Math.sin(y * 4.1 + clock * 3 + seed * 40) * 1.4 + WIND_X) * step;
-        d[o + SP.vz] += (rx * sw - rz * 0.6 + Math.cos(y * 3.7 + clock * 2.6 + seed * 25) * 1.4 + WIND_Z) * step;
-        d[o + SP.vy] += -0.15 * step;
-        const drag = 1 - 0.7 * step;
-        d[o + SP.vx] *= drag; d[o + SP.vy] *= 1 - 0.35 * step; d[o + SP.vz] *= drag;
+        d[o + SP.vx] += (-rz * sw - rx * 0.35 + Math.sin(y * 3.8 + clock * 3.2 + seed * 40) * 1.9 + WIND_X * 1.2) * step;
+        d[o + SP.vz] += (rx * sw - rz * 0.35 + Math.cos(y * 3.4 + clock * 2.8 + seed * 25) * 1.9 + WIND_Z * 1.2) * step;
+        d[o + SP.vy] += -0.18 * step;
+        const drag = 1 - 0.72 * step;
+        d[o + SP.vx] *= drag; d[o + SP.vy] *= 1 - 0.38 * step; d[o + SP.vz] *= drag;
         d[o + SP.x] = x + d[o + SP.vx]! * step; d[o + SP.y] = y + d[o + SP.vy]! * step; d[o + SP.z] = z + d[o + SP.vz]! * step;
         if (sparks.n >= MAX_SPARKS) continue;
         // Basis: Y along the velocity projected on the view plane, Z toward the camera, X = Y × Z.
@@ -646,18 +661,20 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
         const speed = Math.hypot(vx, vy, vz);
         if (speed > 1e-4) { vx /= speed; vy /= speed; vz /= speed; } else { vx = 0; vy = 1; vz = 0; }
         const xx = vy * zz - vz * zy, xy = vz * zx - vx * zz, xz = vx * zy - vy * zx;
-        const size = d[o + SP.size]! * (1 - 0.4 * u);
-        const len = size * (1 + d[o + SP.streak]! * (1.5 + speed * 2.2) + speed * 0.4);
+        const size = d[o + SP.size]! * (1 - 0.38 * u);
+        // Capped streak ratio (3..5.5x width) for crisp curved ember trails instead of tall vertical spikes.
+        const isStreak = d[o + SP.streak]!;
+        const len = size * (1 + isStreak * (1.8 + Math.min(2.6, speed * 1.15)) + Math.min(0.6, speed * 0.25));
         const k = sparks.n * 16;
         M[k] = xx * size; M[k + 1] = xy * size; M[k + 2] = xz * size; M[k + 3] = 0;
         M[k + 4] = vx * len; M[k + 5] = vy * len; M[k + 6] = vz * len; M[k + 7] = 0;
         M[k + 8] = zx; M[k + 9] = zy; M[k + 10] = zz; M[k + 11] = 0;
         M[k + 12] = px; M[k + 13] = py; M[k + 14] = pz; M[k + 15] = 1;
         const a4 = sparks.n * 4;
-        sparks.data[a4] = (1 - u) * (0.75 + 0.25 * Math.sin(age * 31 + seed * 40)) * Math.min(1, age * 8);
+        sparks.data[a4] = (1 - u) * (0.78 + 0.22 * Math.sin(age * 31 + seed * 40)) * Math.min(1, age * 8);
         sparks.data[a4 + 1] = seed;
-        sparks.data[a4 + 2] = Math.max(0, 1 - u * 1.6);
-        sparks.data[a4 + 3] = 0;
+        sparks.data[a4 + 2] = Math.max(0, 1 - u * 1.45);
+        sparks.data[a4 + 3] = isStreak;
         sparks.n++;
       }
     }
