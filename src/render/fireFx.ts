@@ -186,13 +186,13 @@ function flameMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
   };
   const s = mix(texture(tex, cell(fi.mod(frames))), texture(tex, cell(fi.add(1).mod(frames))), blend);
   // The video blaze is mostly blown-out white; a steeper curve puts more of its body into yellow-orange.
-  const heat = clamp(pow(s.r, mix(float(1.8), float(1.25), g)).add(a.z), 0.0, 1.0);
-  const red = vec3(0.5, 0.045, 0.0), orange = vec3(1.0, 0.3, 0.008), amber = vec3(1.0, 0.52, 0.05), core = vec3(1.0, 0.8, 0.42);
+  const heat = clamp(pow(s.r, mix(float(2.6), float(1.35), g)).add(a.z), 0.0, 1.0);
+  const red = vec3(0.42, 0.03, 0.0), orange = vec3(1.0, 0.26, 0.006), amber = vec3(1.0, 0.5, 0.04), core = vec3(1.0, 0.74, 0.32);
   let c = mix(red, orange, smoothstep(0.04, 0.38, heat));
-  c = mix(c, amber, smoothstep(0.38, 0.7, heat));
-  c = mix(c, core, smoothstep(0.82, 1.0, heat));
-  const energy = mix(float(0.85), float(3.4), pow(smoothstep(0.7, 1.0, heat), 2.0));
-  const alpha = s.a.mul(a.x).mul(smoothstep(0.0, 0.12, heat));
+  c = mix(c, amber, smoothstep(0.42, 0.75, heat));
+  c = mix(c, core, smoothstep(0.88, 1.0, heat));
+  const energy = mix(float(0.7), float(2.3), pow(smoothstep(0.78, 1.0, heat), 2.0));
+  const alpha = s.a.mul(a.x).mul(smoothstep(0.02, 0.2, heat));
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   m.name = 'fire-flames';
   m.blending = THREE.CustomBlending;

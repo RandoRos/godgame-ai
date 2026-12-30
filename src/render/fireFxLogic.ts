@@ -49,7 +49,7 @@ export const FIRE_PROFILES: readonly FireProfile[] = [
   { body: 0.12, roof: 0.42, flame: 1.2, spread: 0.36 }, // hut
   { body: 0.25, roof: 0.72, flame: 1.65, spread: 0.44 }, // cottage
   { body: 0.4, roof: 0.95, flame: 2.1, spread: 0.72 }, // manor
-  { body: 0.5, roof: 1.15, flame: 2.2, spread: 1.08 }, // castle
+  { body: 0.5, roof: 1.15, flame: 2.5, spread: 1.08 }, // castle
 ];
 
 export function fireProfile(level: number): FireProfile {
@@ -98,7 +98,7 @@ export function stageTargets(stage: number, p: number, out: FireLevels): FireLev
   } else if (stage === 3) {
     const k = Math.pow(1 - q, 1.3);
     out.ruin = Math.pow(1 - q, 0.8);
-    out.smoke = 0.12 + 0.5 * k;
+    out.smoke = 0.18 + 0.5 * k;
     out.dark = 0.35;
     out.spark = 0.3 * k;
     out.ash = 0.35 * k;
