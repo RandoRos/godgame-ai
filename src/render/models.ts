@@ -700,6 +700,7 @@ export interface EntityWorld {
   houses: readonly { id: number; tribe: 0 | 1; x: number; z: number; level: number }[];
   walkers: readonly { id: number; tribe: 0 | 1; x: number; z: number; strength: number; soldier?: boolean }[];
   swamps?: readonly { x: number; z: number }[];
+  ecology?: { readonly size: number; readonly bridges?: Uint8Array; readonly waterSurface?: Float32Array };
 }
 
 export interface EntityLayer {
@@ -887,7 +888,23 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       const sc = 1.0 + Math.min(0.24, Math.max(0, w.strength) * 0.025);
       const bobY = Math.abs(Math.sin(v.phase)) * 0.012 * v.bob;
       const variant = w.soldier ? 2 : (w.id & 1);
-      putWalker(v.x, ground(v.x, v.z) + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant);
+      let wy = ground(v.x, v.z);
+      const eco = world.ecology;
+      if (eco?.bridges) {
+        const btx = Math.floor(v.x), btz = Math.floor(v.z);
+        if (btx >= 0 && btz >= 0 && btx < eco.size && btz < eco.size) {
+          const bti = btz * eco.size + btx;
+          const axis = eco.bridges[bti]!;
+          if (axis === 1 || axis === 2) {
+            const ws = eco.waterSurface?.[bti];
+            const base = ws !== undefined && Number.isFinite(ws) ? Math.max(wy + 0.02, ws - 0.03) : wy + 0.04;
+            const frac = axis === 1 ? (v.x - btx) : (v.z - btz);
+            const arch = Math.sin(Math.max(0, Math.min(1, frac)) * Math.PI) * 0.14;
+            wy = Math.max(wy, base + 0.05 + arch);
+          }
+        }
+      }
+      putWalker(v.x, wy + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant);
     }
     if (vis.size > wc) for (const [id, v] of vis) if (v.seen !== frame) vis.delete(id);
 
