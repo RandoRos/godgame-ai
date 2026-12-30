@@ -163,6 +163,11 @@ async function boot(): Promise<void> {
   if (disposed) return;
   if (initError !== null) throw initError;
   console.info(`[boot] renderer backend: ${view.backend()}`);
+  if (import.meta.env.DEV) {
+    // Dev-only console handle for testers (#17); stripped from production builds.
+    Object.assign(window, { __gg: { renderStats: () => view.renderStats(), info: view.renderer.info } });
+    disposers.push(() => { Reflect.deleteProperty(window, '__gg'); });
+  }
 
   if (!(await stage('shaders'))) return;
   // Build pipelines asynchronously before the first frame (including initially hidden banners & VFX).

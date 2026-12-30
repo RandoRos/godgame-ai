@@ -116,6 +116,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const foamTex = makeFoamTexture();
   const reflRT = new RenderTarget(16, 16, { type: THREE.HalfFloatType });
   reflRT.texture.generateMipmaps = false;
+  reflRT.texture.name = 'Ocean / Reflection'; // perf harness classifies passes by target name
 
   // Distance-to-shore field, rebuilt when the height texture changes.
   let shoreData = new Uint16Array(1);

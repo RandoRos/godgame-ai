@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { RenderPipeline } from 'three/webgpu';
 import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
-  Fn, uniform, pass, mrt, output, velocity, screenUV,
-  vec2, vec3, vec4, float, int, dot, mix, smoothstep, length, atan, exp, floor, fract, sin, max,
+  Fn, uniform, pass, mrt, output, velocity, screenUV, texture, builtinAOContext, sample, unpackRGBToNormal,
+  vec2, vec3, vec4, float, int, dot, mix, smoothstep, step, length, atan, exp, floor, fract, sin, max,
   Loop, If,
   cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix,
   getViewPosition, getScreenPosition, isBackgroundDepth,
@@ -13,11 +13,12 @@ import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { traa } from 'three/examples/jsm/tsl/display/TRAANode.js';
 import { makeCloudDensityFn } from './envClouds';
 import type { CloudUniforms } from './envClouds';
+import { SCENE_NORMAL, sceneNormalNode } from './sceneNormals';
 
 /**
  * Native WebGPU/TSL post-processing pipeline built on Three.js r188 `RenderPipeline`:
  *
- *   scene pass (HDR + depth + velocity MRT)
+ *   scene pass (HDR + depth + velocity + view-normal MRT; GTAO feeds the materials' indirect light)
  *     -> TRAA (temporal reprojection anti-aliasing, when antialias is on)
  *     -> half-res native GTAO (ground-truth ambient occlusion, when ao is on)
  *     -> screen-space contact shadows + drifting cloud shadows (matching `envClouds.ts`)
@@ -32,14 +33,23 @@ import type { CloudUniforms } from './envClouds';
 export interface PostSettings {
   ao: boolean;
   aoIntensity: number;
+  aoRadius: number;
+  aoSamples: number;
   contactShadows: boolean;
   bloom: boolean;
   bloomStrength: number;
+  bloomThreshold: number;
+  bloomRadius: number;
   godRays: boolean;
+  godRayStrength: number;
   clouds: boolean;
   cloudShadows: boolean;
+  cloudShadowDarkness: number;
   antialias: boolean;
   saturation: number;
+  shadowTint: number;
+  highlightTint: number;
+  vignette: number;
 }
 
 export interface PostPipeline {
@@ -55,6 +65,14 @@ export interface PostPipeline {
 }
 
 const BLOOM_STRENGTH = 0.18;
+/** GTAO falloff scale; >1 widens and deepens occlusion. Tuned for AO on indirect light only. */
+const AO_SCALE = 2.0;
+/** Colour-grade tints at `shadowTint` / `highlightTint` = 1. The settings scale their distance from white. */
+const SHADOW_TINT = new THREE.Vector3(0.93, 0.98, 1.08);
+const HIGH_TINT = new THREE.Vector3(1.06, 1.0, 0.9);
+/** God-ray strength at full sun elevation and facing, before `godRayStrength`. */
+const GOD_RAYS = 0.28;
+const ONE = new THREE.Vector3(1, 1, 1);
 
 const gHash = Fn(([x]: [Node<'float'>]) => fract(sin(x.mul(127.1)).mul(43758.5453)));
 const gNoise = Fn(([x]: [Node<'float'>]) => {
@@ -75,25 +93,48 @@ export function createPostPipeline(
   // Disable MSAA on the offscreen scene pass so depth sampling (GTAO + contact/cloud shadows)
   // and TRAA work cleanly on WebGPU and WebGL2 alike.
   const scenePass = pass(scene, camera, { samples: 0 });
-  scenePass.setMRT(mrt({ output, velocity }));
+  // View-space normals go to an 8-bit RGBA attachment (4 B/px) for GTAO creases; output stays HDR half float.
+  // normalView reads the existing `normal` attribute, so no material gains a vertex buffer.
+  // Materials with faked normals override the attachment with facet normals (sceneNormals.ts).
+  scenePass.setMRT(mrt({ output, velocity, [SCENE_NORMAL]: sceneNormalNode() }));
+  scenePass.getTexture(SCENE_NORMAL).type = THREE.UnsignedByteType;
 
   const scenePassColor = scenePass.getTextureNode('output');
   const scenePassDepth = scenePass.getTextureNode('depth');
   const scenePassVelocity = scenePass.getTextureNode('velocity');
+  const scenePassNormalTex = scenePass.getTextureNode(SCENE_NORMAL);
+  const scenePassNormal = sample((uv) => unpackRGBToNormal(scenePassNormalTex.sample(uv).xyz));
 
-  // Native half-res GTAO (reconstructs view-space normals from depth automatically when normalNode is null).
-  const aoPass = ao(scenePassDepth, null as unknown as Node, camera);
+  // Native half-res GTAO on the scene pass depth and MRT view normals (sharper creases than depth-derived).
+  const aoPass = ao(scenePassDepth, scenePassNormal as unknown as Node, camera);
   aoPass.resolutionScale = 0.5;
-  aoPass.radius.value = 1.4;
-  aoPass.scale.value = 1.15;
+  aoPass.radius.value = 2.0;
+  aoPass.scale.value = AO_SCALE;
   aoPass.samples.value = 12;
   const aoTex = aoPass.getTextureNode();
+  /**
+   * AO in lighting: the scene pass samples GTAO through `builtinAOContext`, so occlusion only darkens
+   * indirect light (hemisphere + environment) and gets r188's multi-bounce AO; direct sun stays intact.
+   * GTAO needs this frame's depth, which the scene pass is still writing, so the materials read the
+   * previous frame's AO, reprojected with the per-pixel velocity (one-frame lag, no extra geometry pass).
+   * A plain `texture()` (not the pass texture node) keeps the GTAO pass out of the scene materials' graph.
+   */
+  const aoPrevTex = texture(aoTex.value);
+  const uAoStrength = uniform(1);
+  const aoContextNode = builtinAOContext(
+    Fn(() => {
+      // Pixels revealed at the screen edge during a pan have no previous-frame AO: use no occlusion instead of
+      // the clamped border texel, which would smear a streak along the edge for a frame.
+      const prevUV = screenUV.sub(velocity.xy.mul(vec2(0.5, -0.5)));
+      const onScreen = step(0.0, prevUV.x).mul(step(prevUV.x, 1.0)).mul(step(0.0, prevUV.y)).mul(step(prevUV.y, 1.0));
+      return mix(float(1.0), aoPrevTex.sample(prevUV).r, uAoStrength.mul(onScreen));
+    })(),
+  );
 
   // Native temporal reprojection anti-aliasing (uses scene depth + velocity MRT).
   const traaPass = traa(scenePassColor, scenePassDepth, scenePassVelocity, camera);
 
   // Live uniforms shared by composite & colour-grade TSL nodes.
-  const uAoStrength = uniform(0.85);
   const uContactOn = uniform(1);
   const uCloudOn = uniform(1);
   const uCloudDark = uniform(cloudUniforms ? 0.45 : 0);
@@ -101,8 +142,8 @@ export function createPostPipeline(
   const uSunDir = uniform(new THREE.Vector3(0, 1, 0));
   const uSunView = uniform(new THREE.Vector3(0, 1, 0));
 
-  const uShadowTint = uniform(new THREE.Vector3(0.93, 0.98, 1.08));
-  const uHighTint = uniform(new THREE.Vector3(1.06, 1.0, 0.9));
+  const uShadowTint = uniform(SHADOW_TINT.clone());
+  const uHighTint = uniform(HIGH_TINT.clone());
   const uSaturation = uniform(1.1);
   const uVignette = uniform(0.22);
   const uAspect = uniform(16 / 9);
@@ -121,8 +162,9 @@ export function createPostPipeline(
     Fn(() => {
       const c = baseColor.toVar();
       if (withAo) {
-        const aoVal = aoTex.sample(screenUV).r;
-        c.rgb.mulAssign(mix(float(1.0), aoVal, uAoStrength));
+        // The AO is applied in the scene pass (aoContextNode); referencing the pass texture here keeps
+        // the GTAO pass in the frame graph so it renders every frame.
+        c.rgb.addAssign(aoTex.sample(screenUV).r.mul(0.0));
       }
 
       const d = scenePassDepth.sample(screenUV).r;
@@ -202,6 +244,9 @@ export function createPostPipeline(
   let aoOn = true;
   let bloomOn = true;
   let bloomStrength = BLOOM_STRENGTH;
+  let bloomThreshold = 1.1;
+  let bloomRadius = 0.55;
+  let godRayGain = 1;
   let antialiasOn = true;
   let godRaysOn = true;
   let cloudShadowsOn = true;
@@ -211,7 +256,13 @@ export function createPostPipeline(
   function rebuildGraph(): void {
     const key = `${aoOn ? 1 : 0}:${bloomOn ? 1 : 0}:${antialiasOn ? 1 : 0}`;
     if (key === graphKey) return;
+    const aoChanged = graphKey === '' || graphKey[0] !== key[0];
     graphKey = key;
+    if (aoChanged) {
+      // AO off: no context node, so the scene materials compile without the AO sample.
+      scenePass.contextNode = aoOn ? aoContextNode : null;
+      scenePass.needsUpdate = true;
+    }
 
     const baseColor = (antialiasOn ? traaPass : scenePassColor) as Node<'vec4'>;
     const litColor = makeLitNode(baseColor, aoOn) as Node<'vec4'>;
@@ -223,7 +274,7 @@ export function createPostPipeline(
       bloomPass = null;
     }
     if (bloomOn) {
-      bloomPass = bloom(litColor, bloomStrength, 0.55, 1.1);
+      bloomPass = bloom(litColor, bloomStrength, bloomRadius, bloomThreshold);
       bloomPass.setResolutionScale(0.25);
       combined = litColor.add(bloomPass) as Node<'vec4'>;
     }
@@ -242,16 +293,30 @@ export function createPostPipeline(
     applySettings(st) {
       aoOn = st.ao;
       uContactOn.value = st.contactShadows ? 1 : 0;
-      uAoStrength.value = Math.min(1, Math.max(0, 0.85 * st.aoIntensity));
-      aoPass.scale.value = 1.15 * Math.max(0.25, st.aoIntensity);
+      // AO only touches indirect light now, so it can run at full strength; intensity > 1 deepens it via scale.
+      uAoStrength.value = Math.min(1, Math.max(0, st.aoIntensity));
+      aoPass.scale.value = AO_SCALE * Math.max(0.25, st.aoIntensity);
+      aoPass.radius.value = st.aoRadius;
+      aoPass.samples.value = st.aoSamples;
       cloudShadowsOn = st.clouds && st.cloudShadows;
+      if (cloudUniforms) uCloudDark.value = st.cloudShadowDarkness;
       bloomStrength = BLOOM_STRENGTH * (st.bloomStrength / 0.35);
       bloomOn = st.bloom && st.bloomStrength > 0;
+      bloomThreshold = st.bloomThreshold;
+      bloomRadius = st.bloomRadius;
       godRaysOn = st.godRays;
+      godRayGain = st.godRayStrength;
       antialiasOn = st.antialias;
       uSaturation.value = st.saturation;
+      uShadowTint.value.copy(ONE).lerp(SHADOW_TINT, st.shadowTint);
+      uHighTint.value.copy(ONE).lerp(HIGH_TINT, st.highlightTint);
+      uVignette.value = st.vignette;
       rebuildGraph();
-      if (bloomPass) bloomPass.strength.value = bloomStrength;
+      if (bloomPass) {
+        bloomPass.strength.value = bloomStrength;
+        bloomPass.threshold.value = bloomThreshold;
+        bloomPass.radius.value = bloomRadius;
+      }
     },
     setClouds(sunDir, timeSec, on) {
       sunDirNorm.copy(sunDir).normalize();
@@ -270,7 +335,7 @@ export function createPostPipeline(
           const sv = Math.max(-0.4, Math.min(1.5, 0.5 - sunWorld.y * 0.5));
           uSunUv.value.set(su, sv);
           const elev = Math.min(1, Math.max(0, (sunDirNorm.y - 0.08) / 0.38));
-          uRays.value = 0.28 * elev * facing;
+          uRays.value = GOD_RAYS * godRayGain * elev * facing;
         } else {
           uRays.value = 0;
         }
@@ -285,7 +350,7 @@ export function createPostPipeline(
       uAspect.value = w / Math.max(1, h);
     },
     activePasses() {
-      const list = ['ScenePass(MRT:color+depth+velocity)'];
+      const list = ['ScenePass(MRT:color+depth+velocity+normal)'];
       if (antialiasOn) list.push('TRAANode');
       if (aoOn) list.push(`GTAONode(0.5x strength=${uAoStrength.value.toFixed(2)})`);
       if (uContactOn.value > 0.5) list.push('ContactShadows');
