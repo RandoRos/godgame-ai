@@ -19,8 +19,9 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 | [`settleChance`](../../src/sim/pacing.ts#L15) | 0.05 | per tick | ~2 s mean wait | Chance a walker standing on a valid building site founds a tent this tick (settle stance, not engaging, recalling or expanding away). | `stepPeople` |
 | [`mergeChance`](../../src/sim/pacing.ts#L17) | 0.2 | per tick | | Chance two same-tribe walkers on one tile merge (settle/attack). | merge pass |
 | [`gatherMergeChance`](../../src/sim/pacing.ts#L19) | 0.55 | per tick | | Merge chance under `gather` (Defend). | merge pass |
-| [`maxStrength`](../../src/sim/pacing.ts#L21) | 8 | strength | | Cap for merges, releases (including the veteran bonus) and evictions. Exported as `MAX_STRENGTH` in people.ts. Was 5 before #42. | people.ts |
+| [`maxStrength`](../../src/sim/pacing.ts#L21) | 8 | strength | | Cap for merges, releases and evictions; people plus the combat-only veteran bonus never exceed it. Exported as `MAX_STRENGTH` in people.ts. Was 5 before #42. | people.ts |
 | [`maxWalkersPerTribe`](../../src/sim/pacing.ts#L23) | 60 | walkers | | Houses stop releasing walkers while the tribe has this many out. | `stepPeople` |
+| [`strandedRescueRadius`](../../src/sim/pacing.ts#L28) | 3 | tiles (Chebyshev) | | A walker left on a lake or deep river moves to the nearest dry tile this close, or drowns ([stranded walkers](bridges-and-pathfinding.md#stranded-walkers), #59). | `stepPeople` |
 
 ## Combat and orders
 
@@ -38,14 +39,14 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 | [`recallHomeRadius`](../../src/sim/pacing.ts#L57) | 5 | tiles (Manhattan) | | Walkers this close to any own house don't recall. |
 | [`expandSettleRadius`](../../src/sim/pacing.ts#L59) | 4 | tiles (Manhattan) | | Expand pioneers don't settle until this close to the banner. |
 | [`expandMinPioneers`](../../src/sim/pacing.ts#L61) | 3 | walkers | | With this many or fewer walkers out, every walker of the tribe is a pioneer. |
-| [`expandMaxPioneers`](../../src/sim/pacing.ts#L63) | 4 | walkers | | Houses stop releasing pioneers while this many walkers count as pioneers (see [#63](https://github.com/RandoRos/godgame-ai/issues/63)). |
+| [`expandMaxPioneers`](../../src/sim/pacing.ts#L63) | 4 | walkers | | `recruitPioneers` flags walkers already out as pioneers up to this many; houses release pioneers only while fewer walkers count as pioneers ([Expand](orders.md#expand)). |
 | [`attackAggroRadius`](../../src/sim/pacing.ts#L65) | 3 | tiles (Manhattan) | | Under `attack`, walkers divert to enemies this close. Also the distance beyond which marching walkers use the [flow field](bridges-and-pathfinding.md#flow-field-pathfinding-tribeflowdist). |
 | [`musterPeriodTicks`](../../src/sim/pacing.ts#L67) | 35 | ticks | 3.5 s | Under `gather`/`attack`, a house with ≥ 2 people sends a fighter when `(tick + id) % 35 === 0`. Under Expand, a house with ≥ 3 people sends pioneers on the same phase. |
 | [`musterMaxWalkers`](../../src/sim/pacing.ts#L69) | 24 | walkers | | Muster pauses while the tribe has this many walkers out (partial-wave tribes under `attack` count only raiders, against `aiWaveMaxRaiders`). |
-| [`musterShare`](../../src/sim/pacing.ts#L77) | `[1, 0.35]` | share of people, per tribe | | Share of a tribe's people (house population + walker strength) that goes to war under `attack`. 1 (player) = every walker follows the order. Below 1 (rival) = partial waves: walkers already out are called up as raiders first, then houses muster, until the wave has drafted this share of the people counted at its start or `aiWaveMaxRaiders` walkers (fallen raiders are not replaced); all other walkers keep settling. See [combat](combat-stances-banners.md#attack-waves-partial-musters). |
+| [`musterShare`](../../src/sim/pacing.ts#L77) | `[1, 0.35]` | share of people, per tribe | | Share of a tribe's people (house population + walker strength) that goes to war under `attack`. 1 (player) = every walker follows the order. Below 1 (rival) = partial waves: walkers already out are called up as raiders first, then houses muster, until the wave has drafted this share of the people counted at its start or `aiWaveMaxRaiders` walkers (fallen raiders are not replaced); all other walkers keep settling. See [combat](combat-stances-banners.md#attack-waves-partial-musters). The doc comment in pacing.ts still says "rival 0.25"; the value is 0.35. |
 | [`raidMinGarrison`](../../src/sim/pacing.ts#L79) | 3 | people | | A raided house defends with at least this many people. |
 | [`raidLevelDefence`](../../src/sim/pacing.ts#L81) | 0.5 | × per level above tent | | Garrison multiplier `1 + 0.5 × (level − 1)`: castle 3×. |
-| [`captureMinStrength`](../../src/sim/pacing.ts#L86) | 9 | people | | The last defender only falls (capture) while enemy walkers with this total strength stand orthogonally next to the house. More than `maxStrength` (8), so one walker can never capture. Was 6 before #42. |
+| [`captureMinStrength`](../../src/sim/pacing.ts#L86) | 9 | people | | The last defender only falls (capture) while enemy walkers with this total combat strength (people + veteran bonus) stand orthogonally next to the house. More than `maxStrength` (8), so one walker can never capture. Was 6 before #42. |
 | [`recaptureCooldownTicks`](../../src/sim/pacing.ts#L91) | 1200 | ticks | 2 min | A house that changed owner can't change owner again for this long; raids still damage it down to one defender. |
 
 ## Houses
@@ -64,7 +65,7 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 | [`downgradeTicks`](../../src/sim/pacing.ts#L120) | 50 | ticks (5 s) | How long a house keeps a level its land no longer supports before dropping one level. |
 | [`capacity`](../../src/sim/pacing.ts#L122) | `[0, 3, 5, 8, 12, 18]` | people | Population cap per level. |
 | [`growthTicks`](../../src/sim/pacing.ts#L124) | `[0, 600, 500, 400, 320, 250]` | ticks per person | Time to grow one person at fertility 1.0: tent 60 s, hut 50 s, cottage 40 s, manor 32 s, castle 25 s. Moisture scales this by 0.85×..1.35× ([hydrology](hydrology.md)). |
-| [`houseVeteranTicks`](../../src/sim/pacing.ts#L126) | 1200 | ticks (2 min) | House age per +1 [veteran](veterans-and-soldiers.md) strength. |
+| [`houseVeteranTicks`](../../src/sim/pacing.ts#L126) | 1200 | ticks (2 min) | House age per +1 [veteran](veterans-and-soldiers.md) combat strength (adds no people). |
 | [`houseMaxBonus`](../../src/sim/pacing.ts#L128) | `[0, 1, 2, 3, 4, 5]` | strength, per level | Veteran bonus cap: tent +1 .. castle +5. |
 
 ## Mana and sculpting
@@ -101,6 +102,7 @@ Power costs are separate: [`POWER_COST`](../../src/sim/powers.ts#L8) in powers.t
 | [`aiPowerPeriodTicks`](../../src/sim/pacing.ts#L172) | 600 | ticks | 1 min | After the grace period, the AI considers a power on ticks where `(tick − grace) % 600 === 0`; once provoked, also on every `tick % 600 === 0`. |
 | [`aiPowerChance`](../../src/sim/pacing.ts#L174) | 0.6 | probability | | Chance it casts on such a tick. |
 | [`aiManaSpareFactor`](../../src/sim/pacing.ts#L176) | 1.4 | × cost | | It casts only with at least 1.4× the power's cost in mana. |
+| [`aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) | 4 | tiles (Chebyshev) | | The AI skips an edit that reshapes a river or its banks while one of its houses is this close to the edited area (`riskyEdit`, #61; see [flattening safety](ai.md#flattening-safety)). |
 | [`aiBigYardAfterTick`](../../src/sim/pacing.ts#L183) | 4800 | ticks | 8 min | From then on it flattens the 5×5 around its cottages (radius 2 instead of 1). |
 | [`aiAttackGraceTicks`](../../src/sim/pacing.ts#L189) | 4800 | ticks | 8 min | Grace period: no attack wave before this tick unless the player provoked the rival (see [AI](ai.md#grace-period-and-provocation)). Was 20 min. |
 | [`aiProvokeRadius`](../../src/sim/pacing.ts#L191) | 6 | tiles (Chebyshev) | | A player Earthquake or Swamp aimed this close to a rival house provokes. Flood always does. |
@@ -143,24 +145,26 @@ period, the rival casts at least 2 powers, and the rival **wins** within 45 min 
 
 ### Measured pacing, default game
 
-Measured headless at `a6e991f` over 60 game minutes with the tick rng `mulberry32(12345)` and a completely passive
-player (no input). Default seeds are terrain 1, world 1. "Lost at" is the time the player was eliminated.
+Measured headless after #80 and #81 (sim code of `main` at `668ff34`) with
+`BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts`: 60 game minutes per seed, tick rng `mulberry32(12345)`,
+a completely passive player (no input). Default seeds are terrain 1, world 1. Selected columns of the printed table:
 
-| Seeds (terrain, world) | First wave | Waves | Result | Player Swamp / Earthquake affordable |
-|---|---|---|---|---|
-| (1, 1) default | 8.0 min | 4 | lost at 17.5 min | 4.4 / 7.1 min |
-| (2, 7) | 8.0 min | 3 | lost at 14.9 min | 4.7 / 8.1 min |
-| (42, 3) | 33.4 min | 8 | alive (416 people vs 649) | 4.2 / 6.6 min |
-| (3, 5) | 8.0 min | 3 | lost at 14.5 min | 4.5 / 8.2 min |
-| (7, 11) | 20.8 min | 13 | alive (84 people vs 739) | 4.2 / 6.5 min |
-| (10, 3) | 15.2 min | 9 | lost at 42.6 min | 4.2 / 6.6 min |
+| Seeds (terrain, world) | Rival provoked | First wave | Waves | First rival power | Player eliminated | Captures (max per house) | Rival houses lost to water | People player / rival |
+|---|---|---|---|---|---|---|---|---|
+| (1, 1) default | 11.2 min | 8.1 min | 4 | 7.0 min | 16.6 min | 6 (1) | 0 | 0 / 296 |
+| (2, 7) | never | 9.5 min | 3 | 7.0 min | 15.4 min | 9 (1) | 0 | 0 / 165 |
+| (42, 3) | 41.4 min | 18.1 min | 7 | 7.0 min | alive at 60 min | 53 (5) | 0 | 85 / 414 |
+| (3, 5) | never | 8.0 min | 3 | 8.0 min | 13.0 min | 8 (1) | 0 | 0 / 198 |
+| (7, 11) | 31.1 min | 17.1 min | 6 | 11.0 min | 35.1 min | 9 (1) | 0 | 0 / 369 |
+| (10, 3) | never | 16.1 min | 4 | 9.0 min | 25.2 min | 17 (1) | 4 | 0 / 275 |
 
-The first player house appeared within 0.6 s on every seed. The passive player's best house was a cottage on five seeds
-and a hut on (1, 1); none reached manor. The rival cast 5 to 32 powers per game.
+No walker was trapped on water on any seed. "Rival provoked" comes from player settlers fighting or raiding inside the rival's heartland,
+since the player gives no orders. The 4 rival houses lost to water on (10, 3) are the far-away river reroute of
+[#86](https://github.com/RandoRos/godgame-ai/issues/86). This run did not record when the player could afford Swamp or
+Earthquake; the earlier table with those columns (measured at `a6e991f`, before #80) is in the git history of this page.
 
-A passive player now loses on 4 of 6 seeds. The first wave lands exactly when the 8-minute grace ends whenever the rival
-is at least 5% ahead. This harsher curve is tracked as a design question in
-[#65](https://github.com/RandoRos/godgame-ai/issues/65) (its table was measured at `b7a9750`, before #55).
+A passive player now loses on 5 of 6 seeds. The first wave lands at the end of the 8-minute grace on (1, 1) and (3, 5).
+This harsh curve is tracked as a design question in [#65](https://github.com/RandoRos/godgame-ai/issues/65).
 The earlier, calmer tuning (20-minute grace, 1.2× strength ratio) is in the git history of this page.
 
 [`tests/settlerCombat.test.ts`](../../tests/settlerCombat.test.ts) pins settler combat: settlers engage enemies within
@@ -168,6 +172,11 @@ The earlier, calmer tuning (20-minute grace, 1.2× strength ratio) is in the git
 when defending at home, and a captured house holds for `recaptureCooldownTicks`.
 [`tests/balance.test.ts`](../../tests/balance.test.ts) guards six passive-player seeds: no house changes owner again within
 the cooldown, at most 8 captures of one house per game, no trapped walkers, no wave before the grace period unless
-provoked first. `BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts` prints the full table.
+provoked first. It plays 30 game minutes per seed by default and 60 with `BALANCE_LONG=1`, and checks that a replay of
+seed (42, 3) is deterministic. `BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts` prints the full table
+(the number is game minutes). [`tests/aiRivers.test.ts`](../../tests/aiRivers.test.ts) checks that seeds (1, 1) and (7, 11)
+lose no rival house to rivers in 20 minutes, and [`tests/territory.test.ts`](../../tests/territory.test.ts),
+[`tests/veteran.test.ts`](../../tests/veteran.test.ts), [`tests/stranded.test.ts`](../../tests/stranded.test.ts) and
+[`tests/expand.test.ts`](../../tests/expand.test.ts) cover #57, #58, #59 and #63.
 
 Changing mana, growth or upgrade numbers can break these. Run `pnpm test` after every change.
