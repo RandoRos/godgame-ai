@@ -196,8 +196,9 @@ describe('ecoVersion bumps only on visible changes', () => {
     expect(bumps).toBeLessThan(442 / 3);
     // Hash of forest + roads after 6000 ticks: a lock on the default game's ecology. First computed with the
     // pre-publish-cadence code (9f45868, '260ebf9d'); re-recorded when map generation gained great rivers/lakes,
-    // organic lakes (#3), active rival AI pacing (#11), and river barriers/bridges + slower mana (#12, #43).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('6440d65b');
+    // organic lakes (#3), active rival AI pacing (#11), river barriers/bridges + slower mana (#12, #43),
+    // and settler local auto-engage (#48).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('f096780a');
   }, 60000);
 
   it('vegetation forest and road thresholds align with sim ecoVersion bands (#13)', () => {
