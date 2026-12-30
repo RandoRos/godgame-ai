@@ -191,13 +191,14 @@ describe('swamp', () => {
   });
 
   it('kills enemy walkers that step onto it; own walkers never step on own swamps', () => {
-    // A sloped (unbuildable) land corridor, tiles z = 3..5, surrounded by water; swamps fill it for x >= 6.
+    // A sloped (unbuildable) land corridor, tiles z = 3..5, surrounded by water; swamps span x = 6..10,
+    // separating tribe 1 (west) from tribe 0 (east) so local auto-engage doesn't kill tribe 0 before it hits a swamp.
     const t = fakeTerrain(16, (_x, z) => (z === 4 ? 1 : z === 5 ? 2 : -1));
     const w = mkWorld(t);
-    for (let z = 3; z <= 5; z++) for (let x = 6; x < 16; x++) w.swamps.push({ x, z, tribe: 1 });
+    for (let z = 3; z <= 5; z++) for (let x = 6; x <= 10; x++) w.swamps.push({ x, z, tribe: 1 });
     const total = w.swamps.length;
-    addWalker(w, 0, 5, 4);
-    addWalker(w, 1, 1, 4); // kept apart from tribe 0 so combat doesn't kill tribe 0 before it hits a swamp
+    addWalker(w, 0, 11, 4);
+    addWalker(w, 1, 5, 4);
     const rng = mulberry32(4);
     let enemyDied = false;
     for (let i = 0; i < 400; i++) {

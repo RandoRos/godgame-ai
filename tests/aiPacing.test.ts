@@ -214,49 +214,71 @@ describe('a wave is a fixed draft, not a stream', () => {
   });
 });
 
-describe('settlers keep the peace', () => {
+describe('local auto-engage & defend stance (#48)', () => {
   /** No tile is flat on a checkerboard, so walkers wander and never settle. */
   const bumpy = () => fakeTerrain(16, (x, z) => 1 + ((x + z) & 1));
 
-  it('two settling walkers of rival tribes never fight; a walker under an Attack order does', () => {
-    const run = (stances: WorldState['stances']) => {
-      const w = mkWorld(bumpy());
-      w.stances = stances;
-      const a = addWalker(w, 0, 7, 8, 3);
-      const b = addWalker(w, 1, 8, 8, 3);
-      const rng = mulberry32(6);
-      let hits = 0;
-      for (let i = 0; i < 300; i++) {
-        a.x = 7.5; a.z = 8.5; b.x = 8.5; b.z = 8.5; // pinned side by side
-        tickWorld(w, rng);
-        for (const e of w.events) if (e.kind === 'combatHit') hits++;
-        w.events.length = 0;
-        if (!w.walkers.includes(a) || !w.walkers.includes(b)) break;
-      }
-      return hits;
-    };
-    expect(run(['settle', 'settle'])).toBe(0);
-    expect(run(['attack', 'settle'])).toBeGreaterThan(0);
-    expect(run(['settle', 'attack'])).toBeGreaterThan(0); // the rival's walkers are raiders under its order
+  it('settlers automatically engage nearby rival walkers without an Attack banner', () => {
+    const w = mkWorld(bumpy());
+    w.stances = ['settle', 'settle'];
+    const a = addWalker(w, 0, 6, 8, 4);
+    const b = addWalker(w, 1, 9, 8, 3); // 3 tiles apart = within settleAggroRadius
+    const rng = mulberry32(6);
+    let hits = 0;
+    for (let i = 0; i < 300; i++) {
+      tickWorld(w, rng);
+      for (const e of w.events) if (e.kind === 'combatHit') hits++;
+      w.events.length = 0;
+      if (!w.walkers.includes(a) || !w.walkers.includes(b)) break;
+    }
+    expect(hits).toBeGreaterThan(0);
+    expect(w.walkers.length).toBeLessThan(2);
   });
 
-  it('settlers next to an enemy house neither raid nor capture it', () => {
+  it('settlers spotting an adjacent enemy house damage it, while capture still requires a siege', () => {
     const w = mkWorld(flat(16));
     w.houses.push({ id: 1, tribe: 1, x: 8.5, z: 8.5, level: 1 });
-    const a = addWalker(w, 0, 7, 8, PACING.maxStrength);
-    const b = addWalker(w, 0, 9, 8, PACING.maxStrength);
+    const lone = addWalker(w, 0, 6, 8, PACING.maxStrength); // 2 tiles away, within settleAggroRadius
     const rng = mulberry32(5);
-    let raided = 0;
-    for (let i = 0; i < 600; i++) {
-      a.x = 7.5; a.z = 8.5; b.x = 9.5; b.z = 8.5;
-      w.walkers = w.walkers.filter((k) => k === a || k === b);
+    let damaged = 0;
+    for (let i = 0; i < 300; i++) {
+      lone.strength = PACING.maxStrength;
+      w.walkers = w.walkers.filter((k) => k === lone);
       tickWorld(w, rng);
-      for (const e of w.events) if (e.kind === 'houseDamaged' || e.kind === 'houseCaptured') raided++;
+      for (const e of w.events) if (e.kind === 'houseDamaged') damaged++;
       w.events.length = 0;
     }
-    expect(raided).toBe(0);
-    expect(w.houses[0]!.tribe).toBe(1);
-    expect(isProvoked(w, 1)).toBe(false); // so a passive player's settlers never end the grace period
+    expect(damaged).toBeGreaterThan(0);
+    expect(w.houses[0]!.tribe).toBe(1); // lone settler cannot capture below captureMinStrength
+    expect(isProvoked(w, 1)).toBe(false);
+  });
+
+  it('defend (gather) squads sally out to intercept approaching attackers and stay within defendLeashRadius', () => {
+    const w = mkWorld(flat(32));
+    w.stances = ['gather', 'settle'];
+    w.banners[0] = { x: 10, z: 16 };
+    // Defender starts at the Defend banner; enemy approaches within defendAggroRadius & defendLeashRadius.
+    const def = addWalker(w, 0, 10, 16, 6);
+    const foe = addWalker(w, 1, 16, 16, 2); // 6 tiles east (< defendAggroRadius=8, < defendLeashRadius=10)
+    const rng = mulberry32(11);
+    let hits = 0;
+    for (let i = 0; i < 250 && w.walkers.includes(foe); i++) {
+      tickWorld(w, rng);
+      for (const e of w.events) if (e.kind === 'combatHit') hits++;
+      w.events.length = 0;
+    }
+    expect(hits).toBeGreaterThan(0);
+    expect(w.walkers.includes(foe)).toBe(false);
+    expect(w.walkers.includes(def)).toBe(true);
+
+    // Once the threat is gone, a distant enemy far outside defendLeashRadius is ignored and the defender regroups.
+    const farFoe = addWalker(w, 1, 28, 16, 2);
+    for (let i = 0; i < 160; i++) {
+      farFoe.x = 28.5; farFoe.z = 16.5;
+      tickWorld(w, rng);
+      w.events.length = 0;
+    }
+    expect(Math.abs(Math.floor(def.x) - 10) + Math.abs(Math.floor(def.z) - 16)).toBeLessThanOrEqual(2);
   });
 });
 
