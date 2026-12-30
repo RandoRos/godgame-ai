@@ -43,6 +43,11 @@ export interface RenderSettings {
   vegetationDensity: number; // 0..1.5
   grass: boolean; // grass tufts
   props: boolean; // fields, animals, fences
+  /**
+   * Image textures (from the art texture sheets) for the grass and dirt terrain layers instead of the procedural
+   * ones. Live: swaps layer data and recompiles the terrain shader once (short hitch).
+   */
+  terrainPhotoTextures: boolean;
   fogDensity: number; // 0..2, 1 = default
   exposure: number; // 0.5..2
   saturation: number; // 0..2
@@ -65,7 +70,7 @@ const BASE: RenderSettings = {
   godRays: true, godRayStrength: 1, clouds: true, cloudShadows: true, cloudShadowDarkness: 0.45,
   antialias: true, reflections: true, reflectionScale: 0.5, waveHeight: 1,
   waveChoppiness: 1, waterClarity: 0.7, foam: 1, vegetationDensity: 1, grass: true,
-  props: true, fogDensity: 1, exposure: 1.0, saturation: 1.1,
+  props: true, terrainPhotoTextures: true, fogDensity: 1, exposure: 1.0, saturation: 1.1,
   environmentIntensity: 0.55, shadowTint: 1, highlightTint: 1, vignette: 0.22, sunAzimuth: 2.0, sunElevation: 0.66,
 };
 

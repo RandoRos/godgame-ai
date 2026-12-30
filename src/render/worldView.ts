@@ -3,7 +3,7 @@ import { WebGPURenderer } from 'three/webgpu';
 import { WATER_LEVEL } from '../sim/types';
 import type { SimEvent, WorldState } from '../sim/types';
 import { createHeightField, HF_RES } from './heightField';
-import type { TerrainUniforms } from './terrainLook';
+import type { TerrainSurfaceMaterial, TerrainUniforms } from './terrainLook';
 import { createOcean } from './water';
 import { createSkyEnvironment } from './envSky';
 import { createSunRig } from './envLight';
@@ -14,6 +14,7 @@ import { createCloudLayer } from './envClouds'; // [landscape]
 import { makeTerrainSurfaceMaterial } from './terrainLook';
 import { createTerrainRenderer, groundY, TERRAIN_SUB } from './terrainMesh';
 import { createTerrainTextures } from './texturesTerrain';
+import { loadPhotoLayers, NO_PHOTO, type PhotoLayers } from './terrainPhoto';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createEffectsLayer } from './effects';
@@ -59,6 +60,11 @@ export interface WorldView {
   warmUp(onProgress?: (fraction: number) => void): Promise<void>;
   /** Debug counters for the perf harness: LOD/culling state of the chunked layers. */
   renderStats(): Record<string, unknown>;
+  /**
+   * Resolves when the terrain photo textures (grass, dirt) are fetched, decoded and in the layer textures.
+   * Starts at construction; `ready` also waits for it. `onProgress` gets 0..1. Never rejects (falls back).
+   */
+  loadTextures(onProgress?: (fraction: number) => void): Promise<void>;
 }
 
 /** Ocean fields of RenderSettings; forwarded to the ocean's own applySettings when it has one. */
@@ -138,10 +144,35 @@ export function createWorldView(container: HTMLElement): WorldView {
   let terrainHash = 0;
   let terrainChanged = false;
   const terrainTextures = createTerrainTextures();
-  const terrainR = createTerrainRenderer((u) =>
-    makeTerrainSurfaceMaterial({ ...u, uWaterY: hfUniforms.uWaterY }, terrainTextures),
-  );
+  let terrainSurfaceMat: TerrainSurfaceMaterial | null = null;
+  const terrainR = createTerrainRenderer((u) => {
+    terrainSurfaceMat = makeTerrainSurfaceMaterial({ ...u, uWaterY: hfUniforms.uWaterY }, terrainTextures);
+    return terrainSurfaceMat;
+  });
   const terrainMesh = terrainR.mesh;
+  // Photo terrain layers: fetched in parallel with renderer init; failures keep the procedural layer.
+  let photoLayers: PhotoLayers | null = null;
+  let photoProgress: ((f: number) => void) | undefined;
+  const photoLoad = loadPhotoLayers(terrainTextures, {
+    base: import.meta.env.BASE_URL,
+    onProgress: (f) => photoProgress?.(f),
+  }).then((p) => {
+    photoLayers = p;
+    applyPhotoTextures();
+    console.info(`[terrain] photo textures ${p.loaded.grass ? 'grass' : '-'} ${p.loaded.dirt ? 'dirt' : '-'} in ${Math.round(p.loadMs)} ms`);
+  });
+  function applyPhotoTextures(): void {
+    if (disposed || !photoLayers) return;
+    const active = photoLayers.setEnabled(settings.terrainPhotoTextures);
+    terrainSurfaceMat?.setPhotoLayers(active);
+  }
+  function loadTextures(onProgress?: (fraction: number) => void): Promise<void> {
+    if (onProgress) {
+      photoProgress = onProgress;
+      if (photoLayers) onProgress(1);
+    }
+    return photoLoad;
+  }
   scene.add(terrainMesh);
 
   // Ocean to the horizon, with planar reflections in 'high'.
@@ -599,6 +630,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     if (changed('environmentIntensity')) scene.environmentIntensity = s.environmentIntensity;
     if (changed('sunAzimuth') || changed('sunElevation')) setSunAngles(s.sunAzimuth, Math.min(1.5, Math.max(0.05, s.sunElevation)));
     if (OCEAN_KEYS.some(changed)) applyOceanSettings(s);
+    if (changed('terrainPhotoTextures')) applyPhotoTextures();
   }
 
   function getSettings(): RenderSettings {
@@ -676,6 +708,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       shadowMapSize: sun.shadow.mapSize.x,
       shadows: rig.shadowStats(),
       riverRebuilds: rivers.version,
+      terrainPhoto: photoLayers ? { loaded: photoLayers.loaded, active: photoLayers.active, loadMs: Math.round(photoLayers.loadMs) } : { loaded: NO_PHOTO, active: NO_PHOTO, loadMs: -1 },
     };
   }
 
@@ -724,7 +757,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   entities.setProps(settings.props);
   applyOceanSettings(settings);
 
-  const ready = renderer.init().then(() => {
+  const ready = Promise.all([renderer.init(), photoLoad]).then(() => {
     if (disposed) return;
     rendererReady = true;
     resize();
@@ -733,6 +766,6 @@ export function createWorldView(container: HTMLElement): WorldView {
   return {
     scene, camera, renderer, ready, terrainMesh, update, render, resize, dispose, sun, setQuality,
     setSunAngles: (azimuth, elevation) => applySettings({ sunAzimuth: azimuth, sunElevation: elevation }),
-    applySettings, getSettings, backend, warmUp, renderStats,
+    applySettings, getSettings, backend, warmUp, renderStats, loadTextures,
   };
 }

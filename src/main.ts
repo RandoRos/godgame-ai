@@ -159,6 +159,9 @@ async function boot(): Promise<void> {
   view.update(world);
 
   if (!(await stage('renderer'))) return;
+  // Terrain photo textures (fetched since createWorldView); falls back to procedural layers on failure.
+  await view.loadTextures((p) => loading.progress(p * 0.9));
+  if (disposed) return;
   const initError = await ready;
   if (disposed) return;
   if (initError !== null) throw initError;
