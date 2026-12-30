@@ -18,6 +18,7 @@ import { loadPhotoLayers, NO_PHOTO, PHOTO_LAYERS, type PhotoLayers } from './ter
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createEffectsLayer } from './effects';
+import { createFireLayer } from './fireFx';
 import { createRiverLayer } from './rivers';
 import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
@@ -320,6 +321,8 @@ export function createWorldView(container: HTMLElement): WorldView {
   };
   const bannerGroups: [THREE.Group, THREE.Group] = [makeBannerGroup(0), makeBannerGroup(1)];
   const effects = createEffectsLayer(scene);
+  // Burning houses, ruins and forest fires (#77): flames, smoke, embers and scorch, rebuilt from world.fires each frame.
+  const fireFx = createFireLayer(scene);
 
   function updateBanners(world: WorldState): void {
     for (const tribe of [0, 1] as const) {
@@ -455,6 +458,7 @@ export function createWorldView(container: HTMLElement): WorldView {
         buildTerrain(world);
       }
       updateEntities(world, dt);
+      fireFx.update(world.fires, dt, (x, z) => groundY(world.terrain, x, z), camera, entities.tierBounds);
       updateSwamps(world);
       updateBanners(world);
       const bk = world.banners.map((b) => (b ? `${b.x},${b.z}` : '-')).join('|');
@@ -527,6 +531,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       effects.onEvents(events, world, (x, z) => groundY(world.terrain, x, z));
     }
     effects.update(dt);
+    fireFx.update(world.fires, dt, (x, z) => groundY(world.terrain, x, z), camera, entities.tierBounds);
     for (let t = 0; t < 2; t++) {
       if (bannerBounce[t]! > 0) {
         bannerBounce[t] = Math.max(0, bannerBounce[t]! - dt * 3.5);
@@ -769,6 +774,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     for (const c of bannerCloths) (c.material as THREE.Material).dispose();
     for (const m of bannerRingMats) m.dispose();
     effects.dispose();
+    fireFx.dispose();
     rivers.dispose();
     // [render-builder wiring]
     entities.dispose();

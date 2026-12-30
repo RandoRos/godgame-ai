@@ -5,7 +5,7 @@ import { PRESETS } from './settings';
 import { createRiverFixture } from './freshwaterFixture';
 import type { QualityPreset } from './settings';
 import { WATER_LEVEL } from '../sim/types';
-import type { Terrain, TribeId, WorldState } from '../sim/types';
+import type { Fire, FireStage, Terrain, TribeId, WorldState } from '../sim/types';
 
 const SIZE = 64;
 const N = SIZE + 1;
@@ -24,6 +24,9 @@ const VILLAGE: [number, number, number][] = [
 /** Plateau (x0, z0, x1, z1 in tiles, relative) and the raised castle terrace. */
 const PLATEAU = [0, 0, 20, 19];
 const TERRACE = [0, 0, 7, 7];
+
+/** Preview fire stage lengths in ticks (10 per second), for cycle=1; the sim's live in PACING.fireStageTicks. */
+const PREVIEW_FIRE_TICKS = [0, 40, 100, 80] as const;
 
 /** Village origins: blue north-west, red south-east; perf mode adds two more. */
 function villageOrigins(perf: boolean): [number, number, TribeId][] {
@@ -120,6 +123,9 @@ class FakeTerrain implements Terrain {
  * Query params: angle, dist, height (camera y), x, z, lookY (camera target), sunT (freeze the sun at time t),
  * tier=1..5 (frame the blue house of that tier up close), red=1 (use the red one), view=village|red (high
  * three-quarter view of a whole village), view=river (freshwater fixture; shot=wide|falls|lake|meander|delta), walkers=N, perf=1 (four villages, 60 houses, 240 walkers, sun frozen unless sunT is given).
+ * view=fire (#77): the house of `tier` (default 3; red=1 for the rival's) burns at stage=1|2|3 (ignition, engulfed,
+ * ruin; default 2), p=0..1 progress through the stage (default 0.5), cycle=1 plays ignition -> engulfed -> ruin in a
+ * loop (PREVIEW_FIRE_TICKS), fires=all sets every house of the framed village on fire at mixed stages (perf check).
  */
 export function startPreview(container: HTMLElement): () => void {
   const view = createWorldView(container);
@@ -145,6 +151,26 @@ export function startPreview(container: HTMLElement): () => void {
     world.walkers.push({ id: 100 + i, tribe: a.tribe, x: a.x + 0.5, z: a.z + 0.5, strength: 1 + (i % 5) });
   }
   if (!riverView) for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 27 + dx, z: 54 + dz, tribe: 1 });
+  // view=fire: turn the framed house (or with fires=all every house of its village) into fires.
+  const fireView = qs.get('view') === 'fire';
+  const fireCycle = fireView && qs.get('cycle') === '1';
+  if (fireView) {
+    const tierQ = Number(qs.get('tier') ?? 3) || 3;
+    const tribeQ: TribeId = qs.get('red') === '1' ? 1 : 0;
+    const stageQ = Math.min(3, Math.max(1, Number(qs.get('stage') ?? 2) || 2)) as FireStage;
+    const pQ = Math.min(1, Math.max(0, Number(qs.get('p') ?? 0.5)));
+    const all = qs.get('fires') === 'all';
+    const fires: Fire[] = [];
+    world.houses = world.houses.filter((h) => {
+      const framed = h.tribe === tribeQ && h.level === tierQ && !fires.some((f) => f.level === tierQ);
+      if (!framed && !(all && h.tribe === tribeQ)) return true;
+      const stage = (all && !framed ? 1 + (h.id % 3) : stageQ) as FireStage;
+      const len = PREVIEW_FIRE_TICKS[stage];
+      fires.push({ id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level, stage, stageTicks: len, ticksLeft: Math.max(1, Math.round(len * (1 - pQ))) });
+      return false;
+    });
+    world.fires = fires;
+  }
 
   let raf = 0;
   let hq = true;
@@ -161,14 +187,15 @@ export function startPreview(container: HTMLElement): () => void {
   // Optional fixed camera for screenshots, e.g. preview.html?angle=0.8&dist=14&height=9&x=18&z=20
   const q = new URLSearchParams(location.search);
   const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d);
-  const tier = num('tier', 0);
+  const tier = num('tier', fireView ? 3 : 0);
   const focus = tier ? PREVIEW_HOUSES.find((s) => s.level === tier && s.tribe === (q.get('red') === '1' ? 1 : 0)) : undefined;
   const fy = focus ? groundY(terrain, focus.x + 0.5, focus.z + 0.5) : 7;
   // view=village|red: the reference's high three-quarter view over the blue (or red) village.
   const viewName = q.get('view');
   const vo = viewName === 'red' ? villageOrigins(PERF)[1] : viewName === 'village' ? villageOrigins(PERF)[0] : undefined;
   const vy = vo ? groundY(terrain, vo[0] + 10, vo[1] + 10) : 0;
-  const tierDist = [0, 2.2, 2.6, 3.4, 4.6, 6.2];
+  // Fire shots pull back and look higher so the smoke column fits.
+  const tierDist = fireView ? [0, 4.2, 4.6, 5.4, 6.6, 8.2] : [0, 2.2, 2.6, 3.4, 4.6, 6.2];
   // view=river&shot=wide|falls|lake|meander|delta: framed shots of the freshwater fixture (other params override).
   const RIVER_SHOTS: Record<string, [number, number, number, number, number, number]> = {
     // angle, dist, height, x, z, lookY
@@ -189,7 +216,7 @@ export function startPreview(container: HTMLElement): () => void {
       height: num('height', focus ? fy + tierDist[tier] * 0.8 : 30),
       x: num('x', focus ? focus.x + 0.5 : 32),
       z: num('z', focus ? focus.z + 0.5 : 32),
-      lookY: num('lookY', focus ? fy + 0.25 + tier * 0.05 : 7),
+      lookY: num('lookY', focus ? fy + 0.25 + tier * 0.05 + (fireView ? 0.6 + tier * 0.12 : 0) : 7),
     };
   // Debug: hide=veg,houses,walkers hides layers by mesh name prefix.
   const hide = (q.get('hide') ?? '').split(',').filter(Boolean);
@@ -248,6 +275,13 @@ export function startPreview(container: HTMLElement): () => void {
     view.sun.position.set(32 + Math.cos(ts * 0.1) * 70, 20 + a * 70, 32 + Math.sin(ts * 0.1) * 70);
     // Walkers move in 100 ms steps like the sim tick; some stand still.
     const tick = Math.floor(t * 10);
+    if (fireCycle && world.fires) {
+      const total = PREVIEW_FIRE_TICKS[1] + PREVIEW_FIRE_TICKS[2] + PREVIEW_FIRE_TICKS[3];
+      let k = tick % total;
+      let stage: FireStage = 1;
+      while (stage < 3 && k >= PREVIEW_FIRE_TICKS[stage]) { k -= PREVIEW_FIRE_TICKS[stage]; stage = (stage + 1) as FireStage; }
+      for (const f of world.fires) { f.stage = stage; f.stageTicks = PREVIEW_FIRE_TICKS[stage]; f.ticksLeft = f.stageTicks - k; }
+    }
     world.walkers.forEach((w, i) => {
       const [a, b] = routes[i];
       // Ping-pong along the route at ~0.6 tiles/s, offset sideways so walkers do not stack.
