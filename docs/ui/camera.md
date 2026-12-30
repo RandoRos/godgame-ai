@@ -5,11 +5,12 @@ and a look-at point that follows the ground height. The math is in `cameraMath.t
 
 ## `createCameraController(camera, dom, opts)`
 
-[`createCameraController`](../../src/ui/camera.ts#L58) returns a [`CameraController`](../../src/ui/camera.ts#L33).
-`main.ts` passes `{ size: terrain.size, groundY }` and then calls `focus(size / 2, size / 2)`.
+[`createCameraController`](../../src/ui/camera.ts#L60) returns a [`CameraController`](../../src/ui/camera.ts#L35).
+`main.ts` computes `{ target, yaw }` from [`startingCameraFor`](../../src/ui/cameraMath.ts#L70)`(world, 0)` so the game opens framed on the player's starting village looking inward from the seaward side (#73), and passes `{ size: terrain.size, groundY, target, yaw }`.
 
 | Option ([`CameraOptions`](../../src/ui/camera.ts#L7)) | Default | Meaning |
 |---|---|---|
+| `target` | `(size / 2, size / 2)` | Initial look-at point on the ground (clamped to bounds), applied immediately on frame 1. |
 | `pitch` | 47° | Fixed angle above the horizon. |
 | `minDist` / `maxDist` | 8 / 150 | Zoom limits (world units from the target). |
 | `distance` | 22 | Start distance. |
@@ -30,7 +31,7 @@ and a look-at point that follows the ground height. The math is in `cameraMath.t
 | Mouse wheel | Zoom (`zoomDist`, sensitivity 0.0015, multiplicative). |
 | Minimap click/drag, alert click | `focus(x, z)` glides the target there. |
 
-Key bindings are the private [`KEYS`](../../src/ui/camera.ts#L53) map in camera.ts.
+Key bindings are the private [`KEYS`](../../src/ui/camera.ts#L55) map in camera.ts.
 
 ## Methods
 
@@ -41,12 +42,13 @@ Key bindings are the private [`KEYS`](../../src/ui/camera.ts#L53) map in camera.
 
 | Symbol | What it does |
 |---|---|
-| [`damp`](../../src/ui/cameraMath.ts#L12) / [`dampAngle`](../../src/ui/cameraMath.ts#L25) | Frame-rate independent exponential smoothing. |
-| [`angleDelta`](../../src/ui/cameraMath.ts#L17) | Shortest signed angle difference. |
-| [`panDelta`](../../src/ui/cameraMath.ts#L33) | World pan for right/forward input at a yaw. |
-| [`zoomDist`](../../src/ui/cameraMath.ts#L47) | Wheel zoom, clamped. |
-| [`orbitOffset`](../../src/ui/cameraMath.ts#L56) | Camera offset from yaw, pitch, distance. |
-| [`rayToGround`](../../src/ui/cameraMath.ts#L68) | Ray/plane intersection with a distance clamp. |
+| [`damp`](../../src/ui/cameraMath.ts#L14) / [`dampAngle`](../../src/ui/cameraMath.ts#L27) | Frame-rate independent exponential smoothing. |
+| [`angleDelta`](../../src/ui/cameraMath.ts#L19) | Shortest signed angle difference. |
+| [`panDelta`](../../src/ui/cameraMath.ts#L35) | World pan for right/forward input at a yaw. |
+| [`zoomDist`](../../src/ui/cameraMath.ts#L49) | Wheel zoom, clamped. |
+| [`orbitOffset`](../../src/ui/cameraMath.ts#L58) | Camera offset from yaw, pitch, distance. |
+| [`startingCameraFor`](../../src/ui/cameraMath.ts#L70) | Initial `{ target, yaw }` centred on a tribe's start site looking inward from the seaward side (#73). |
+| [`rayToGround`](../../src/ui/cameraMath.ts#L99) | Ray/plane intersection with a distance clamp. |
 
 ## What to change
 

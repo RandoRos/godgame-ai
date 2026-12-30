@@ -4,7 +4,7 @@ import { createWorldView } from './render';
 import { groundY } from './render/worldView';
 import { DEFAULT_SETTINGS, PRESETS } from './render/settings';
 import {
-  createCameraController, createPicker, attachInput, createHud,
+  createCameraController, startingCameraFor, createPicker, attachInput, createHud,
   createPowerBar, createDebugPanel, advanceClock,
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
   createCommandBar, createGameOverOverlay, createAlertFeed,
@@ -52,9 +52,11 @@ async function boot(): Promise<void> {
   if (disposed) return;
   const dom = view.renderer.domElement;
   const gy = (x: number, z: number) => groundY(terrain, x, z);
-  const camCtl = createCameraController(view.camera, dom, { size: terrain.size, groundY: gy });
+  const startCam = startingCameraFor(world, 0);
+  const camCtl = createCameraController(view.camera, dom, {
+    size: terrain.size, groundY: gy, target: startCam.target, yaw: startCam.yaw,
+  });
   disposers.push(() => camCtl.dispose());
-  camCtl.focus(terrain.size / 2, terrain.size / 2);
   const picker = createPicker(view.camera, dom, () => view.terrainMesh, terrain.size);
   let disarmOrder = () => {};
   const powerBar = createPowerBar(container, {
