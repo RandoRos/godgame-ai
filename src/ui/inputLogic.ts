@@ -5,7 +5,7 @@ import type { PickResult } from './picking';
 export const PLAYER_TRIBE: TribeId = 0;
 
 /** RTS target-click order modes (select order, then click map to place banner + set stance). */
-export type OrderTargetMode = 'gather' | 'attack';
+export type OrderTargetMode = 'settle' | 'gather' | 'attack';
 
 export type InputMode =
   | { kind: 'raise' }

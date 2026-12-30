@@ -292,7 +292,7 @@ export function createWorldView(container: HTMLElement): WorldView {
         bannerBaseY[tribe] = by;
         bannerAttack[tribe] = world.stances[tribe] === 'attack';
         bannerRingMats[tribe].color.set(
-          tribe === 1 ? '#ff4a3a' : bannerAttack[tribe] ? '#ff9b3d' : '#66c2ff',
+          tribe === 1 ? '#ff4a3a' : bannerAttack[tribe] ? '#ff9b3d' : world.stances[tribe] === 'settle' ? '#58e080' : '#66c2ff',
         );
         g.position.set(bx, by, bz);
         g.visible = true;
