@@ -1,7 +1,7 @@
 # Rendering architecture
 
 `src/render/` draws a `WorldState` with three.js r188 `WebGPURenderer` (native WebGPU, automatic WebGL2 fallback) and
-TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L85) is the only entry point
+TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L87) is the only entry point
 that `main.ts`, the previews and the UI use.
 
 This page is the summary. Each module has its own page under [`docs/render/`](../render/):
@@ -14,7 +14,7 @@ This page is the summary. Each module has its own page under [`docs/render/`](..
 | Ocean | `ocean.ts`, `oceanWaves.ts`, `oceanTextures.ts`, `water.ts` | [ocean](../render/ocean.md) |
 | Rivers | `rivers.ts`, `riverProps.ts` | [rivers](../render/rivers.md) |
 | Sky, sun, clouds, shadows | `envSky.ts`, `envLight.ts`, `shadowCache.ts`, `envClouds.ts` | [sky, light, shadows](../render/sky-light-shadows.md) |
-| Post | `postPipeline.ts` | [post pipeline](../render/post-pipeline.md) |
+| Post | `postPipeline.ts`, `sceneNormals.ts` | [post pipeline](../render/post-pipeline.md) |
 | Houses, villagers, props | `models.ts`, `props.ts`, `propsKit.ts` | [models and props](../render/models-and-props.md) |
 | Vegetation | `vegetation.ts` | [vegetation](../render/vegetation.md) |
 | Chunked instancing | `instanceChunks.ts` | [instance chunks](../render/instance-chunks.md) |
@@ -37,8 +37,9 @@ Walkers and animals are refilled every frame. Without events (the render preview
 1. picks a terrain LOD per 8×8-tile chunk (2 px error target) and near/far/hidden per instance chunk,
 2. updates sky/IBL (re-baked only when the sun turns more than 2° and at most every 0.5 s), water and cloud uniforms,
 3. renders the ocean's planar reflection with forced coarse LODs, if reflections are on,
-4. renders through the TSL post pipeline (scene MRT → TRAA → GTAO → contact and cloud shadows → bloom → grade and god rays →
-   AgX + sRGB), or straight to the canvas when no post effect is enabled.
+4. renders through the TSL post pipeline (scene MRT with view normals, lit with the previous frame's GTAO → TRAA → GTAO →
+   contact and cloud shadows → bloom → grade and god rays → AgX + sRGB with dithering), or straight to the canvas when no
+   post effect is enabled ([post pipeline](../render/post-pipeline.md#ambient-occlusion-in-lighting)).
 
 Shadows come from a 3-cascade `CSMShadowNode` on the sun ([sky, light, shadows](../render/sky-light-shadows.md)). Cascade maps
 are cached and re-rendered only when the view leaves a 15% margin, the sun turns, or static casters change
@@ -48,7 +49,8 @@ are cached and re-rendered only when the view leaves a 15% margin, the sun turns
 
 - **Chunked terrain with LOD**: per-chunk index buffers for strides 1, 2, 5, 10 with crack-free curtains; flat tiles drawn as one quad.
 - **Chunked instancing**: `ChunkedInstances` per kind with frustum culling, distance LOD and draw-distance culling.
-- **BatchedMesh props**: static settlement props in three `BatchedMesh` buckets.
+- **Per-kind instanced props**: static settlement props and riverside props use one frustum-culled `InstancedMesh` per kind.
+  They replaced `BatchedMesh` buckets in #32, because `BatchedMesh` expanded into many draw calls on WebGPU.
 - **Far LODs** for houses (40 units), villagers (18), trees and bushes (26); grass hidden beyond 34.
 - **Coarse reflection pass**: terrain LOD 2, far houses and trees, small objects culled by name prefix.
 - **Lazy post**: the pipeline is built only when needed, and GTAO, bloom and TRAA leave the node graph when off.
@@ -60,7 +62,7 @@ are cached and re-rendered only when the view leaves a 15% margin, the sun turns
 
 The measurements below were taken before the WebGPU/TSL migration, when the renderer was `WebGLRenderer` with
 `EffectComposer`, SMAA and a single 4096 shadow map. They are kept for context. The current perf harness is described in
-[perf harness](../render/perf-harness.md); it no longer collects per-pass GPU timings.
+[perf harness](../render/perf-harness.md); since #81 it times passes again with r188 `GPUTimer`, on WebGPU only.
 
 ### Measuring (old harness)
 
@@ -128,7 +130,8 @@ That fits the budget easily, and the main remaining CPU lever is listed below.
   about 0.13 units of error at stride 2, so most chunks stay at full resolution. Per-tile strides
   with curtains only where neighbours differ would cut terrain triangles further.
 - House LOD: tier 4–5 houses are 10–30k triangles each, with no far variant yet.
-- Draw calls: `BatchedMesh` (multi-draw) could merge all vegetation kinds into one draw per chunk.
+- Draw calls: `BatchedMesh` (multi-draw) could merge all vegetation kinds into one draw per chunk. (Later, #32 moved the props
+  away from `BatchedMesh` because it expanded into many draws on WebGPU.)
 - The ocean reflection pass (owned by the ocean module) re-renders the whole scene at reflection
   resolution. A layer mask for small objects (grass, walkers, props) would make it cheaper.
 

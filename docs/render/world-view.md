@@ -1,6 +1,6 @@
 # World view (`src/render/worldView.ts`)
 
-**Purpose.** The only render entry point used by `main.ts`, the previews and the UI. [`createWorldView`](../../src/render/worldView.ts#L85)
+**Purpose.** The only render entry point used by `main.ts`, the previews and the UI. [`createWorldView`](../../src/render/worldView.ts#L87)
 builds the renderer, scene, camera and every render layer, and returns a [`WorldView`](../../src/render/worldView.ts#L28). It reads
 `WorldState` and never writes it.
 
@@ -17,6 +17,7 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 | `setQuality('low' \| 'high')` | `applySettings(PRESETS[q])`. |
 | `setSunAngles(azimuth, elevation)` | `applySettings({ sunAzimuth, sunElevation })`. |
 | `backend()` | `'webgpu'` or `'webgl2'` ([backend](backend.md)). |
+| `warmUp(onProgress?)` | Boot-time shader warm-up (#32): temporarily shows hidden objects (banners and the swamp mesh moved to y = −100, empty instanced meshes with `count = 1`, a placeholder swamp triangle), hides meshes without geometry, runs `renderer.compileAsync(scene, camera)` with progress, then restores everything. |
 | `renderStats()` | GPU caps, terrain LOD stats, vegetation/entity chunk stats (vegetation adds re-scatter counters), active post passes, shadow map size, `shadows` (`{ cascadeRenders, lastFrame, cascades }` from the [shadow cache](sky-light-shadows.md#shadow-cache)), `riverRebuilds`. |
 | `dispose()` | Frees everything and removes the canvas. |
 
@@ -24,17 +25,20 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 
 | Symbol | Value | Meaning |
 |---|---|---|
-| [`MAX_HOUSES`](../../src/render/worldView.ts#L65) | 2048 | House instance capacity passed to the entity layer. |
-| [`MAX_WALKERS`](../../src/render/worldView.ts#L66) | 4096 | Walker instance capacity. |
-| [`MAX_SWAMPS`](../../src/render/worldView.ts#L67) | 4096 | Swamps beyond this are not drawn (one console warning). |
-| [`WATER_Y`](../../src/render/worldView.ts#L73) | `WATER_LEVEL + 0.2` | Water surface height, slightly above the sim water level so flat tiles at 0 read as shallow water. |
-| [`FOG_DENSITY`](../../src/render/worldView.ts#L76) | 0.0024 | `FogExp2` density, multiplied by `fogDensity`. |
-| [`TERRAIN_PIXEL_ERROR`](../../src/render/worldView.ts#L78) | 2 | Terrain LOD target error in drawing-buffer pixels. |
-| [`SUN_AZIMUTH`](../../src/render/worldView.ts#L81), [`SUN_ELEVATION`](../../src/render/worldView.ts#L82) | 2.0 rad, 42° | Initial sun angles before settings apply (settings default: 2.0 and 0.73 rad). |
-| [`SUN_DISTANCE`](../../src/render/worldView.ts#L83) | 120 | Sun distance from its target, used to place the light. |
-| [`OCEAN_KEYS`](../../src/render/worldView.ts#L63) | 6 keys | Settings forwarded to the ocean. |
+| [`MAX_HOUSES`](../../src/render/worldView.ts#L67) | 2048 | House instance capacity passed to the entity layer. |
+| [`MAX_WALKERS`](../../src/render/worldView.ts#L68) | 4096 | Walker instance capacity. |
+| [`MAX_SWAMPS`](../../src/render/worldView.ts#L69) | 4096 | Swamps beyond this are not drawn (one console warning). |
+| [`WATER_Y`](../../src/render/worldView.ts#L75) | `WATER_LEVEL + 0.2` | Water surface height, slightly above the sim water level so flat tiles at 0 read as shallow water. |
+| [`FOG_DENSITY`](../../src/render/worldView.ts#L78) | 0.0024 | `FogExp2` density, multiplied by `fogDensity`. |
+| [`TERRAIN_PIXEL_ERROR`](../../src/render/worldView.ts#L80) | 2 | Terrain LOD target error in drawing-buffer pixels. |
+| [`SUN_AZIMUTH`](../../src/render/worldView.ts#L83), [`SUN_ELEVATION`](../../src/render/worldView.ts#L84) | 2.0 rad, 38° | Initial sun angles before settings apply (settings default: 2.0 and 0.66 rad, about 38°). |
+| [`SUN_DISTANCE`](../../src/render/worldView.ts#L85) | 120 | Sun distance from its target, used to place the light. |
+| [`OCEAN_KEYS`](../../src/render/worldView.ts#L65) | 6 keys | Settings forwarded to the ocean. |
 
-Scene defaults set here: fog colour `(0.62, 0.7, 0.78)`, `scene.environmentIntensity = 0.75`.
+Scene and renderer defaults set here: fog colour `(0.62, 0.7, 0.78)`; `scene.environmentIntensity` from the
+`environmentIntensity` setting (default 0.55, was a fixed 0.75 before #81); `AgXToneMapping` with exposure 1.0 (setting
+`exposure`, was 1.1); `renderer.dithering = true`, which the post pipeline's tone-map/sRGB output applies on both backends
+against 8-bit banding in the sky, haze and water gradients.
 
 ## Layers it creates
 
@@ -54,7 +58,8 @@ Scene defaults set here: fog colour `(0.62, 0.7, 0.78)`, `scene.environmentInten
 
 Swamps and tribe banners are drawn directly in `worldView.ts`: a vertex-coloured mesh draped over swamp tiles
 (colours `#465626`, `#5e5630`, `#34502c`), and per tribe a pole, gold orb, pennant (`#2f7fff` blue / `#e03a2f` red) and a ground ring.
-The player's ring turns orange (`#ff9b3d`) and pulses in `attack` stance; a newly placed banner bounces.
+The rival's ring is always red (`#ff4a3a`). The player's ring is orange (`#ff9b3d`) and pulses under `attack`, green (`#58e080`)
+under `settle` (an Expand banner) and blue (`#66c2ff`) under `gather` (Defend); a newly placed banner bounces.
 
 ## `update(world, events?)`
 
@@ -85,8 +90,9 @@ Without `events` (the render preview), it hashes `terrain.heights` each frame an
 4. If `reflections` is on: force coarse LODs (terrain LOD 2, low-poly houses and trees), render the ocean's planar
    reflection, restore LODs.
 5. Ocean follows the camera.
-6. If any post effect is needed (`needsPost`: AO, contact shadows, bloom, cloud shadows, god rays, antialias, or
-   saturation ≠ 1) render through the post pipeline; otherwise render the scene directly.
+6. If any post effect is needed (`needsPost`: AO, contact shadows, bloom, cloud shadows, god rays, antialias,
+   saturation ≠ 1, or `vignette`, `shadowTint` or `highlightTint` above 0) render through the post pipeline; otherwise
+   render the scene directly. With the default grade (vignette 0.22, tints 1) every preset uses the post pipeline.
 
 ## What to change
 

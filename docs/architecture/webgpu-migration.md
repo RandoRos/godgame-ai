@@ -13,6 +13,7 @@ Wins that worked on WebGL2 and carried over to WebGPU:
   houses, props, walkers and animals.
 - **Far LOD silhouettes for all 5 house tiers** (`models.ts`): beyond `HOUSE_LOD_DISTANCE` (40 units) and in ocean reflections.
 - **`BatchedMesh` props** (`props.ts`): static settlement props in 3 buckets (`props-field`, `props-small`, `props-tall`) with per-instance colour.
+  Replaced in #32 by one `InstancedMesh` per kind under the same group names ([models and props](../render/models-and-props.md#settlement-props-propsts)).
 - **Coarse reflection pass LOD** (`terrainMesh.ts`, `models.ts`, `vegetation.ts`, `worldView.ts`): reflections force terrain LOD 2 plus far house
   and tree LODs, and skip small props and VFX.
 - **Contact shadows and sun-projected god rays** (`postPipeline.ts`).

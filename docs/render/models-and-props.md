@@ -1,4 +1,4 @@
-# Models, props, BatchedMesh and LOD (`models.ts`, `props.ts`, `propsKit.ts`)
+# Models, props and LOD (`models.ts`, `props.ts`, `propsKit.ts`)
 
 All entity models are procedural: no model files. They are built from primitives with the `Kit` part merger and shaded
 by one shared TSL entity material.
@@ -21,7 +21,7 @@ by one shared TSL entity material.
 - [`C`](../../src/render/propsKit.ts#L54): the sRGB colour palette.
 - [`TRIBE_COLORS`](../../src/render/propsKit.ts#L782): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
 - [`makeEntityMaterial`](../../src/render/propsKit.ts#L630)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
-  `'batched'` (BatchedMesh props; tint from `batchColor`), `'walker'` (walk cycle; tint from `aWalk.z`). A `MeshStandardNodeMaterial`
+  `'batched'` (tint from `batchColor`; no longer used since #32 replaced the `BatchedMesh` props), `'walker'` (walk cycle; tint from `aWalk.z`). A `MeshStandardNodeMaterial`
   (a `WalkerNodeMaterial` subclass for walkers), so lighting, shadows, fog and IBL apply. All three modes use the procedural pattern bump.
 - Walker limb swing: `WalkerNodeMaterial` overrides `setupPosition` and rotates `positionLocal`, `normalLocal` and (when TRAA's
   velocity pass needs it) `positionPrevious` about the model's local X axis through `(0, pivot, 0)` by
@@ -43,16 +43,28 @@ blue banners; the rival's is stone with terracotta roofs and red banners.
 | [`TIER_SCALE`](../../src/render/models.ts#L25) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
 | [`makeHouseGeometries`](../../src/render/models.ts#L442) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
 | [`makeHouseLodGeometries`](../../src/render/models.ts#L451) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
-| [`makeWalkerGeometry`](../../src/render/models.ts#L506) | `(variant, lo)` | Villager; 2 variants, each with a low-poly version. |
-| [`houseYaw`](../../src/render/models.ts#L599) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
-| [`houseBaseY`](../../src/render/models.ts#L604) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
-| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L614) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
-| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L610) | 18 | Low-poly villager beyond this. |
-| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L612) | 160 | Walkers not drawn beyond this. |
+| [`makeWalkerGeometry`](../../src/render/models.ts#L510) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
+| [`houseYaw`](../../src/render/models.ts#L732) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
+| [`houseBaseY`](../../src/render/models.ts#L737) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
+| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L747) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
+| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L743) | 18 | Low-poly villager beyond this. |
+| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L745) | 160 | Walkers not drawn beyond this. |
 
-[`createEntityLayer`](../../src/render/models.ts#L616)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L573):
-ten house layers (5 tiers × 2 tribes, 32-tile chunks), two walker layers (16-tile chunks, no shadows, dynamic, `color: false`,
-per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or terrain change; walkers every frame. `setForceLod(true)` forces far house
+[`createEntityLayer`](../../src/render/models.ts#L749)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L706):
+ten house layers (5 tiers × 2 tribes, 32-tile chunks), three walker layers, one per variant (16-tile chunks, no shadows, dynamic,
+`color: false`, per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or
+terrain change; walkers every frame. Sim walkers use variant 2 when `w.soldier` is set, else `id & 1`; chore villagers use
+`variant & 1`. Walker scale is `1 + min(0.24, strength × 0.025)`.
+
+Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L650), since #42): the sim moves walkers one tile per step, and
+the layer glides each one from its previous drawn position to the new tile at constant speed. It learns each walker's step
+interval (`stepDur`, start 1.35 s, blended 65/35 with each observed interval between 0.04 and 3 s, clamped to 0.06..2 s) and
+spends `0.96 × stepDur` on the segment, so walkers move continuously at any game speed and on roads. Jumps over 3.5 tiles snap.
+Yaw turns toward the segment direction with rate 12/s; the limb phase advances 28 per world unit walked.
+
+On a bridge tile the walker is lifted onto the deck: `y = max(ground, base + 0.05 + sin(frac × π) × 0.14)`, where
+`base = max(ground + 0.02, waterSurface − 0.03)` (or `ground + 0.04` without a surface) and `frac` is the position along
+the bridge axis. `setForceLod(true)` forces far house
 geometry for the reflection pass. `setProps(on)` toggles settlement props.
 
 ## WebGPU vertex-buffer budget
@@ -60,7 +72,7 @@ geometry for the reflection pass. `setProps(on)` toggles settlement props.
 WebGPU allows 8 vertex buffers per render pipeline ([`WEBGPU_MAX_VERTEX_BUFFERS`](../../src/render/propsKit.ts#L128)).
 [`countVertexBuffers`](../../src/render/propsKit.ts#L137)`(mesh, velocity = true)` gives an upper bound: every geometry attribute
 (interleaved attributes sharing a buffer count once), plus `instanceMatrix`, `instanceColor` if present, and the previous
-`instanceMatrix` that the TRAA velocity pass adds. `BatchedMesh` adds none (matrices and colours come from textures).
+`instanceMatrix` that the TRAA velocity pass adds.
 
 | Mesh | Buffers |
 |---|---|
@@ -87,10 +99,13 @@ claimed (bigger houses claim first). The claim grid ([`CLAIM_RES`](../../src/ren
 
 Chore villagers walk short paths per tier (`CHORES`); they are drawn by the entity layer with the walker meshes.
 
-Rendering: static kinds are packed into three `BatchedMesh` buckets with per-instance colour:
-`props-field` (fields, cap [`CAP_FIELDS`](../../src/render/props.ts#L501) 1536), `props-small` (haystack, woodpile, barrels, well, cart, pen, banner pole,
-cap 2048) and `props-tall` (watchtower, windmill, cap 512). Animals (sheep, cow, cap 768) and windmill sails (cap 128) are
-`ChunkedInstances` updated every frame, hidden beyond 120 units.
+Rendering (since #32): one frustum-culled `InstancedMesh` per static kind (named `props-<kind>`, with per-instance colour and
+the house material), grouped under `props-field` (fields), `props-small` (haystack, woodpile, barrels, well, cart, pen,
+banner pole) and `props-tall` (watchtower, windmill). The group names keep the ocean's reflection cull list working.
+They replaced three `BatchedMesh` buckets, which expanded into many draws on WebGPU. Caps per kind
+([`CAP_KIND`](../../src/render/props.ts#L501)): green and gold fields 768 each, haystack, woodpile, barrels and cart 384, pen,
+banner pole, watchtower and windmill 256, well 192. Empty kinds are hidden. Animals (sheep, cow, cap 768) and windmill
+sails (cap 128) are `ChunkedInstances` updated every frame, hidden beyond 120 units.
 
 ## What to change
 

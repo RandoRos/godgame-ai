@@ -9,4 +9,4 @@
 | [`applyGodCursor`](../../src/ui/cursor.ts#L33) | Applies it to an element; `set(kind)` switches; `dispose()` restores the previous cursor. |
 
 `main.ts` applies it to the game container and picks the kind each frame: `power` while a power is selected or an order is
-armed, `lower` for the lower tool, else `pointer`.
+armed, `lower` for the lower tool, else `pointer` (the Raise tool and the neutral [inspect cursor](inspect-tooltip.md)).

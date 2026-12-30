@@ -11,7 +11,7 @@ without diffing the whole world every frame.
 | [`drainEvents`](../../src/sim/events.ts#L19) | `(world) => SimEvent[]` | Returns all pending events and empties the buffer. |
 | [`MAX_PENDING_EVENTS`](../../src/sim/events.ts#L9) | 4096 | When the buffer reaches this size, the oldest half is dropped (bounds memory in headless runs that never drain). |
 
-## Event kinds ([`SimEvent`](../../src/sim/types.ts#L131))
+## Event kinds ([`SimEvent`](../../src/sim/types.ts#L137))
 
 Tile edits, banners and swamps use integer tile coordinates; houses, walkers and powers use world coordinates.
 Every event has `tick`.
@@ -24,18 +24,18 @@ Every event has `tick`.
 | `bannerPlaced` | `tribe, x, z` | actions | worldView (banner, bounce, effects), alerts (rival war banner) |
 | `bannerCleared` | `tribe` | actions, people (banner on water) | worldView |
 | `houseBuilt` / `houseUpgraded` / `houseDowngraded` | `id, tribe, x, z, level` or `from, to` | people | worldView (house layout) |
-| `houseDestroyed` | `id, tribe, x, z, level` | people | worldView, effects |
+| `houseDestroyed` | `id, tribe, x, z, level` | people (tile no longer flat, or flooded by a river or lake; a house absorbed by [consolidation](house-consolidation.md)) | worldView, effects |
 | `houseDamaged` | `id, tribe, x, z, remainingPop` | raids | effects, alerts (player house) |
 | `houseCaptured` | `id, fromTribe, toTribe, x, z, level` | raids | worldView, effects, alerts |
-| `walkerSpawned` | `id, tribe, x, z, strength, reason` | people (`release`, `evict`) | (none in render at this commit) |
+| `walkerSpawned` | `id, tribe, x, z, strength, reason` | people (`release`; `evict` for destroyed houses and consolidation overflow) | (none in render at this commit) |
 | `walkerMerged` | `survivorId, absorbedId, tribe, x, z, strength` | merge pass | (none) |
 | `walkerDied` | `id, tribe, x, z, cause` | people | effects (colour by cause) |
 | `combatHit` | `attackerId, defenderId, attackerTribe, x, z, damage, highGround` | combat, raids | effects (gold sparks on high ground) |
 | `swampCreated` / `swampConsumed` | `tribe, x, z` (+ `reason`) | powers, people | worldView (swamp mesh) |
-| `riversUpdated` | | hydrology | (render watches `ecology.hydroVersion` instead) |
+| `riversUpdated` | | hydrology (recompute after edits and powers; a finished settler bridge) | (render watches `ecology.hydroVersion` instead) |
 | `gameOver` | `winner` | world | (the overlay reads `world.winner` directly) |
 
-"Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L399),
+"Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L405),
 [`createEffectsLayer`](../../src/render/effects.ts#L41) and [`createAlertFeed`](../../src/ui/alerts.ts#L54) at this commit.
 
 ## How it connects

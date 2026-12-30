@@ -4,6 +4,7 @@
 import {
   PACING, POWER_COST, EARTHQUAKE_RADIUS, EARTHQUAKE_CHANCE, SWAMP_RADIUS, SWAMP_TILES,
   AI_PERIOD, AI_TRIBE, AI_DENSITY_RADIUS, ECO_PERIOD, ECO_PUBLISH_PERIOD, ROAD_THRESHOLD, FOREST_THRESHOLD,
+  ROAD_CLEAR_THRESHOLD, FOREST_TREE_THRESHOLD, BRIDGE_MAX_SLOPE,
   MIN_HEIGHT, MAX_HEIGHT, GRID_SIZE, WATER_LEVEL, HOUSE_LEVELS, MAX_PENDING_EVENTS,
   HOUSE_EVICT_RADIUS, HOUSE_YARD_RADIUS,
 } from '../sim';
@@ -43,24 +44,57 @@ export const TICKS_PER_SEC = 1000 / TICK_MS;
 const PACING_UNITS: Record<string, string> = {
   startWalkers: 'walkers', walkerMoveTicks: 'ticks per tile', marchMoveTicks: 'ticks per tile', settleChance: 'chance per tick',
   mergeChance: 'chance per tick', gatherMergeChance: 'chance per tick', maxStrength: 'strength', maxWalkersPerTribe: 'walkers',
+  strandedRescueRadius: 'tiles (Chebyshev)', alarmRadius: 'tiles (Manhattan)', alarmTicks: 'ticks',
+  recaptureCooldownTicks: 'ticks',
   combatPeriodTicks: 'ticks', raidPeriodTicks: 'ticks', highGroundBonus: '× per level', attackAggroRadius: 'tiles (Manhattan)',
-  musterPeriodTicks: 'ticks', musterMaxWalkers: 'walkers', minHouseSpacing: 'tiles (Chebyshev)', yardFromLevel: 'house level',
+  settleAggroRadius: 'tiles (Manhattan)', defendAggroRadius: 'tiles (Manhattan)', defendLeashRadius: 'tiles (Manhattan)',
+  recallDurationTicks: 'ticks', recallHomeRadius: 'tiles (Manhattan)', expandSettleRadius: 'tiles (Manhattan)',
+  expandMinPioneers: 'walkers', expandMaxPioneers: 'walkers',
+  musterPeriodTicks: 'ticks', musterMaxWalkers: 'walkers', musterShare: 'share of people, per tribe',
+  raidMinGarrison: 'people', raidLevelDefence: '× per level above tent', captureMinStrength: 'combat strength (people + veteran)',
+  minHouseSpacing: 'tiles (Chebyshev)', yardFromLevel: 'house level',
   hutFree3x3: 'free tiles', cottageFree3x3: 'free tiles', manorFree5x5: 'free tiles', castleFree5x5: 'free tiles',
-  upgradeTicks: 'ticks, per level', downgradeTicks: 'ticks', capacity: 'people, per level', growthTicks: 'ticks per person, per level',
+  upgradeTicks: 'ticks, per level', houseMergePeriodTicks: 'ticks', houseMergeBuildBonus: 'build ticks',
+  downgradeTicks: 'ticks', capacity: 'people, per level', growthTicks: 'ticks per person, per level',
+  houseVeteranTicks: 'ticks per +1 combat strength', houseMaxBonus: 'strength, per level',
+  startMana: 'mana', sculptCost: 'mana per edit', enemyHouseProtectRadius: 'tiles (Chebyshev)', territoryRadius: 'tiles (Chebyshev)',
   manaPerPop: 'mana per tick per person', manaPerWalker: 'mana per tick per strength', maxMana: 'mana',
+  riverBlockFlow: 'flow (spring discharge)', bridgeMaxSpan: 'tiles', bridgeMinSpacing: 'tiles (Chebyshev)', bridgeBuildEffort: 'work units',
   aiPeriod: 'ticks', aiEditsPerStep: 'actions', aiPowerGraceTicks: 'ticks', aiEarthquakeGraceTicks: 'ticks',
   aiPowerPeriodTicks: 'ticks', aiPowerChance: 'chance', aiManaSpareFactor: '× power cost', aiBigYardAfterTick: 'ticks',
-  aiAttackGraceTicks: 'ticks', aiAttackMinWalkers: 'walkers', aiRetreatWalkers: 'walkers',
+  aiRiverGuardRadius: 'tiles (Chebyshev)',
+  aiAttackGraceTicks: 'ticks', aiProvokeRadius: 'tiles (Chebyshev)', aiAttackMinWalkers: 'walkers',
+  aiAttackStrengthRatio: '× player population', aiMaxDominance: 'dominance', aiRetreatWalkers: 'walkers',
+  aiWaveMaxTicks: 'ticks × dominance', aiWaveMaxRaiders: 'walkers', aiWaveCooldownTicks: 'ticks ÷ dominance',
 };
 const TICK_KEYS = new Set(['walkerMoveTicks', 'marchMoveTicks', 'combatPeriodTicks', 'raidPeriodTicks', 'musterPeriodTicks',
-  'upgradeTicks', 'downgradeTicks', 'growthTicks', 'aiPeriod', 'aiPowerGraceTicks', 'aiEarthquakeGraceTicks',
-  'aiPowerPeriodTicks', 'aiBigYardAfterTick', 'aiAttackGraceTicks']);
+  'recallDurationTicks', 'upgradeTicks', 'houseMergePeriodTicks', 'houseMergeBuildBonus', 'downgradeTicks', 'growthTicks',
+  'houseVeteranTicks', 'aiPeriod', 'aiPowerGraceTicks', 'aiEarthquakeGraceTicks', 'aiPowerPeriodTicks', 'aiBigYardAfterTick',
+  'aiAttackGraceTicks', 'aiWaveMaxTicks', 'aiWaveCooldownTicks', 'alarmTicks', 'recaptureCooldownTicks']);
+
+/** PACING fields whose markdown page is more specific than pacing.md. */
+const PACING_DOCS: Record<string, string> = {
+  settleAggroRadius: 'orders.md', defendAggroRadius: 'orders.md', defendLeashRadius: 'orders.md',
+  recallDurationTicks: 'orders.md', recallHomeRadius: 'orders.md', expandSettleRadius: 'orders.md',
+  expandMinPioneers: 'orders.md', expandMaxPioneers: 'orders.md',
+  houseMergePeriodTicks: 'house-consolidation.md', houseMergeBuildBonus: 'house-consolidation.md',
+  houseVeteranTicks: 'veterans-and-soldiers.md', houseMaxBonus: 'veterans-and-soldiers.md',
+  sculptCost: 'sculpt-cost-and-territory.md', enemyHouseProtectRadius: 'sculpt-cost-and-territory.md',
+  territoryRadius: 'sculpt-cost-and-territory.md', startMana: 'sculpt-cost-and-territory.md',
+  riverBlockFlow: 'bridges-and-pathfinding.md', bridgeMaxSpan: 'bridges-and-pathfinding.md',
+  bridgeMinSpacing: 'bridges-and-pathfinding.md', bridgeBuildEffort: 'bridges-and-pathfinding.md',
+  strandedRescueRadius: 'bridges-and-pathfinding.md', alarmRadius: 'combat-stances-banners.md',
+  alarmTicks: 'combat-stances-banners.md', recaptureCooldownTicks: 'combat-stances-banners.md', aiRiverGuardRadius: 'ai.md',
+};
 
 function pacingGroup(key: string): string {
   if (key.startsWith('ai')) return 'Rival AI';
+  if (/^(river|bridge)/.test(key)) return 'Rivers & bridges';
+  if (/^(sculptCost|enemyHouseProtectRadius|territoryRadius)$/.test(key)) return 'Sculpting';
   if (/mana/i.test(key)) return 'Mana';
-  if (/combat|raid|highGround|aggro|muster/i.test(key)) return 'Combat';
-  if (/House|yard|Free|upgrade|downgrade|capacity|growth/i.test(key)) return 'Houses';
+  if (/^(recall|expand|settleAggro|defend)/.test(key)) return 'Orders';
+  if (/combat|raid|highGround|aggro|muster|capture|alarm/i.test(key)) return 'Combat';
+  if (/House|yard|Free|upgrade|downgrade|capacity|growth|Merge/i.test(key)) return 'Houses';
   return 'Walkers';
 }
 
@@ -78,7 +112,7 @@ function pacingRows(): Tunable[] {
   return Object.entries(PACING).map(([key, value]) => make({
     name: `PACING.${key}`, symbol: key, path: 'src/sim/pacing.ts', group: pacingGroup(key), value,
     unit: PACING_UNITS[key] ?? (TICK_KEYS.has(key) || /Ticks?$/.test(key) ? 'ticks' : ''),
-    ticks: TICK_KEYS.has(key) || /Ticks?$/.test(key), doc: `${SIM}pacing.md`, origin: 'import',
+    ticks: TICK_KEYS.has(key) || /Ticks?$/.test(key), doc: `${SIM}${PACING_DOCS[key] ?? 'pacing.md'}`, origin: 'import',
   }));
 }
 
@@ -98,6 +132,9 @@ function simRows(): Tunable[] {
     r('ECO_PUBLISH_PERIOD', 'src/sim/ecology.ts', 'Ecology', ECO_PUBLISH_PERIOD, 'ticks', `${SIM}ecology.md`, true),
     r('ROAD_THRESHOLD', 'src/sim/ecology.ts', 'Ecology', ROAD_THRESHOLD, 'wear (0..255)', `${SIM}ecology.md`),
     r('FOREST_THRESHOLD', 'src/sim/ecology.ts', 'Ecology', FOREST_THRESHOLD, 'density (0..255)', `${SIM}ecology.md`),
+    r('ROAD_CLEAR_THRESHOLD', 'src/sim/ecology.ts', 'Ecology', ROAD_CLEAR_THRESHOLD, 'wear (0..255)', `${SIM}ecology.md`),
+    r('FOREST_TREE_THRESHOLD', 'src/sim/ecology.ts', 'Ecology', FOREST_TREE_THRESHOLD, 'density (0..255)', `${SIM}ecology.md`),
+    r('BRIDGE_MAX_SLOPE', 'src/sim/hydrology.ts', 'Rivers & bridges', BRIDGE_MAX_SLOPE, 'height levels (tile slope)', `${SIM}bridges-and-pathfinding.md`),
     r('GRID_SIZE', 'src/sim/types.ts', 'Map', GRID_SIZE, 'tiles per side', `${SIM}terrain.md`),
     r('WATER_LEVEL', 'src/sim/types.ts', 'Map', WATER_LEVEL, 'height level', `${SIM}terrain.md`),
     r('MIN_HEIGHT', 'src/sim/terrain.ts', 'Map', MIN_HEIGHT, 'height level', `${SIM}terrain.md`),
@@ -169,7 +206,11 @@ function sourceRows(): Tunable[] {
     c('RIVER_DETAIL_INTERVAL', 'src/render/rivers.ts', 'Render', 's', `${RENDER}rivers.md`),
     c('WAVE_COUNT', 'src/render/oceanWaves.ts', 'Render', 'waves', `${RENDER}ocean.md`),
     c('BLOOM_STRENGTH', 'src/render/postPipeline.ts', 'Render', 'node strength at bloomStrength 0.35', `${RENDER}post-pipeline.md`),
+    c('AO_SCALE', 'src/render/postPipeline.ts', 'Render', 'GTAO scale at aoIntensity 1', `${RENDER}post-pipeline.md`),
+    c('GOD_RAYS', 'src/render/postPipeline.ts', 'Render', 'ray strength at godRayStrength 1', `${RENDER}post-pipeline.md`),
     c('SUN_INTENSITY', 'src/render/envLight.ts', 'Render', 'light intensity', `${RENDER}sky-light-shadows.md`),
+    c('HEMI_BASE', 'src/render/envLight.ts', 'Render', 'hemisphere intensity at the horizon', `${RENDER}sky-light-shadows.md`),
+    c('HEMI_RANGE', 'src/render/envLight.ts', 'Render', 'extra hemisphere intensity with sun height', `${RENDER}sky-light-shadows.md`),
     c('CASCADE_MARGIN', 'src/render/envLight.ts', 'Render', '× fitted half-width', `${RENDER}sky-light-shadows.md`),
     c('SHADOW_SUN_EPS', 'src/render/envLight.ts', 'Render', 'rad', `${RENDER}sky-light-shadows.md`),
     c('SHADOW_BUDGET', 'src/render/envLight.ts', 'Render', 'cascades per frame', `${RENDER}sky-light-shadows.md`),

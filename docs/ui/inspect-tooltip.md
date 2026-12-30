@@ -1,0 +1,73 @@
+# Inspect cursor and hover card (`inspectLogic.ts`, `inspectTooltip.ts`)
+
+**Purpose.** Since #36 the game starts with no tool selected: a neutral **inspect cursor**. Left click does nothing, and
+hovering a house, walker or bridge shows a dark-glass card next to the pointer. While Raise or Lower is armed, the same
+element shows a short red warning when the hovered tile can't be sculpted.
+
+## Neutral cursor
+
+- [`TerrainMode`](../../src/ui/inputLogic.ts#L19) is `'raise' | 'lower' | null`; `null` is the inspect cursor and the power
+  bar starts there.
+- [`decideInputMode`](../../src/ui/inputLogic.ts#L26) returns `null` for a left click with no order armed, no power selected and
+  no terrain tool, so nothing is emitted.
+- Clicking the active Raise/Lower button or pressing its key again ([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L67)),
+  `Esc`, and a quick right-click (moved less than 5 px between press and release, in [`attachInput`](../../src/ui/brush.ts#L178))
+  all return to it. Right-drag still rotates the camera.
+- [`brushModeOf`](../../src/ui/brushFeedback.ts#L43) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
+  the plain gold `pointer`.
+
+## Pure logic: `inspectLogic.ts`
+
+[`inspectTile`](../../src/ui/inspectLogic.ts#L60)`(world, tx, tz)` returns a [`TileInspect`](../../src/ui/inspectLogic.ts#L46), checking in order:
+
+1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L10), built from the sim's read-only
+   [`houseUpgradeInfo`](../../src/sim/people.ts#L403).
+2. Otherwise the walker with the highest fighting strength (people + veteran bonus) on the tile →
+   [`WalkerInspect`](../../src/ui/inspectLogic.ts#L27) (`strength` = people, `veteran` = [combat-only bonus](../sim/veterans-and-soldiers.md#veteran-bonus), `raider`, `soldier`).
+3. Otherwise a bridge → [`BridgeInspect`](../../src/ui/inspectLogic.ts#L39) (tile and axis).
+4. Otherwise `null`.
+
+House labels:
+
+| Field | Rule |
+|---|---|
+| `name`, `nextName` | [`HOUSE_NAMES`](../../src/ui/inspectLogic.ts#L8): Tent, Hut, Cottage, Manor, Castle. |
+| `upgradeLabel` | Downgrading: "Unstable land — downgrading". At level 5: "Max level reached". Upgrading: "Upgrading to *Next* · m:ss" from `remainingTicks`. Blocked by land: "Needs flat land for *Next*". Else "Stable". |
+| `requirementLabel` | When downgrading: "Flatten surrounding tiles to keep this tier". When blocked by land: "*have* / *need* free flat tiles in 3×3" (or 5×5). |
+| `trainingLabel` | "Training +b/max Str · +1 in m:ss", or "Veteran +b Str (Max)" ([veterans](../sim/veterans-and-soldiers.md)). |
+| `bonusLabel` | "Fertility ×f" when fertility ≥ 1.05, "Dry soil ×f" when ≤ 0.92, "Timber ×t" when timber ≥ 1.05, joined by " · ". |
+
+`remainingTicks` is `ceil((upgradeTicks[level + 1] − build) / timberMultiplier)`, so it assumes the current timber rate holds.
+[`formatSimCountdown`](../../src/ui/inspectLogic.ts#L49) turns ticks into `m:ss` at 10 ticks per second, so it shows game time
+at 1×, not wall-clock time at other speeds.
+
+## DOM widget: `inspectTooltip.ts`
+
+[`createInspectTooltip`](../../src/ui/inspectTooltip.ts#L85)`(container)` returns an [`InspectTooltip`](../../src/ui/inspectTooltip.ts#L8):
+
+| Method | Called by `main.ts` |
+|---|---|
+| `setHover(tile, screen)` | From the input `onHover` callback with the picked tile and pointer position; `null` hides it. |
+| `setBlockReason(reason)` | Every frame: the [`EditBlockReason`](../../src/sim/actions.ts#L20) of `canEditTile(world, 0, x, z, op)` for the hovered tile and the armed op while a terrain tool is armed, else `null`. |
+| `update(world, inspectEnabled)` | Every frame. `inspectEnabled` is true when no order is armed and the brush mode is `none`. |
+| `dispose()` | On teardown. |
+
+- With `inspectEnabled`, it renders the card for `inspectTile`: a tribe dot ("Your"/"Rival"), name, `Lv n/5`, occupants with a bar,
+  the upgrade line (with a progress bar while upgrading), requirement, training and ecology lines. Walkers show their role
+  (Follower, Raider, Soldier, Soldier (Raider)) and [`walkerStrengthLabel`](../../src/ui/inspectLogic.ts#L129): `Str n`, or
+  `Str n (+b)` when the walker carries a veteran bonus (e.g. `Str 3 (+2)`: 3 people, fights as 5). Bridges show "Wooden Bridge", East–West or North–South.
+- Without it, `'territory'` shows "Enemy territory — cannot sculpt" and `'mana'` shows "Not enough mana (needs 1)" in a red
+  variant; other states hide it.
+- It sits 18 px right of and below the pointer, flips left or up near the container edge, and has `pointer-events: none`.
+  HTML is rewritten only when the text changes.
+
+## What to change
+
+| Goal | Where |
+|---|---|
+| Wording and thresholds | `inspectTile` in inspectLogic.ts. |
+| Card layout and colours | `renderInspectHtml` and the `CSS` string in inspectTooltip.ts. |
+| Pointer offset | `ox` / `oy` in `position()`. |
+
+Tests: `tests/input.test.ts` "inspectTile hover info (#35)", "neutral cursor (terrain = null) does not sculpt on left click";
+`tests/bridges.test.ts` "inspectTile identifies wooden bridges with axis while prioritizing walkers above bridges".

@@ -1,6 +1,6 @@
 # Renderer backend (`src/render/backend.ts`, `worldView.ts`)
 
-**Purpose.** The game renders with three.js r188 [`WebGPURenderer`](../../src/render/worldView.ts#L86) from `three/webgpu`. It uses
+**Purpose.** The game renders with three.js r188 [`WebGPURenderer`](../../src/render/worldView.ts#L2) from `three/webgpu`. It uses
 native WebGPU when the browser has it and falls back to WebGL2 automatically. All custom shading is written in
 TSL (Three Shading Language) node materials, which three compiles to WGSL for WebGPU and GLSL for WebGL2.
 
@@ -11,7 +11,8 @@ TSL (Three Shading Language) node materials, which three compiles to WGSL for We
 | Constructor | `new WebGPURenderer({ antialias: true, powerPreference: 'high-performance' })` |
 | Pixel ratio | `min(devicePixelRatio, 2) × renderScale` (set in `resize`) |
 | Output colour space | `SRGBColorSpace` |
-| Tone mapping | `AgXToneMapping`, exposure from `RenderSettings.exposure` (default 1.1) |
+| Tone mapping | `AgXToneMapping`, exposure from `RenderSettings.exposure` (default 1.0) |
+| Dithering | `renderer.dithering = true`, applied in the post pipeline's output transform on both backends |
 | Shadows | `shadowMap.enabled = true`, `PCFShadowMap`, with a CSM shadow node on the sun ([sky, light, shadows](sky-light-shadows.md)) |
 
 `WebGPURenderer` needs an async `init()`. [`WorldView.ready`](../../src/render/worldView.ts#L33) is that promise; `main.ts` and the preview start
