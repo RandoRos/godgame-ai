@@ -23,20 +23,26 @@ Houses carry a sim-private `age` field ([`HouseState`](../../src/sim/people.ts#L
 | [`houseMaxBonus`](../../src/sim/pacing.ts#L128) | `[0, 1, 2, 3, 4, 5]`: tent +1, hut +2, cottage +3, manor +4, castle +5 |
 | [`maxStrength`](../../src/sim/pacing.ts#L21) | 8 (exported as [`MAX_STRENGTH`](../../src/sim/people.ts#L21)) |
 
-The bonus is applied in three places:
+The bonus is combat-only (fixed in #80, [#58](https://github.com/RandoRos/godgame-ai/issues/58)). A walker carries it in a
+sim-private `veteran` field next to its `strength` (people); it is not people, so `tribePopulation`, mana income and AI
+dominance ignore it, and releasing walkers conserves people.
 
 | Where | Effect |
 |---|---|
-| `release` (full house, muster, pioneers, overflow after a downgrade) | Walker strength = `min(8, max(1, people sent + bonus))`. |
-| `removeInvalidHouses` (house destroyed) | The evicted walker gets `min(8, max(1, population + bonus))`. |
+| `release` (full house, muster, pioneers, overflow after a downgrade) | The house loses the people sent; the walker gets `strength` = people sent and `veteran` = `houseStrengthBonus(house)`. |
+| `removeInvalidHouses` (house destroyed) | The evicted walker gets `strength` = `min(8, max(1, population))` and `veteran` = the house's bonus. |
 | `stepHouseRaids` (garrison) | Base = `(max(raidMinGarrison, population) + bonus) × (1 + raidLevelDefence × (level − 1))`. |
 
-### Known problem: the bonus creates people (#58)
+Walker rules:
 
-`release` subtracts only the people sent from the house, but the walker carries `people + bonus` strength. Walker
-strength counts as population everywhere (`tribePopulation`, mana income, AI dominance), and a walker that settles
-turns its strength into tent population. So veteran houses grow the tribe from nothing. Evictions do the same.
-See [#58](https://github.com/RandoRos/godgame-ai/issues/58).
+- [`walkerVeteranBonus`](../../src/sim/people.ts#L120)`(w)` reads the bonus (0 when none);
+  [`walkerCombatStrength`](../../src/sim/people.ts#L125)`(w)` = `strength + veteran`. Walker duels and raids use the combat
+  strength; capture checks (`captureMinStrength`) sum it too.
+- `setVeteran` caps the bonus so `strength + veteran ≤ maxStrength` (8).
+- A lost exchange (`takeHit`) removes 1 bonus first; people fall only when the bonus is gone.
+- On a merge the survivor keeps the larger of the two bonuses; they don't add up.
+- A walker that settles drops its bonus: the new tent gets only its people.
+- The [inspect tooltip](../ui/inspect-tooltip.md) shows a walker with a bonus as `Str 3 (+2)` (`walkerStrengthLabel`).
 
 ## Castle soldiers
 
@@ -64,4 +70,5 @@ the tooltip says.
 single walker can never take a house's last defender ([combat](combat-stances-banners.md#raids-stephouseraids-every-raidperiodticks--10)).
 
 Tests: `tests/pacing.test.ts` "houses train stronger settlers the longer they stand, up to tier & maxStrength caps (#40)" and
-"castles spawn walkers marked as soldiers, while lower-tier houses spawn regular settlers (#41)".
+"castles spawn walkers marked as soldiers, while lower-tier houses spawn regular settlers (#41)"; `tests/veteran.test.ts`
+(releases, settling, evictions and long runs never add people; the bonus absorbs lost exchanges first, #58).

@@ -66,29 +66,30 @@ There is no diplomacy: the other tribe is always an enemy. The rules are the sam
 
 Each tribe-0 walker pairs with the first tribe-1 walker within Manhattan distance 1 that hasn't fought this tick. Any
 two opposing walkers that meet fight, whatever their orders. A hit on a settler raises its tribe's village alarm.
-Each side's power is [`combatPower`](../../src/sim/people.ts#L744)`(strength, myHeight − enemyHeight)`, where the height bonus is
+Each side's power is [`combatPower`](../../src/sim/people.ts#L744)`(walkerCombatStrength(w), myHeight − enemyHeight)` (people plus
+the [veteran bonus](veterans-and-soldiers.md#veteran-bonus)), where the height bonus is
 `clamp(dh × highGroundBonus, −0.25, +0.5)` (so +1 level = +25%, +2 levels or more = +50%).
-The winner is drawn with `rng() × (powA + powB) < powA`. The loser loses 1 strength (`combatHit`), and dies at 0
-(`walkerDied`, cause `combat`).
+The winner is drawn with `rng() × (powA + powB) < powA`. The loser takes one hit (`combatHit`): its veteran bonus drops
+by 1 if it has one, else it loses 1 strength (one person) and dies at 0 (`walkerDied`, cause `combat`).
 
 The pairing loop is O(walkers²) per combat tick.
 
 ## Raids (`stepHouseRaids`, every `raidPeriodTicks` = 10)
 
 A walker orthogonally adjacent to an enemy house attacks it when it may raid: under an `attack` order (for the rival:
-a raider), as a settler that isn't recalling home, or as a Defend squad within `defendLeashRadius` of its rally point. Attacker power is `combatPower(strength, dh)`. The
-garrison's base is `max(raidMinGarrison, population) × (1 + raidLevelDefence × (level − 1))` (min 3 people, +50% per
-level, so a castle defends at 3×), with the opposite height modifier.
+a raider), as a settler that isn't recalling home, or as a Defend squad within `defendLeashRadius` of its rally point. Attacker power is `combatPower(walkerCombatStrength(w), dh)`. The
+garrison's base is `(max(raidMinGarrison, population) + houseStrengthBonus) × (1 + raidLevelDefence × (level − 1))` (min 3
+people plus the house's veteran bonus, +50% per level, so a castle defends at 3×), with the opposite height modifier.
 
 - Attacker wins: the house loses one person (`houseDamaged`). The last person only falls to a **siege**: enemy
-  attackers of the raider's tribe with total strength ≥ `captureMinStrength` (9) standing orthogonally next to the
+  attackers of the raider's tribe with total combat strength ≥ `captureMinStrength` (9) standing orthogonally next to the
   house, and only after the house's [`recaptureCooldownTicks`](../../src/sim/pacing.ts#L91) (1200 = 2 min) since it last changed owner. Then the
   house is captured: it changes tribe, keeps its level, and restarts with 1 person (`houseCaptured`). Without a siege,
-  or during the cooldown, the house holds at 1 person. Because 9 > `maxStrength` (8), a single walker can never
-  capture.
+  or during the cooldown, the house holds at 1 person. Because 9 > `maxStrength` (8), which also caps people plus
+  veteran bonus, a single walker can never capture.
 - Every hit on the house raises its tribe's village alarm. The raid provokes the house's tribe when the house is in
   its heartland (see above); a capture under an `attack` order always does.
-- Garrison wins: the walker loses 1 strength (`combatHit`) and may die.
+- Garrison wins: the walker takes one hit (`combatHit`; veteran bonus first, then people) and may die.
 
 The recapture cooldown stops border houses changing owner back and forth: before it, a 60-minute passive game captured
 single border houses 73-74 times.

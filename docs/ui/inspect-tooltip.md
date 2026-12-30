@@ -22,7 +22,8 @@ element shows a short red warning when the hovered tile can't be sculpted.
 
 1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L10), built from the sim's read-only
    [`houseUpgradeInfo`](../../src/sim/people.ts#L403).
-2. Otherwise the strongest walker on the tile → [`WalkerInspect`](../../src/ui/inspectLogic.ts#L27) (strength, `raider`, `soldier`).
+2. Otherwise the walker with the highest fighting strength (people + veteran bonus) on the tile →
+   [`WalkerInspect`](../../src/ui/inspectLogic.ts#L27) (`strength` = people, `veteran` = [combat-only bonus](../sim/veterans-and-soldiers.md#veteran-bonus), `raider`, `soldier`).
 3. Otherwise a bridge → [`BridgeInspect`](../../src/ui/inspectLogic.ts#L39) (tile and axis).
 4. Otherwise `null`.
 
@@ -53,7 +54,8 @@ at 1×, not wall-clock time at other speeds.
 
 - With `inspectEnabled`, it renders the card for `inspectTile`: a tribe dot ("Your"/"Rival"), name, `Lv n/5`, occupants with a bar,
   the upgrade line (with a progress bar while upgrading), requirement, training and ecology lines. Walkers show their role
-  (Follower, Raider, Soldier, Soldier (Raider)) and `Str n`. Bridges show "Wooden Bridge", East–West or North–South.
+  (Follower, Raider, Soldier, Soldier (Raider)) and [`walkerStrengthLabel`](../../src/ui/inspectLogic.ts#L129): `Str n`, or
+  `Str n (+b)` when the walker carries a veteran bonus (e.g. `Str 3 (+2)`: 3 people, fights as 5). Bridges show "Wooden Bridge", East–West or North–South.
 - Without it, `'territory'` shows "Enemy territory — cannot sculpt" and `'mana'` shows "Not enough mana (needs 1)" in a red
   variant; other states hide it.
 - It sits 18 px right of and below the pointer, flips left or up near the container edge, and has `pointer-events: none`.
