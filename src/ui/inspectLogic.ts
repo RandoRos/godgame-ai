@@ -1,9 +1,10 @@
 // Pure hover-inspection logic for buildings and walkers. No DOM or three.js, runs in Vitest.
+import { FIRE_STAGE_NAMES, fireTicksLeft } from '../sim/fire';
 import { bridgeAxisAt } from '../sim/hydrology';
 import {
   houseUpgradeInfo, isRaider, isSoldier, walkerCombatStrength, walkerVeteranBonus, type HouseUpgradeInfo,
 } from '../sim/people';
-import type { House, TribeId, Walker, WorldState } from '../sim/types';
+import type { Fire, FireStage, House, TribeId, Walker, WorldState } from '../sim/types';
 
 export const HOUSE_NAMES = ['', 'Tent', 'Hut', 'Cottage', 'Manor', 'Castle'] as const;
 
@@ -43,7 +44,33 @@ export interface BridgeInspect {
   axis: 1 | 2;
 }
 
-export type TileInspect = HouseInspect | WalkerInspect | BridgeInspect | null;
+/** A burning house, ruin or forest fire (#77). */
+export interface FireInspect {
+  kind: 'fire';
+  fire: Fire;
+  tribe: TribeId;
+  /** e.g. "Burning Cottage", "Cottage ruin", "Forest fire". */
+  name: string;
+  stage: FireStage;
+  /** e.g. "Ignition", "Engulfed", "Ruin". */
+  stageName: string;
+  /** e.g. "Collapses in 0:24" while burning, "Clears in 1:52" for a ruin. */
+  timeLabel: string;
+  /** Progress through the current stage, 0..1. */
+  progress: number;
+}
+
+export type TileInspect = HouseInspect | WalkerInspect | BridgeInspect | FireInspect | null;
+
+/** Hover card data for fire `f`: stage and time left (until it burns down, or until the ruin clears). */
+export function inspectFire(f: Fire): FireInspect {
+  const tier = HOUSE_NAMES[f.level] ?? 'House';
+  const name = f.level < 1 ? 'Forest fire' : f.stage === 3 ? `${tier} ruin` : `Burning ${tier}`;
+  const left = formatSimCountdown(fireTicksLeft(f));
+  const timeLabel = f.stage === 3 ? `Clears in ${left}` : f.level < 1 ? `Burns out in ${left}` : `Burns down in ${left}`;
+  const progress = f.stageTicks > 0 ? Math.min(1, Math.max(0, 1 - f.ticksLeft / f.stageTicks)) : 1;
+  return { kind: 'fire', fire: f, tribe: f.tribe, name, stage: f.stage, stageName: FIRE_STAGE_NAMES[f.stage], timeLabel, progress };
+}
 
 /** Format sim ticks (10 ticks = 1 s at 1x speed) as m:ss. */
 export function formatSimCountdown(ticks: number): string {
@@ -54,10 +81,14 @@ export function formatSimCountdown(ticks: number): string {
 }
 
 /**
- * Inspect whatever occupies tile (tx, tz): houses take priority over walkers.
+ * Inspect whatever occupies tile (tx, tz): houses, then fires and ruins (#77), then walkers.
  * Returns null on empty ground.
  */
 export function inspectTile(world: WorldState, tx: number, tz: number): TileInspect {
+  const fire = world.houses.some((h) => Math.floor(h.x) === tx && Math.floor(h.z) === tz)
+    ? undefined
+    : world.fires?.find((f) => Math.floor(f.x) === tx && Math.floor(f.z) === tz);
+  if (fire) return inspectFire(fire);
   for (const h of world.houses) {
     if (Math.floor(h.x) === tx && Math.floor(h.z) === tz) {
       const info = houseUpgradeInfo(world, h);

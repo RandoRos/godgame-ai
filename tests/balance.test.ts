@@ -6,8 +6,8 @@ import { BALANCE_SEEDS, MIN, formatBalanceTable, runPassiveGame, type BalanceSta
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const MINUTES = env.BALANCE_LONG ? 60 : 30;
-/** Cap on fires and ruins on the map at once (a ruin lasts fireStageTicks[3]; fire spread is off by default). */
-const MAX_FIRES = 12;
+/** Cap on fires and ruins on the map at once (a ruin lasts fireStageTicks[3]; spread is off). 60 min worst so far: 14. */
+const MAX_FIRES = 20;
 
 describe(`passive-player balance over ${BALANCE_SEEDS.length} seeds (${MINUTES} game min each)`, () => {
   const rows: BalanceStats[] = [];

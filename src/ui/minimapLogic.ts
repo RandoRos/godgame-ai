@@ -40,6 +40,21 @@ export function mapToWorld(px: number, py: number, t: MapTransform): { x: number
   return { x: t.size / 2 + u * c + v * s, z: t.size / 2 - u * s + v * c };
 }
 
+/** Flash period (ms) of burning houses on the minimap (#77). */
+export const FIRE_FLASH_MS = 500;
+
+/**
+ * Minimap marker for a fire (#77): burning houses (stages 1-2) flash between bright orange and dark red every
+ * FIRE_FLASH_MS/2; ruins (stage 3) are a small charcoal dot; forest fires (level 0) are drawn only while burning.
+ * Returns null when nothing is drawn. `radius` is in CSS pixels (scale by devicePixelRatio).
+ */
+export function fireMarker(stage: number, level: number, nowMs: number): { fill: string; radius: number } | null {
+  if (stage >= 3) return level > 0 ? { fill: '#2a2320', radius: 1.4 + level * 0.3 } : null;
+  const on = Math.floor(nowMs / (FIRE_FLASH_MS / 2)) % 2 === 0;
+  const radius = level > 0 ? 2 + level * 0.5 : 1.3;
+  return { fill: on ? '#ffb23a' : '#9a1e10', radius: on ? radius + 0.8 : radius };
+}
+
 type RGB = [number, number, number];
 
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
