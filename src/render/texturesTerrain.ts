@@ -14,6 +14,12 @@ export const TERRAIN_TEX_SIZE = 512;
 export interface TerrainTextures {
   albedo: THREE.DataArrayTexture;
   detail: THREE.DataArrayTexture;
+  /** Layer edge length in texels (all layers share it). */
+  readonly size: number;
+  /** Copies of one layer's albedo and detail bytes (RGBA8, size² texels each). */
+  readLayer(layer: number): { albedo: Uint8Array; detail: Uint8Array };
+  /** Overwrites one layer (RGBA8, size² texels each) and flags both textures for upload (mips are rebuilt). */
+  writeLayer(layer: number, albedo: Uint8Array, detail: Uint8Array): void;
   dispose(): void;
 }
 
@@ -403,9 +409,23 @@ export function createTerrainTextures(N = TERRAIN_TEX_SIZE): TerrainTextures {
   };
   const albedo = mk(alb, true);
   const detail = mk(det, false);
+  const layerBytes = px * 4;
   return {
     albedo,
     detail,
+    size: N,
+    readLayer(layer) {
+      const o = layer * layerBytes;
+      return { albedo: alb.slice(o, o + layerBytes), detail: det.slice(o, o + layerBytes) };
+    },
+    writeLayer(layer, a, d) {
+      if (layer < 0 || layer >= LAYER_COUNT) throw new RangeError(`terrain layer ${layer} out of range`);
+      if (a.length !== layerBytes || d.length !== layerBytes) throw new RangeError('terrain layer size mismatch');
+      alb.set(a, layer * layerBytes);
+      det.set(d, layer * layerBytes);
+      albedo.needsUpdate = true;
+      detail.needsUpdate = true;
+    },
     dispose() {
       albedo.dispose();
       detail.dispose();
