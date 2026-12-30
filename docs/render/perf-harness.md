@@ -2,7 +2,7 @@
 
 ## Render preview: `preview.ts`
 
-[`startPreview`](../../src/render/preview.ts#L130)`(container)` runs the renderer on a fake world, without the sim:
+[`startPreview`](../../src/render/preview.ts#L135)`(container)` runs the renderer on a fake world, without the sim:
 
 - `FakeTerrain`: a fixed 64×64 ([`SIZE`](../../src/render/preview.ts#L10)) island with flat village plateaus and a raised castle terrace.
 - [`PREVIEW_HOUSES`](../../src/render/preview.ts#L52): the `VILLAGE` template (one castle, two manors, cottages, huts, tents) placed for blue

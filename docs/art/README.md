@@ -11,6 +11,7 @@ Concept art and texture sheets for the look of the game. All of these are AI-gen
 | `reference-target.jpg` | First overall target. |
 | `reference-water.jpg` | Sea, shallows and surf. |
 | `reference-fire.jpg`, `reference-fire-sequence.jpg` | Burning houses ([#77](https://github.com/RandoRos/godgame-ai/issues/77)). |
+| `reference-fire-vfx.jpg` | Fire VFX sheet: flame-tongue flipbook FR_01..08, ember and spark particles with ash flakes, volumetric smoke with warm underlight, and the composite layered fire (ember base, flames, smoke, sparks, ground light). Source of the flame tongues and smoke sprites in `public/vfx/fire/` ([#77](https://github.com/RandoRos/godgame-ai/issues/77)). |
 
 ## Detail sheets
 

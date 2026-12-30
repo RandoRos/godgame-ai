@@ -17,11 +17,20 @@ Open/closed state persists in `localStorage['gg.settingsPanelOpen']` (`'1'` / `'
   (e.g. AO intensity needs AO).
 - An FPS readout with a sparkline (polled 4× per second while open) and a backend badge (`webgpu` / `webgl2`).
 - A copy button that copies the settings as JSON.
+- An **Audio** group when `opts.audio` is passed (see [Audio](#audio)).
 - **Dev-only Look section (`#83`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L54)
   when `import.meta.env.DEV` is true or `?look` is in the URL). Exposes `<input type="color">` pickers from
   [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L14) (shadow/highlight tint, god-ray colour, sea and river water colours),
   **Copy values** / **Paste values** JSON buttons, and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L25), stored
   separately in `localStorage['gg.lookSettings']` so presets and player settings stay untouched.
+
+## Audio
+
+The Audio group has **Master volume** (range 0–1, default 0.6) and a **Sound effects** switch (default on). These are
+[`AudioSettings`](../../src/ui/audioLogic.ts#L5), kept apart from `RenderSettings`: they are stored under their own key
+`localStorage['gg.audioSettings']` (debounced 200 ms), and presets, Reset and Copy settings ignore them. On creation the
+stored value is restored with [`parseStoredAudio`](../../src/ui/audioLogic.ts#L26) and `opts.audio.onChange` fires once;
+every change fires it again. `main.ts` forwards it to the [audio engine](audio.md).
 
 ## Data flow
 
@@ -35,8 +44,8 @@ Values are validated and clamped with [`sanitizeValue`](../../src/ui/settingsPan
 
 ## API
 
-[`createSettingsPanel`](../../src/ui/settingsPanel.ts#L223)`(container, opts)`. Options ([`SettingsPanelOptions`](../../src/ui/settingsPanel.ts#L25)): `initial`, `presets`,
-`onChange`, `look`, `getFps`, `getBackend`, `defaults`, `open`. Returns `set(patch)`, `get()`, `setOpen`, `toggle`, `isOpen`, `element`, `dispose`.
+[`createSettingsPanel`](../../src/ui/settingsPanel.ts#L231)`(container, opts)`. Options ([`SettingsPanelOptions`](../../src/ui/settingsPanel.ts#L26)): `initial`, `presets`,
+`onChange`, `look`, `audio`, `getFps`, `getBackend`, `defaults`, `open`. Returns `set(patch)`, `get()`, `setOpen`, `toggle`, `isOpen`, `element`, `dispose`.
 
 ## What to change
 

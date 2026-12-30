@@ -60,6 +60,8 @@ The [`docs.html`](../../docs.html) page renders this comparison live from `PRESE
 The settings panel stores the current settings as JSON under `localStorage['gg.renderSettings']`
 ([`SETTINGS_STORAGE_KEY`](../../src/ui/settingsPanelLogic.ts#L8)) and restores them on load over `DEFAULT_SETTINGS` ([settings panel](../ui/settings-panel.md)).
 If you change defaults and don't see the change, clear that key (or open `ui-preview.html?fresh=1`).
+Audio (master volume, sound effects) is not part of `RenderSettings`: it has its own key `gg.audioSettings`, and presets
+ignore it ([audio](../ui/audio.md)).
 
 ## Caveats
 
