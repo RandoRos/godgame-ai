@@ -30,11 +30,11 @@ To change the drag repeat rate, pass `intervalMs` in the `attachInput` options i
 
 ## Cursor feedback: `brushFeedback.ts`
 
-[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L216)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
+[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L218)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
 additive materials. It never touches sim state.
 
 - **None** (`{ kind: 'none' }`, the inspect cursor, or any armed order): nothing is drawn.
-- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L68) = 1.05 above its highest corner):
+- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L69) = 1.05 above its highest corner):
   draped outline, pillars, rim, level lines, wall curtains, top glow, and 3 arrows rising (raise) or sinking (lower, orange).
 - **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, flood blue; red-grey when unaffordable).
   Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L19), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L15), and 3 for flood.
@@ -42,8 +42,8 @@ additive materials. It never touches sim state.
 - **Blocked** raise/lower (`blocked: true`): the column turns red-grey (`POOR`) with lower gains, and the arrows are hidden.
 - With `trackShift` (default true) holding Shift or Ctrl previews the opposite terrain tool, matching `decideInputMode`.
 
-[`brushModeOf`](../../src/ui/brushFeedback.ts#L43)`(powerSource, blocked = false)` maps the power bar state to a
-[`BrushMode`](../../src/ui/brushFeedback.ts#L14) (`none`, `raise`/`lower` with `blocked`, or `power`). Each frame `main.ts`
+[`brushModeOf`](../../src/ui/brushFeedback.ts#L44)`(powerSource, blocked = false)` maps the power bar state to a
+[`BrushMode`](../../src/ui/brushFeedback.ts#L15) (`none`, `raise`/`lower` with `blocked`, or `power`). Each frame `main.ts`
 uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked)` with `blocked` from `canEditTile(world, 0, x, z, op)` for
 the hovered tile and the armed op, so only the edit you would make is checked.
 

@@ -13,7 +13,7 @@ element shows a short red warning when the hovered tile can't be sculpted.
 - Clicking the active Raise/Lower button or pressing its key again ([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L67)),
   `Esc`, and a quick right-click (moved less than 5 px between press and release, in [`attachInput`](../../src/ui/brush.ts#L178))
   all return to it. Right-drag still rotates the camera.
-- [`brushModeOf`](../../src/ui/brushFeedback.ts#L43) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
+- [`brushModeOf`](../../src/ui/brushFeedback.ts#L44) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
   the plain gold `pointer`.
 
 ## Pure logic: `inspectLogic.ts`

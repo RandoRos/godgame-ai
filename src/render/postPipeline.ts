@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RenderPipeline } from 'three/webgpu';
+import { RenderPipeline, BlendMode } from 'three/webgpu';
 import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
   Fn, uniform, pass, mrt, output, velocity, screenUV, texture, builtinAOContext, sample, unpackRGBToNormal,
@@ -100,7 +100,14 @@ export function createPostPipeline(
   // View-space normals go to an 8-bit RGBA attachment (4 B/px) for GTAO creases; output stays HDR half float.
   // normalView reads the existing `normal` attribute, so no material gains a vertex buffer.
   // Materials with faked normals override the attachment with facet normals (sceneNormals.ts).
-  scenePass.setMRT(mrt({ output, velocity, [SCENE_NORMAL]: sceneNormalNode() }));
+  const sceneMRT = mrt({ output, velocity, [SCENE_NORMAL]: sceneNormalNode() });
+  // Non-output attachments default to no blending, so an additive overlay (brush cube, power rings) would
+  // overwrite the ground's normal and velocity and GTAO would draw a dark box under it. With material
+  // blending, overlays that write zero there (`overlayMRT`) leave the ground's values in place; opaque
+  // materials are unaffected.
+  sceneMRT.setBlendMode(SCENE_NORMAL, new BlendMode(THREE.MaterialBlending));
+  sceneMRT.setBlendMode('velocity', new BlendMode(THREE.MaterialBlending));
+  scenePass.setMRT(sceneMRT);
   scenePass.getTexture(SCENE_NORMAL).type = THREE.UnsignedByteType;
 
   const scenePassColor = scenePass.getTextureNode('output');

@@ -36,7 +36,7 @@ Every event has `tick`.
 | `gameOver` | `winner` | world | (the overlay reads `world.winner` directly) |
 
 "Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L446),
-[`createEffectsLayer`](../../src/render/effects.ts#L41) and [`createAlertFeed`](../../src/ui/alerts.ts#L54) at this commit.
+[`createEffectsLayer`](../../src/render/effects.ts#L43) and [`createAlertFeed`](../../src/ui/alerts.ts#L54) at this commit.
 
 ## How it connects
 

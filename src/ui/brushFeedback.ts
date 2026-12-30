@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
 import type { UniformNode } from 'three/webgpu';
 import {
   Fn, uniform, attribute, uv, vec4, float, abs, pow, sin, mix, smoothstep, length, max,
@@ -9,6 +9,7 @@ import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
 import type { PowerId } from '../sim/types';
 import type { PickResult } from './picking';
 import type { PowerSource } from './brush';
+import { overlayMRT } from '../render/sceneNormals';
 
 /** What the cursor feedback shows. */
 export type BrushMode =
@@ -91,6 +92,7 @@ function makeAdditiveMat(): MeshBasicNodeMaterial {
   mat.polygonOffset = true;
   mat.polygonOffsetFactor = -2;
   mat.polygonOffsetUnits = -4;
+  mat.mrtNode = overlayMRT();
   return mat;
 }
 
@@ -242,10 +244,11 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
 
   const arrowTex = arrowTexture();
   const arrows = Array.from({ length: ARROWS }, () => {
-    const mat = new THREE.SpriteMaterial({
+    const mat = new SpriteNodeMaterial({
       map: arrowTex, color: GOLD.clone(), transparent: true, depthWrite: false,
       blending: THREE.AdditiveBlending, toneMapped: false,
     });
+    mat.mrtNode = overlayMRT();
     const s = new THREE.Sprite(mat);
     s.scale.set(0.5, 0.75, 1);
     s.renderOrder = 23;

@@ -5,10 +5,10 @@ one ring `InstancedMesh`). Driven only by drained `SimEvent`s; never mutates sim
 
 ## API
 
-[`createEffectsLayer`](../../src/render/effects.ts#L41)`(scene)` returns an [`EffectsLayer`](../../src/render/effects.ts#L4) with `onEvents(events, world, ground)`,
+[`createEffectsLayer`](../../src/render/effects.ts#L43)`(scene)` returns an [`EffectsLayer`](../../src/render/effects.ts#L6) with `onEvents(events, world, ground)`,
 `update(dt)` and `dispose()`. `worldView.ts` calls `onEvents` when a frame has events and `update` every frame.
 
-Pools: [`MAX_PARTICLES`](../../src/render/effects.ts#L12) = 512, [`MAX_RINGS`](../../src/render/effects.ts#L13) = 48.
+Pools: [`MAX_PARTICLES`](../../src/render/effects.ts#L14) = 512, [`MAX_RINGS`](../../src/render/effects.ts#L15) = 48.
 
 ## Event → effect
 

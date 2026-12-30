@@ -38,6 +38,13 @@ normals from depth, which gives sharper creases.
   depth and turned them black in GTAO. Their material sets `mrtNode = `[`geometricNormalMRT`](../../src/render/sceneNormals.ts#L15)`()`,
   which writes the screen-space facet normal (`normalFlat`) to the normal attachment only; the material MRT is merged
   after the pass MRT ([vegetation](vegetation.md)).
+- The normal and velocity attachments use material blending (`setBlendMode(..., new BlendMode(MaterialBlending))`).
+  By default three.js only blends the `output` attachment, so additive overlays (the brush cube and halo, power
+  target rings, sculpt arrows, VFX rings) overwrote the ground's normal and velocity, and GTAO drew a dark box
+  under them. Those materials now set `mrtNode = `[`overlayMRT`](../../src/render/sceneNormals.ts)`()`, which
+  writes zero to both attachments; with additive blending that leaves the ground's values unchanged. Opaque
+  materials are unaffected (no blending). Any new additive overlay must set `overlayMRT()` too, and it needs a node
+  material (`MeshBasicNodeMaterial`, `SpriteNodeMaterial`) for `mrtNode` to apply.
 
 ## Ambient occlusion in lighting
 
