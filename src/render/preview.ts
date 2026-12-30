@@ -232,6 +232,8 @@ export function startPreview(container: HTMLElement): () => void {
   // q=low|medium|high|ultra applies a settings preset.
   const qual = q.get('q');
   if (qual && qual in PRESETS) view.applySettings(PRESETS[qual as QualityPreset]);
+  // photo=0|1: terrain photo textures off/on (A/B against the procedural layers).
+  if (q.has('photo')) view.applySettings({ terrainPhotoTextures: q.get('photo') !== '0' });
   Object.assign(window as object, { __presets: PRESETS });
   // perf=1 freezes the sun (unless sunT is given) so runs are comparable and the shadow cache
   // measures camera motion, not a sun that moves every frame.

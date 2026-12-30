@@ -1,4 +1,4 @@
-# Terrain rendering (`terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`, `heightField.ts`)
+# Terrain rendering (`terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`, `terrainPhoto.ts`, `heightField.ts`)
 
 **Purpose.** Turn the sim's integer vertex heights into the terraced, cliffed, grass-topped surface from the art
 direction, and give other layers an exact ground height.
@@ -34,7 +34,7 @@ Road wear on the ground therefore updates on the sim's `ecoVersion` cadence, up 
 
 ## Material: `terrainLook.ts`
 
-[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L54) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
+[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L64) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
 colour, normal, roughness and AO come from one evaluated struct. Layers and their weights:
 
 - **Grass** base, tinted by moisture (emerald near rivers, warmer on dry ridges), sparse wildflowers.
@@ -59,7 +59,7 @@ Many thresholds are inline literals in the `surfaceEval` function. Change them t
 
 ## Textures: `texturesTerrain.ts`
 
-[`createTerrainTextures`](../../src/render/texturesTerrain.ts#L352) generates, once at startup and with a fixed seed, two `DataArrayTexture`s of
+[`createTerrainTextures`](../../src/render/texturesTerrain.ts#L404) generates, once at startup and with a fixed seed, two `DataArrayTexture`s of
 [`TERRAIN_TEX_SIZE`](../../src/render/texturesTerrain.ts#L12) = 512 px with one layer per [`TERRAIN_LAYERS`](../../src/render/texturesTerrain.ts#L10) entry
 (`grass 0, dirt 1, sand 2, rock 3, snow 4`):
 
@@ -67,6 +67,38 @@ Many thresholds are inline literals in the `surfaceEval` function. Change them t
 - `detail`: normal XY, roughness, cavity/AO.
 
 At this commit the material samples layers 0–3; the snow layer is generated but not sampled.
+`createTerrainTextures(N, skipLayers)` skips generating procedural layers listed in `skipLayers` at boot (saving
+startup CPU when photo layers are enabled) and exposes `bakeProcedural(layer)` for on-demand fallback or toggling.
+`readLayer(layer)` returns copies of one layer's bytes, `isPopulated(layer)` reports whether it holds valid pixels,
+and `writeLayer(layer, albedo, detail)` overwrites it and flags both textures for upload (mipmaps are regenerated;
+trilinear filtering, anisotropy 8).
+
+## Photo layers: `terrainPhoto.ts`
+
+The **grass** and **dirt** layers can come from the art texture sheets instead of the procedural generators
+(setting `terrainPhotoTextures`, default on). Sources, prep command and sizes: [`public/textures/terrain/README.md`](../../public/textures/terrain/README.md).
+
+- **Assets.** Two opaque RGB WebPs per surface (`<layer>.webp` pre-graded sRGB albedo + `<layer>-detail.webp` holding
+  Sobel normal XY and derived height in RGB, 512², seamless, linear-space de-lit), baked offline by
+  [`scripts/textures/prepare-terrain.mjs`](../../scripts/textures/prepare-terrain.mjs). Keeping both files opaque
+  avoids Canvas 2D premultiplied-alpha RGB loss in dark crevices.
+- **Load.** `WorldView` skips procedural grass/dirt generation at boot and starts [`loadPhotoLayers`](../../src/render/terrainPhoto.ts#L243)
+  in parallel with `renderer.init()`; `main.ts` awaits `view.loadTextures(onProgress)`. Each pair is fetched, decoded
+  with `createImageBitmap` and unpacked with [`packPhotoLayer`](../../src/render/terrainPhoto.ts#L60) (pure linear byte
+  copy — no runtime blur, sort or Sobel pass; measured in `renderStats().terrainPhoto.loadMs`).
+- **Fallback.** A failed fetch or decode logs `[terrain] photo texture "<layer>" failed to load (...); using the procedural layer`
+  and lazily bakes the procedural bytes via `bakeProcedural`. Loading never rejects.
+- **Toggle.** Photo bytes stay in CPU memory (2 layers × 2 textures × 1 MB = ~4 MB); procedural backup bytes are baked
+  lazily only when the user turns `terrainPhotoTextures` off (adding ~4 MB on toggle; GPU memory is unchanged). Switching
+  swaps via `writeLayer` and rebuilds the terrain node graph once (`setPhotoLayers`, a short shader-compile hitch).
+- **Anti-tiling** (`sampleAT` in terrainLook.ts, after Quilez's "texture variation"): a low-frequency noise picks one of 8
+  variants per patch; each variant is rotated (golden-angle steps) and offset; the two nearest variants are blended with a
+  height-aware smoothstep, and the tangent normal is rotated back. Gradients come from `dFdx/dFdy` of the unrotated UV
+  (`.grad()`), so mip selection has no seams. Same fetch count as the procedural `sample2` (2 albedo + 2 detail);
+  GPU scene-pass delta at `perf=1` is inside run-to-run noise (±0.5 ms).
+- **Tint & scale.** Photo grass uses a dedicated lush meadow tint (warm sunlit patches, emerald moist valleys) plus a
+  gentle camera-distance lift and normal softening so wide/high mipmaps stay lush green instead of olive (`#89`); photo
+  dirt gets a light warm tint. Scales: `PHOTO_SCALE` in terrainLook.ts (`grass: 1.05`, `dirt: 0.6` repeats per tile).
 
 ## Height field: `heightField.ts`
 
@@ -83,5 +115,6 @@ The ocean uses it for depth colour, surf bands and shore foam.
 | Mesh density | `TERRAIN_SUB` (must stay divisible by every `LOD_STEPS` entry). |
 | LOD aggressiveness | `TERRAIN_PIXEL_ERROR` in worldView.ts. |
 | Colours / layer blends | `surfaceEval` in terrainLook.ts, layer generators in texturesTerrain.ts. |
+| Photo grass/dirt look | `PHOTO_PARAMS` (grade, normal strength) in terrainPhoto.ts, `PHOTO_SCALE` in terrainLook.ts, crops in the prep script. |
 
-Tests: `tests/terrainSurface.test.ts`, `tests/renderLod.test.ts`.
+Tests: `tests/terrainSurface.test.ts`, `tests/renderLod.test.ts`, `tests/terrainPhoto.test.ts`.

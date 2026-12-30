@@ -76,6 +76,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   { key: 'vegetationDensity', label: 'Vegetation density', group: 'World', kind: 'range', min: 0, max: 1.5, step: 0.05, unit: '%' },
   { key: 'grass', label: 'Grass tufts', group: 'World', kind: 'toggle' },
   { key: 'props', label: 'Props (fields, animals, fences)', group: 'World', kind: 'toggle' },
+  { key: 'terrainPhotoTextures', label: 'Photo terrain textures', group: 'World', kind: 'toggle', hint: 'Grass and dirt from the art texture sheets instead of procedural ones. Switching recompiles the terrain shader (short hitch).' },
 ];
 
 const SPEC_BY_KEY = new Map<SettingKey, SettingSpec>(SETTING_SPECS.map((s) => [s.key, s]));
