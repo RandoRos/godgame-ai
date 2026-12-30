@@ -77,16 +77,37 @@ Verify what the change touches, and nothing more. Long game runs are slow and ex
 - Measure `renderer.info` once per frame, after the outermost `render()` returns. Its counters accumulate across nested render passes.
 - A full playtest happens once per round, by the tester, after merging. Builders don't repeat it.
 
+### Comparable screenshots (art, graphics, UI)
+Keep visual checks reproducible so before/after diffs are real:
+- **Fixed capture spec**: viewport `1280×800`, quality `q=high`, and frozen sun `sunT=0` so framing and lighting stay identical across commits.
+- **Before / after pairs**: capture the same canonical URL on `main` (or the base branch) and on the feature branch (`/tmp/before-<shot>.png`, `/tmp/after-<shot>.png`) and inspect side-by-side — plus against `docs/art/reference-target-2.jpg` for art/look work.
+- **Canonical shot URLs (capture only what changed)**:
+  - Terrain, lighting, shaders, village look: `preview.html?view=village&sunT=0&q=high` (and `view=red` for rival colours).
+  - Building or unit models: `preview.html?tier=<1..5>&sunT=0&q=high` (add `&red=1` if tribe-tinted).
+  - Rivers, lakes, bridges, water: `preview.html?view=river&shot=wide&sunT=0&q=high` plus the relevant close-up (`shot=falls|lake|meander|delta`).
+  - UI & HUD: `ui-preview.html` plus one fixed load of `/` at `1280×800`.
+- **Backend parity**: for shader/material/post changes, capture the same shot on both WebGPU and WebGL2 (`navigator.gpu` hidden).
+- **Perf delta**: for render PRs, include a 1-line before/after delta from `preview.html?perf=1&sunT=0` (`calls`, `triangles`, `cpuAvgMs`).
+
 ## Roles and models
-| Role | Agent | Model |
+Pick the cheapest tier that fits the task's ambiguity; escalate up one tier only when blocked, touching shaders or `src/sim/types.ts` contracts, or making open-ended architecture/design calls.
+
+| Tier | Models (Claude / Google) | Roles & task scope |
 |---|---|---|
-| Orchestrator | this chat | `claude-opus-5.5` |
-| Builder (code, design) | `godgame-builder` | `claude-opus-5.5` |
-| Reviewer | `semantic_reviewer` | default |
-| Tester | `godgame-tester` | `claude-sonnet-5.5` |
-| Runner (install, lint, build, git chores) | `godgame-runner` | `claude-haiku-5.5` |
-| Art director (render look, models) | `godgame-art-director` | `claude-opus-5.5` |
-| UI designer (HUD, icons, camera framing) | `godgame-ui-designer` | `claude-opus-5.5` |
+| **Top** (flagship reasoning) | `claude-opus-5.5` / `Gemini Neon (High)` | **Orchestrator** (architecture, contracts, planning, hard debugging), **Art director** (shaders/TSL, lighting, visual look), **Complex Builder** (hydrology, AI, pathfinding, renderer rewrites). |
+| **Mid** (balanced workhorse) | `claude-sonnet-5.5` / `Gemini Carbon (Medium)` or `Gemini Neon (Medium)` | **Standard Builder** (well-scoped features, tooltips, tuning, fixtures, clear bug fixes), **UI designer** (HUD, CSS, icons; escalate to Top only for new visual systems), **Reviewer** (diff & invariant review), **Tester** (Vitest tests, browser verification, repros). |
+| **Fast** (cheap, high-volume) | `claude-haiku-5.5` / `Gemini Helium` (`flash` / `flash_lite`) | **Runner** (`typecheck`, `test`, `build`, git chores, scripted screenshot runs, filing/listing GitHub issues, opening PRs from a written summary) and simple codebase grep/lookups. |
+
+| Role | Agent | Default tier |
+|---|---|---|
+| Orchestrator | this chat | Top |
+| Builder (complex: architecture, shaders, sim core) | `godgame-builder` | Top |
+| Builder (scoped: features, tuning, wiring, fixes) | `godgame-builder` | Mid |
+| Art director (render look, models, shaders) | `godgame-art-director` | Top |
+| UI designer (HUD, icons, camera framing) | `godgame-ui-designer` | Mid |
+| Reviewer | `semantic_reviewer` | Mid |
+| Tester | `godgame-tester` | Mid |
+| Runner (install, lint, build, git & GH chores) | `godgame-runner` | Fast |
 
 - Reviewer: reads the diff, edits nothing, returns a verdict with findings by severity and `file:line`.
 - Tester: edits only `tests/**`. Reports bugs with a minimal repro instead of fixing `src/`. Browser checks use `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`; screenshots go to `/tmp`.
