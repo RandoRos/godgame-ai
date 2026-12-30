@@ -200,8 +200,9 @@ describe('ecoVersion bumps only on visible changes', () => {
     // settler local auto-engage (#48), friendly house consolidation + Castle pacing (#54), and settlers no longer
     // starting fights or raids in peacetime (#56: walkers wander and settle differently near the border), and the
     // veteran bonus becoming combat-only (#58: fewer people, so fewer and smaller walkers wear roads), and stranded
-    // walkers wading out of lakes and deep rivers (#59).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('6940b0c5');
+    // walkers wading out of lakes and deep rivers (#59), and the rival AI no longer reshaping rivers next to its own
+    // houses (#61: different terrain edits, so different hydrology, forest and roads).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('4a591366');
   }, 60000);
 
   it('vegetation forest and road thresholds align with sim ecoVersion bands (#13)', () => {
