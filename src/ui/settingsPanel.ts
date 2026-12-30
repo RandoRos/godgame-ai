@@ -12,6 +12,7 @@ import {
   parseStoredSettings, pushSample, sanitizePatch, serializeSettings, sparklinePath,
   type ChoiceSpec, type RangeSpec, type SettingGroup, type SettingSpec,
 } from './settingsPanelLogic';
+import { AUDIO_STORAGE_KEY, DEFAULT_AUDIO, parseStoredAudio, sanitizeAudioSettings, type AudioSettings } from './audioLogic';
 
 export interface LookPanelOptions {
   /** Initial dev Look values (stored `gg.lookSettings` overrides these on load). */
@@ -38,6 +39,11 @@ export interface SettingsPanelOptions {
   defaults?: RenderSettings;
   /** Start open. Default: last open state (localStorage), else closed. */
   open?: boolean;
+  /**
+   * Optional Audio group (master volume, sound effects on/off), persisted under `gg.audioSettings`. `onChange` gets
+   * the full settings, also once on creation with the restored values.
+   */
+  audio?: { initial?: AudioSettings; onChange(s: AudioSettings): void };
 }
 
 export interface SettingsPanel {
@@ -67,6 +73,8 @@ const GEAR_SVG = `<svg viewBox="0 0 32 32" aria-hidden="true">
 <circle cx="16" cy="16" r="5.2" fill="url(#gg-gear-hub)" stroke="#f3d488" stroke-width=".9"/>
 <circle cx="14.4" cy="14.2" r="1.3" fill="#fff" opacity=".8"/>
 </svg>`;
+
+const AUDIO_ICON = '<path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z"/><path d="M13.5 7a4 4 0 0 1 0 6"/><path d="M15.5 5a7 7 0 0 1 0 10"/>';
 
 const COPY_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v6A1.5 1.5 0 0 0 4 10.5h.5"/></svg>';
 const LOOK_ICON = '<path d="M10 3a7 7 0 1 0 0 14c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H14a3 3 0 0 0 3-3A5.5 5.5 0 0 0 10 3z"/><circle cx="6.8" cy="9.2" r=".9" fill="currentColor"/><circle cx="9.6" cy="6.8" r=".9" fill="currentColor"/><circle cx="13" cy="8.2" r=".9" fill="currentColor"/>';
@@ -431,6 +439,78 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     renderLook();
   }
 
+  // Optional Audio group: separate from RenderSettings (own storage key), so presets and "Copy settings" ignore it.
+  let audioSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let audioCur: AudioSettings | null = null;
+  if (opts.audio) {
+    const audioOpts = opts.audio;
+    const audioDefaults = audioOpts.initial ?? DEFAULT_AUDIO;
+    let cur = parseStoredAudio(readStore(AUDIO_STORAGE_KEY), audioDefaults);
+    audioCur = cur;
+    const grp = el('section', 'gg-set-group');
+    grp.dataset.open = 'true';
+    grp.dataset.audioPanel = 'true';
+    const gh = el('button', 'gg-set-ghead');
+    gh.type = 'button';
+    noFocusSteal(gh);
+    gh.setAttribute('aria-expanded', 'true');
+    gh.append(svgEl(`<svg viewBox="0 0 20 20" aria-hidden="true">${AUDIO_ICON}</svg>`), 'Audio', el('span', 'gg-set-chev', '▾'));
+    gh.addEventListener('click', () => {
+      const o = grp.dataset.open !== 'true';
+      grp.dataset.open = String(o);
+      gh.setAttribute('aria-expanded', String(o));
+    });
+    const gb = el('div', 'gg-set-gbody');
+    // Master volume.
+    const volRow = el('div', 'gg-set-row');
+    const volLine = el('div', 'gg-set-line');
+    const volVal = el('b');
+    volLine.append(el('span', undefined, 'Master volume'), volVal);
+    const vol = el('input', 'gg-set-range');
+    vol.type = 'range'; vol.min = '0'; vol.max = '1'; vol.step = '0.01';
+    vol.setAttribute('aria-label', 'Master volume');
+    vol.addEventListener('keydown', (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) e.stopPropagation(); });
+    vol.addEventListener('pointerup', () => vol.blur());
+    volRow.append(volLine, vol);
+    // Sound effects toggle.
+    const sfxRow = el('div', 'gg-set-row');
+    const sfxLine = el('div', 'gg-set-line');
+    const sw = el('button', 'gg-set-sw');
+    sw.type = 'button';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-label', 'Sound effects');
+    noFocusSteal(sw);
+    sfxLine.append(el('span', undefined, 'Sound effects'), sw);
+    sfxRow.append(sfxLine);
+    sfxRow.title = 'Fire crackle and other effect sounds. Sound starts after your first click or key press.';
+    gb.append(volRow, sfxRow);
+    grp.append(gh, gb);
+    scroll.append(grp);
+    const renderAudio = (): void => {
+      if (document.activeElement !== vol) vol.value = String(cur.master);
+      vol.style.setProperty('--p', `${cur.master * 100}%`);
+      volVal.textContent = `${Math.round(cur.master * 100)}%`;
+      vol.disabled = !cur.sfx;
+      volRow.classList.toggle('off', !cur.sfx);
+      volRow.classList.toggle('changed', Math.abs(cur.master - audioDefaults.master) > 1e-4);
+      sw.setAttribute('aria-checked', String(cur.sfx));
+      sfxRow.classList.toggle('changed', cur.sfx !== audioDefaults.sfx);
+    };
+    const commitAudio = (patch: Partial<AudioSettings>): void => {
+      cur = sanitizeAudioSettings({ ...cur, ...patch }, cur);
+      audioCur = cur;
+      renderAudio();
+      audioOpts.onChange({ ...cur });
+      if (audioSaveTimer !== null) clearTimeout(audioSaveTimer);
+      audioSaveTimer = setTimeout(() => { audioSaveTimer = null; writeStore(AUDIO_STORAGE_KEY, JSON.stringify(cur)); }, 200);
+    };
+    vol.addEventListener('input', () => commitAudio({ master: Number(vol.value) }));
+    vol.addEventListener('dblclick', () => commitAudio({ master: audioDefaults.master }));
+    sw.addEventListener('click', () => commitAudio({ sfx: !cur.sfx }));
+    renderAudio();
+    audioOpts.onChange({ ...cur });
+  }
+
   // Footer.
   const foot = el('div', 'gg-set-foot');
   const copyBtn = button('gg-set-btn gg-set-copy', '', () => void doCopy(), 'Copy the current settings as JSON');
@@ -637,6 +717,7 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
       stopFps();
       if (saveTimer !== null) { clearTimeout(saveTimer); writeStore(SETTINGS_STORAGE_KEY, serializeSettings(cur)); }
       lookCtrl?.dispose();
+      if (audioSaveTimer !== null && audioCur) { clearTimeout(audioSaveTimer); writeStore(AUDIO_STORAGE_KEY, JSON.stringify(audioCur)); }
       if (lookStatusTimer !== null) clearTimeout(lookStatusTimer);
       if (copyTimer !== null) clearTimeout(copyTimer);
       gear.remove();

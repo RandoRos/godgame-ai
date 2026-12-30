@@ -127,7 +127,12 @@ class FakeTerrain implements Terrain {
  * ruin; default 2), p=0..1 progress through the stage (default 0.5), cycle=1 plays ignition -> engulfed -> ruin in a
  * loop (PREVIEW_FIRE_TICKS), fires=all sets every house of the framed village on fire at mixed stages (perf check).
  */
-export function startPreview(container: HTMLElement): () => void {
+export interface PreviewOptions {
+  /** Called every frame after `view.update` (previewMain.ts wires the fire audio here). */
+  onFrame?(view: ReturnType<typeof createWorldView>): void;
+}
+
+export function startPreview(container: HTMLElement, opts: PreviewOptions = {}): () => void {
   const view = createWorldView(container);
   const qs = new URLSearchParams(location.search);
   // view=river: hand-authored freshwater test world (great river, falls, lake, pond, delta), no villages.
@@ -300,6 +305,7 @@ export function startPreview(container: HTMLElement): () => void {
     view.camera.lookAt(cam.x, cam.lookY, cam.z);
     const upd = (): void => {
       view.update(world);
+      opts.onFrame?.(view);
       if (hide.length) view.scene.traverse((o) => { if (hide.some((h) => o.name.startsWith(h))) o.visible = false; });
     };
     if (probe) probe.frame(upd, () => view.render());
