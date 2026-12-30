@@ -46,7 +46,7 @@ const BASE: RenderSettings = {
   bloom: true, bloomStrength: 0.35, godRays: true, clouds: true, cloudShadows: true,
   antialias: true, reflections: true, reflectionScale: 0.5, waveHeight: 1,
   waveChoppiness: 1, waterClarity: 0.7, foam: 1, vegetationDensity: 1, grass: true,
-  props: true, fogDensity: 1, exposure: 1.1, saturation: 1.1, sunAzimuth: 2.0, sunElevation: 0.73,
+  props: true, fogDensity: 1, exposure: 1.0, saturation: 1.1, sunAzimuth: 2.0, sunElevation: 0.66,
 };
 
 export const PRESETS: Record<QualityPreset, RenderSettings> = {

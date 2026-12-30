@@ -81,7 +81,7 @@ const TERRAIN_PIXEL_ERROR = 2;
 /** [landscape] Default sun: warm late morning from the left of the default camera (yaw 45 deg), a little
  * in front of it, so cliff faces toward the viewer catch light as in the reference. */
 const SUN_AZIMUTH = 2.0;
-const SUN_ELEVATION = THREE.MathUtils.degToRad(42);
+const SUN_ELEVATION = THREE.MathUtils.degToRad(38);
 const SUN_DISTANCE = 120;
 
 export function createWorldView(container: HTMLElement): WorldView {
@@ -89,7 +89,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.AgXToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = 1.0;
   // Output dithering (applied in RenderPipeline's tone-map/sRGB output on both backends) against 8-bit
   // banding in the sky, haze and water gradients.
   renderer.dithering = true;
@@ -102,7 +102,7 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(new THREE.Color(0.62, 0.7, 0.78), FOG_DENSITY);
-  scene.environmentIntensity = 0.75;
+  scene.environmentIntensity = 0.55;
 
   // Physically based sky, PMREM environment (IBL) and fog colour.
   const env = createSkyEnvironment(renderer, scene);

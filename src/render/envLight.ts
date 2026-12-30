@@ -38,8 +38,17 @@ export interface SunRig {
 
 const SUN_LOW = new THREE.Color('#ff9a52');
 const SUN_MID = new THREE.Color('#ffd3a0');
-const SUN_HIGH = new THREE.Color('#fff1de');
-const SUN_INTENSITY = 3.2;
+const SUN_HIGH = new THREE.Color('#fff1d6');
+const SUN_INTENSITY = 3.5;
+
+/**
+ * Cool sky bounce (graphics spec #88B2E0) and warm earth bounce. Kept low: r188's hemisphere light also adds
+ * specular, and the PMREM environment already provides most ambient light. Intensity = BASE + RANGE * elevation.
+ */
+const HEMI_SKY = '#88b2e0';
+const HEMI_GROUND = '#6b5a3a';
+const HEMI_BASE = 0.12;
+const HEMI_RANGE = 0.13;
 
 /** Extra half-width of each cascade map, as a fraction of the fitted half-width. */
 const CASCADE_MARGIN = 0.15;
@@ -80,9 +89,7 @@ function cascadeSizeFor(settingSize: number): number {
 }
 
 export function createSunRig(scene: THREE.Scene): SunRig {
-  // Sky-coloured fill from above, warm grass/earth bounce from below. Kept low: the PMREM
-  // environment already provides most ambient light.
-  const hemi = new THREE.HemisphereLight('#bcd6f2', '#6b5a3a', 0.35);
+  const hemi = new THREE.HemisphereLight(HEMI_SKY, HEMI_GROUND, HEMI_BASE + HEMI_RANGE);
   scene.add(hemi);
 
   const sun = new THREE.DirectionalLight(SUN_MID, SUN_INTENSITY);
@@ -259,7 +266,7 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       tmpC.copy(SUN_LOW).lerp(SUN_MID, smooth(0.05, 0.35, e));
       sun.color.copy(tmpC.lerp(SUN_HIGH, smooth(0.45, 0.9, e)));
       sun.intensity = SUN_INTENSITY * smooth(-0.02, 0.18, e);
-      hemi.intensity = 0.2 + 0.2 * smooth(0.0, 0.6, e);
+      hemi.intensity = HEMI_BASE + HEMI_RANGE * smooth(0.0, 0.6, e);
     },
     setShadowsEnabled(on) {
       if (sun.castShadow === on) return;
