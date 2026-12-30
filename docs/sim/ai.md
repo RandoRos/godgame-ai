@@ -57,12 +57,15 @@ The rival launches no wave before `aiAttackGraceTicks` (20 min) unless the playe
 recorded with `noteProvocation` and ends the grace period for good:
 
 - the player's stance changes to `attack` (in `applyAction`, `setStance`);
-- the player captures a rival house (`stepHouseRaids`);
+- the player captures a rival house under an Attack order (`stepHouseRaids`);
+- the player's walkers fight or raid inside the rival's heartland: a rival house within `territoryRadius` (4) of the
+  spot and no player house within 4 ([`invadesTerritory`](../../src/sim/people.ts#L166); settlers and Defend squads
+  included). Defending at home, contested borders and neutral land don't count;
 - a player power succeeds and `powerProvokes` is true: Flood always, Earthquake or Swamp aimed within
   `aiProvokeRadius` (6 tiles, Chebyshev) of a rival house.
 
-Settling walkers never raid or start fights ([combat](combat-stances-banners.md#melee-stepwalkercombat-every-combatperiodticks--5)), so a passive player can't
-provoke the rival by accident. AI powers have their own grace
+Settlers fight and raid without orders ([combat](combat-stances-banners.md#settlers-fight-without-orders)), but only
+an invasion of the rival's heartland provokes it, so a passive player's border skirmishes don't end the grace period. AI powers have their own grace
 (`aiPowerGraceTicks` = 20 min, Earthquake 25 min).
 
 ## Attack waves

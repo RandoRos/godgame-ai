@@ -42,6 +42,8 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Wave size | [`musterShare`](../src/sim/pacing.ts#L45)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L144) | 25%, 12 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
 | Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L138), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L146), [`aiMaxDominance`](../src/sim/pacing.ts#L134), [`aiRetreatWalkers`](../src/sim/pacing.ts#L136) | 1 min, 6 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
 | Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L47), [`raidLevelDefence`](../src/sim/pacing.ts#L49), [`captureMinStrength`](../src/sim/pacing.ts#L54) | 3, 0.5, 6 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. |
+| Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
+| Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
 | Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L116) | 9 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L24) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
