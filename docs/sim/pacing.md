@@ -102,7 +102,7 @@ Power costs are separate: [`POWER_COST`](../../src/sim/powers.ts#L8) in powers.t
 | [`aiPowerPeriodTicks`](../../src/sim/pacing.ts#L172) | 600 | ticks | 1 min | After the grace period, the AI considers a power on ticks where `(tick − grace) % 600 === 0`; once provoked, also on every `tick % 600 === 0`. |
 | [`aiPowerChance`](../../src/sim/pacing.ts#L174) | 0.6 | probability | | Chance it casts on such a tick. |
 | [`aiManaSpareFactor`](../../src/sim/pacing.ts#L176) | 1.4 | × cost | | It casts only with at least 1.4× the power's cost in mana. |
-| [`aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) | 4 | tiles (Chebyshev) | | The AI skips an edit that reshapes a river or its banks while one of its houses is this close to the edited area (`riskyEdit`, #61; see [flattening safety](ai.md#flattening-safety)). |
+| [`aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) | 4 | tiles (Chebyshev) | | Fast local river guard: skips edits reshaping a river or its banks with an own house this close (`riskyEdit`, #61); `wouldFloodTiles` catches far-away reroutes (#86, see [flattening safety](ai.md#flattening-safety)). |
 | [`aiBigYardAfterTick`](../../src/sim/pacing.ts#L183) | 4800 | ticks | 8 min | From then on it flattens the 5×5 around its cottages (radius 2 instead of 1). |
 | [`aiAttackGraceTicks`](../../src/sim/pacing.ts#L189) | 4800 | ticks | 8 min | Grace period: no attack wave before this tick unless the player provoked the rival (see [AI](ai.md#grace-period-and-provocation)). Was 20 min. |
 | [`aiProvokeRadius`](../../src/sim/pacing.ts#L191) | 6 | tiles (Chebyshev) | | A player Earthquake or Swamp aimed this close to a rival house provokes. Flood always does. |

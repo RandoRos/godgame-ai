@@ -1,6 +1,7 @@
 // Rival AI: simple, deterministic. Queues actions only; they apply at the start of the next tick.
 import { editTouchesEnemyTerritory, isEnemyTerritory, queueAction, SCULPT_COST } from './actions';
 import { aiMemory, isProvoked } from './aiState';
+import { wouldFloodTiles } from './hydrology';
 import { PACING } from './pacing';
 import { isRaider, tribePopulation } from './people';
 import { POWER_COST } from './powers';
@@ -219,19 +220,40 @@ function flattenStep(world: WorldState, tribe: TribeId, rng: () => number): void
     }
   edits.sort((a, b) => b.dev - a.dev); // stable
   const budget = Math.min(AI_EDITS_PER_STEP, edits.length, Math.floor(world.mana[tribe] / SCULPT_COST));
-  for (let k = 0; k < budget; k++) {
+  if (budget <= 0) return;
+
+  // Trial-hydrology guard (#86): test candidates in rank order with `wouldFloodTiles` so no AI terrain edit can
+  // reroute a river or lake onto any of its own houses, even far downstream. Cap trials per step to bound spike cost.
+  const ownHouseTiles: number[] = [];
+  if (world.ecology && world.ecology.springs.length > 0) {
+    for (const h of world.houses) {
+      if (h.tribe === tribe) ownHouseTiles.push(Math.floor(h.z) * t.size + Math.floor(h.x));
+    }
+  }
+  let queued = 0;
+  let trials = 0;
+  for (let k = 0; k < edits.length && queued < budget; k++) {
     const e = edits[k]!;
+    if (ownHouseTiles.length > 0) {
+      if (trials >= AI_MAX_HYDRO_TRIALS) break;
+      trials++;
+      tileEditFootprint(t, e.x, e.z, e.kind === 'raise' ? 1 : -1, fpScratch, fpNewHScratch);
+      if (fpScratch.length === 0 || wouldFloodTiles(world, fpScratch, fpNewHScratch, ownHouseTiles)) continue;
+    }
     queueAction(world, { kind: e.kind, tribe, x: e.x, z: e.z });
+    queued++;
   }
 }
 
+/** Maximum trial hydrology checks per `flattenStep` (caps worst-case tick spike when every candidate floods). */
+const AI_MAX_HYDRO_TRIALS = 3;
 const fpScratch: number[] = [];
+const fpNewHScratch: number[] = [];
 
 /**
- * True when the AI should skip an edit: its step-rule propagation would move a corner of any house tile, or (#61)
- * it reshapes a river or its banks (a moved corner touches a tile within 1 of flowing or pooled freshwater) while
- * one of the AI's own houses lies within aiRiverGuardRadius of the edited area, so hydrology could reroute the
- * river onto the house. Checks only the edit's footprint (a few vertices), no hydrology run.
+ * Fast local footprint check (#61): true when step-rule propagation moves any corner of any house tile, or when
+ * the edit reshapes a river or its banks while an own house lies within `PACING.aiRiverGuardRadius`.
+ * Far-away river reroutes (beyond the local radius) are caught by `wouldFloodTiles` before queueing (#86).
  */
 function riskyEdit(
   world: WorldState, tribe: TribeId, x: number, z: number, kind: 'raise' | 'lower',

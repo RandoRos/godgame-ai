@@ -2,7 +2,7 @@
 
 **Purpose.** Springs, rivers that flow downhill, lakes that fill to their spill height, wide great-river channels,
 delta mouths, freshwater surface heights, and soil moisture. Moisture makes houses grow faster
-([`fertilityMultiplier`](../../src/sim/hydrology.ts#L565)), river tiles block settling and destroy houses, and lakes and deep
+([`fertilityMultiplier`](../../src/sim/hydrology.ts#L620)), river tiles block settling and destroy houses, and lakes and deep
 rivers block walkers unless settlers bridge them. Pure and deterministic.
 
 ## Data
@@ -29,13 +29,14 @@ Sea tiles ([`isWaterTile`](../../src/sim/terrain.ts#L68)) are never freshwater: 
 | [`seedSprings`](../../src/sim/hydrology.ts#L129) | `(terrain, rng) => Spring[]` | Feature springs, then mountain streams (rules below). |
 | [`featureSprings`](../../src/sim/hydrology.ts#L91) | `(terrain) => Spring[]` | Great springs at carved valley heads and one spring per off-river lake, from [`terrainFeatures`](terrain.md#great-rivers-and-lakes). No rng. |
 | [`featureWaterMask`](../../src/sim/hydrology.ts#L108) | `(terrain) => Uint8Array \| null` | Tiles the feature springs wet. `createWorld` uses it to keep start sites out of river beds. |
-| [`recomputeHydrology`](../../src/sim/hydrology.ts#L487) | `(world, emit = false)` | Re-routes rivers, lakes, `waterSurface`, validates bridges, recomputes moisture; emits `riversUpdated` if `emit`. |
+| [`recomputeHydrology`](../../src/sim/hydrology.ts#L542) | `(world, emit = false)` | Re-routes rivers, lakes, `waterSurface`, validates bridges, recomputes moisture; emits `riversUpdated` if `emit`. |
+| [`wouldFloodTiles`](../../src/sim/hydrology.ts#L513) | `(world, verts, newHeights, protectedTiles) => boolean` | Trial `routeWater` pass on a scratch heights copy; returns true if any currently dry tile in `protectedTiles` would gain freshwater (`flow > 0`) without mutating terrain or ecology ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
 | [`riverWidth`](../../src/sim/hydrology.ts#L76) | `(flow) => number` | Channel width in tiles for a flow (below). Renderers should use this mapping. |
 | [`riverWidthAt`](../../src/sim/hydrology.ts#L82) | `(eco, tx, tz) => number` | `riverWidth` of a tile's flow; 0 off the map or without ecology. |
-| [`fertilityMultiplier`](../../src/sim/hydrology.ts#L565) | `(world, tx, tz) => number` | 0.85 at moisture 0, 1.0 at 0.35, up to 1.35 at 1.0. Multiplies house growth. 1 without ecology. |
-| [`isRiverTile`](../../src/sim/hydrology.ts#L576) | `(world, tx, tz) => boolean` | `flow > 0` (rivers, banks, lakes). Walkers can't settle on river tiles, and a house on one is destroyed. Whether walkers can enter is `isWaterBlocked`. |
-| [`isWaterBlocked`](../../src/sim/hydrology.ts#L612), [`isLakeTile`](../../src/sim/hydrology.ts#L599) | `(world, tx, tz) => boolean` | Walker barrier and pooled-water tests ([water barriers](bridges-and-pathfinding.md#which-water-blocks)). |
-| [`bridgeAxisAt`](../../src/sim/hydrology.ts#L586), [`isBridgeTile`](../../src/sim/hydrology.ts#L594), [`canTileHoldBridge`](../../src/sim/hydrology.ts#L624), [`findBridgeSpan`](../../src/sim/hydrology.ts#L640), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L704), [`BRIDGE_MAX_SLOPE`](../../src/sim/hydrology.ts#L583) | | Bridge rules ([bridges](bridges-and-pathfinding.md#bridges)). |
+| [`fertilityMultiplier`](../../src/sim/hydrology.ts#L620) | `(world, tx, tz) => number` | 0.85 at moisture 0, 1.0 at 0.35, up to 1.35 at 1.0. Multiplies house growth. 1 without ecology. |
+| [`isRiverTile`](../../src/sim/hydrology.ts#L631) | `(world, tx, tz) => boolean` | `flow > 0` (rivers, banks, lakes). Walkers can't settle on river tiles, and a house on one is destroyed. Whether walkers can enter is `isWaterBlocked`. |
+| [`isWaterBlocked`](../../src/sim/hydrology.ts#L667), [`isLakeTile`](../../src/sim/hydrology.ts#L654) | `(world, tx, tz) => boolean` | Walker barrier and pooled-water tests ([water barriers](bridges-and-pathfinding.md#which-water-blocks)). |
+| [`bridgeAxisAt`](../../src/sim/hydrology.ts#L641), [`isBridgeTile`](../../src/sim/hydrology.ts#L649), [`canTileHoldBridge`](../../src/sim/hydrology.ts#L679), [`findBridgeSpan`](../../src/sim/hydrology.ts#L695), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L759), [`BRIDGE_MAX_SLOPE`](../../src/sim/hydrology.ts#L638) | | Bridge rules ([bridges](bridges-and-pathfinding.md#bridges)). |
 | [`tileAvgHeight`](../../src/sim/hydrology.ts#L22), [`tileSlope`](../../src/sim/hydrology.ts#L30) | `(terrain, tx, tz) => number` | Average of the 4 corners; max − min. |
 | [`FLOW_DIRS`](../../src/sim/hydrology.ts#L10) | 8 × `[dx, dz, dist]` | Clockwise from +X. |
 

@@ -7,24 +7,24 @@
 | Symbol | Value | Source |
 |---|---|---|
 | [`AI_PERIOD`](../../src/sim/ai.ts#L12) | 50 ticks (5 s) | `PACING.aiPeriod` |
-| [`AI_TRIBE`](../../src/sim/ai.ts#L13) | 1 | |
-| [`AI_EDITS_PER_STEP`](../../src/sim/ai.ts#L15) | 1 | `PACING.aiEditsPerStep` |
-| [`AI_POWER_CHANCE`](../../src/sim/ai.ts#L17) | 0.6 | `PACING.aiPowerChance` |
-| [`AI_MANA_SPARE_FACTOR`](../../src/sim/ai.ts#L19) | 1.4 | `PACING.aiManaSpareFactor` |
-| [`AI_DENSITY_RADIUS`](../../src/sim/ai.ts#L21) | 4 tiles (Chebyshev) | Used by `densestSpot`. |
+| [`AI_TRIBE`](../../src/sim/ai.ts#L14) | 1 | |
+| [`AI_EDITS_PER_STEP`](../../src/sim/ai.ts#L16) | 1 | `PACING.aiEditsPerStep` |
+| [`AI_POWER_CHANCE`](../../src/sim/ai.ts#L18) | 0.6 | `PACING.aiPowerChance` |
+| [`AI_MANA_SPARE_FACTOR`](../../src/sim/ai.ts#L20) | 1.4 | `PACING.aiManaSpareFactor` |
+| [`AI_DENSITY_RADIUS`](../../src/sim/ai.ts#L22) | 4 tiles (Chebyshev) | Used by `densestSpot`. |
 | `AI_POWERS` (private) | `['earthquake', 'swamp']` | Flood is never used because it is global and hurts the AI too. |
 
 ## Functions
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`stepAI`](../../src/sim/ai.ts#L35) | `(world, tribe, rng, allowPower = true, allowEarthquake = true)` | One decision step. |
-| [`aiMayCastPower`](../../src/sim/ai.ts#L54) | `(tick) => boolean` | `tick ≥ aiPowerGraceTicks` and `(tick − grace) % aiPowerPeriodTicks === 0`. |
-| [`aiMayCastEarthquake`](../../src/sim/ai.ts#L59) | `(tick) => boolean` | `tick ≥ aiEarthquakeGraceTicks`. |
-| [`densestSpot`](../../src/sim/ai.ts#L276) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
-| [`aiDominance`](../../src/sim/ai.ts#L75) | `(world, tribe) => number` | `(own population / opponent population) / aiAttackStrengthRatio`, clamped to `0..aiMaxDominance`. ≥ 1 = strong enough to attack. |
-| [`aiMayAttack`](../../src/sim/ai.ts#L64) | `(world, tribe) => boolean` | Grace period over (or provoked) and wave cooldown over. |
-| [`attackTarget`](../../src/sim/ai.ts#L139) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
+| [`stepAI`](../../src/sim/ai.ts#L36) | `(world, tribe, rng, allowPower = true, allowEarthquake = true)` | One decision step. |
+| [`aiMayCastPower`](../../src/sim/ai.ts#L55) | `(tick) => boolean` | `tick ≥ aiPowerGraceTicks` and `(tick − grace) % aiPowerPeriodTicks === 0`. |
+| [`aiMayCastEarthquake`](../../src/sim/ai.ts#L60) | `(tick) => boolean` | `tick ≥ aiEarthquakeGraceTicks`. |
+| [`densestSpot`](../../src/sim/ai.ts#L298) | `(world, opponent) => [x, z] \| null` | Position of the opponent entity with the most opponent weight within 4 tiles (house weight `2 + level`, walker weight = strength). O(n²). |
+| [`aiDominance`](../../src/sim/ai.ts#L76) | `(world, tribe) => number` | `(own population / opponent population) / aiAttackStrengthRatio`, clamped to `0..aiMaxDominance`. ≥ 1 = strong enough to attack. |
+| [`aiMayAttack`](../../src/sim/ai.ts#L65) | `(world, tribe) => boolean` | Grace period over (or provoked) and wave cooldown over. |
+| [`attackTarget`](../../src/sim/ai.ts#L140) | `(world, tribe) => [tx, tz] \| null` | Banner tile for a wave: the opponent house nearest to the centroid of the tribe's own houses (the frontier), else `densestSpot`; then the nearest non-water on-grid tile within 3. |
 
 AI memory lives in [`aiState.ts`](../../src/sim/aiState.ts): a per-world `WeakMap` (like the spatial index) because
 `WorldState` has no field for it. It is not part of a world snapshot, so a cloned or deserialized world starts unprovoked
@@ -64,16 +64,15 @@ grace periods as well as the attack grace.
 - The edit is on or reaches [enemy territory](sculpt-cost-and-territory.md#propagation-and-territory): `isEnemyTerritory`
   for the tile, or [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L55), which counts corners moved by propagation
   (fixed in #80, [#57](https://github.com/RandoRos/godgame-ai/issues/57)).
-- [`riskyEdit`](../../src/sim/ai.ts#L236) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
-  It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L118) and refuses the edit when a moved vertex is a corner of any
-  house tile (either tribe), or when the edit reshapes a river or its banks (some tile within 1 of a tile touching a moved
-  vertex has `ecology.flow > 0`) while one of the rival's own houses lies within
-  [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) (4, Chebyshev) of the edited area. It only looks at the
-  footprint; it doesn't run hydrology.
-
-**Remaining problem (#86).** The guard is local. An AI edit more than 4 tiles from its houses can still reroute a whole
-river through them: on seed (10,3) an edit at (21,19) at 17.8 min washes away rival houses 9+ tiles away, and a larger
-`aiRiverGuardRadius` doesn't help. See [#86](https://github.com/RandoRos/godgame-ai/issues/86).
+- [`riskyEdit`](../../src/sim/ai.ts#L258) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
+  It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L119) and refuses the edit when a moved vertex is a corner of any
+  house tile (either tribe), or when the edit reshapes a river or its banks while one of the rival's own houses lies
+  within [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L181) (4, Chebyshev).
+- [`wouldFloodTiles`](../../src/sim/hydrology.ts#L513) is true (fixed in [#86](https://github.com/RandoRos/godgame-ai/issues/86)).
+  Before queueing a selected edit, the AI runs a trial `routeWater` pass on a scratch copy of `terrain.heights`
+  (capped at `AI_MAX_HYDRO_TRIALS` = 3 trials per step) and rejects any edit that would route freshwater (`flow > 0`)
+  onto any of its own houses at any distance, catching far-away watershed reroutes without mutating `terrain` or
+  `ecology`.
 
 ## Grace period and provocation
 

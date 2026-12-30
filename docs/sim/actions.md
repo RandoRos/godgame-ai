@@ -51,7 +51,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L91), which keeps 
   Recall and Cancel buttons queue `clearBanner` + `setStance: 'settle'`. Expand/Defend/Attack clicks queue `placeBanner` +
   `setStance` (`settle`, `gather`, `attack`; from [`actionsFor`](../../src/ui/inputLogic.ts#L46)), so a click on water changes
   neither the banner nor the stance ([orders](orders.md)).
-- AI: [`stepAI`](../../src/sim/ai.ts#L35) queues edits, stance changes, banners and powers.
+- AI: [`stepAI`](../../src/sim/ai.ts#L36) queues edits, stance changes, banners and powers.
 
 ## What to change
 

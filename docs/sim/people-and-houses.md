@@ -110,8 +110,8 @@ for the recapture cooldown. Walkers carry the optional flags `raider`, `soldier`
 ## How it connects
 
 - Reads [`PACING`](../../src/sim/pacing.ts#L6), the [spatial index](spatial-index.md), [`isWaterTile`](../../src/sim/terrain.ts#L68),
-  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L565)/[`isRiverTile`](../../src/sim/hydrology.ts#L576), the bridge helpers
-  ([`isWaterBlocked`](../../src/sim/hydrology.ts#L612), [`findBridgeSpan`](../../src/sim/hydrology.ts#L640), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L704), [`bridgeAxisAt`](../../src/sim/hydrology.ts#L586)),
+  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L620)/[`isRiverTile`](../../src/sim/hydrology.ts#L631), the bridge helpers
+  ([`isWaterBlocked`](../../src/sim/hydrology.ts#L667), [`findBridgeSpan`](../../src/sim/hydrology.ts#L695), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L759), [`bridgeAxisAt`](../../src/sim/hydrology.ts#L641)),
   the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L50): wave draft, recall window), and
   [`timberMultiplier`](../../src/sim/ecology.ts#L182)/[`isRoadTile`](../../src/sim/ecology.ts#L172)/[`recordRoadStep`](../../src/sim/ecology.ts#L142).
 - Emits house and walker events ([events](events.md)) that render uses to rebuild houses and spawn effects.

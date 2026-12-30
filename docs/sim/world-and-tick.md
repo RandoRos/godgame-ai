@@ -51,7 +51,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
    Both tribes are then clamped to `MAX_MANA`.
 7. Win check, only while `winner === null` and `world.bothTribesActive === true`: if exactly one tribe has
    any house or walker left, it wins and a `gameOver` event is emitted.
-8. If there is no winner and `world.tick % AI_PERIOD === 0` (50), [`stepAI`](../../src/sim/ai.ts#L35) runs for tribe 1. Powers are
+8. If there is no winner and `world.tick % AI_PERIOD === 0` (50), [`stepAI`](../../src/sim/ai.ts#L36) runs for tribe 1. Powers are
    allowed when `aiMayCastPower(tick)` or (the rival is provoked and `tick % aiPowerPeriodTicks === 0`); Earthquake when
    `aiMayCastEarthquake(tick)` or provoked. The AI only queues actions, so they apply at the start of the next tick
    ([rival AI](ai.md)).

@@ -175,8 +175,8 @@ export const PACING = {
   /** Spare mana means at least this multiple of the power's cost. */
   aiManaSpareFactor: 1.4,
   /**
-   * The AI doesn't reshape a river or its banks when one of its own houses is within this Chebyshev radius of the
-   * edit, so rerouted water doesn't wash its houses away (#61).
+   * Local river guard (#61): skip edits reshaping a river or its banks when an own house lies within this
+   * Chebyshev radius (fast footprint check; `wouldFloodTiles` in `flattenStep` catches far-away reroutes, #86).
    */
   aiRiverGuardRadius: 4,
   /** From this tick on, the AI also flattens the 5x5 yard around its cottages (enables AI manors/castles). */
