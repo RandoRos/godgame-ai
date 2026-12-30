@@ -1,7 +1,7 @@
 # Render settings and presets (`src/render/settings.ts`)
 
 **Purpose.** The contract between the settings panel and the renderer. [`RenderSettings`](../../src/render/settings.ts#L7) lists every
-graphics option; [`PRESETS`](../../src/render/settings.ts#L72) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L81) is `PRESETS.high`.
+graphics option; [`PRESETS`](../../src/render/settings.ts#L77) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L86) is `PRESETS.high`.
 The file has no three.js import, so the docs page and tests can import it.
 
 Apply with `view.applySettings(partialSettings)`; every field is safe to change at runtime.
@@ -32,6 +32,7 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 | `vegetationDensity` | 0..1.5 | 1 | vegetation | Subset below 1, extras above 1. |
 | `grass` | bool | true | vegetation | Tufts and flowers. |
 | `props` | bool | true | entity layer | Fields, animals, fences, mills. |
+| `terrainPhotoTextures` | bool | true (all presets) | terrain textures + material | Grass and dirt from the art sheets instead of procedural ([terrain](terrain.md)). Live swap; recompiles the terrain shader once (short hitch). No effect if the files failed to load. |
 | `fogDensity` | 0..2 | 1 | `scene.fog.density = 0.0024 × v` | Aerial haze. |
 | `exposure` | 0.5..2 | 1.0 | `renderer.toneMappingExposure` | Brightness before AgX. |
 | `saturation` | 0..2 | 1.1 | post grade | Colour saturation. A value other than 1 forces the post pipeline on. |

@@ -128,11 +128,11 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | What | Where | Current | Notes |
 |---|---|---|---|
 | Field list | [`RenderSettings`](../src/render/settings.ts#L7) | 26 fields | Contract owned by the orchestrator. |
-| Presets | [`PRESETS`](../src/render/settings.ts#L72) | low / medium / high / ultra | Overrides of `BASE`. See [render settings](render/settings.md). |
-| Default | [`DEFAULT_SETTINGS`](../src/render/settings.ts#L81) | `PRESETS.high` | Stored settings in `gg.renderSettings` override it on load. |
+| Presets | [`PRESETS`](../src/render/settings.ts#L77) | low / medium / high / ultra | Overrides of `BASE`. See [render settings](render/settings.md). |
+| Default | [`DEFAULT_SETTINGS`](../src/render/settings.ts#L86) | `PRESETS.high` | Stored settings in `gg.renderSettings` override it on load. |
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
-| Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L78) | 0.0024 | `fogDensity` multiplies it. |
-| Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L80) | 2 px | Lower = more triangles. |
+| Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L84) | 0.0024 | `fogDensity` multiplies it. |
+| Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L86) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L644), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L646), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L648) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
 | River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L44) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
 | Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L747), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L743), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L745), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L641), [`GRASS_RADIUS`](../src/render/vegetation.ts#L642) | 40, 18, 160, 26, 34 | World units. |
@@ -145,7 +145,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Wave spectrum | [`makeSpectrum`](../src/render/oceanWaves.ts#L24), [`WAVE_COUNT`](../src/render/oceanWaves.ts#L4) | 12 waves, wavelengths 15..0.7 |
 | Water colours | `deepAlb` in the ocean shader ([`createOcean`](../src/render/ocean.ts#L114)) | shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` |
 | What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L64) | small props, grass, walkers, VFX, river mist and bank rocks excluded |
-| Water height | [`WATER_Y`](../src/render/worldView.ts#L75) | `WATER_LEVEL + 0.2` |
+| Water height | [`WATER_Y`](../src/render/worldView.ts#L81) | `WATER_LEVEL + 0.2` |
 | Freshwater colours | `shallowC` / `midC` / `deepC` in [`createFreshwater`](../src/render/freshwater.ts#L49) | `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
 | Freshwater clarity | `uAbsorb` in `createFreshwater`, scaled by `lerp(1.8, 0.6, waterClarity)` | `(2.6, 0.85, 0.7)` per unit of depth |
 | Freshwater foam | `uFoamAmt` (the `foam` setting, 0..2); fall-face share of lip/plunge churn `face × 0.75` in the `cov` term | 1; churn kept at 25% on fall faces |
@@ -162,7 +162,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Sun strength / colour | [`SUN_INTENSITY`](../src/render/envLight.ts#L42), [`SUN_LOW`](../src/render/envLight.ts#L39), [`SUN_MID`](../src/render/envLight.ts#L40), [`SUN_HIGH`](../src/render/envLight.ts#L41) | 3.2; `#ff9a52` → `#ffd3a0` → `#fff1de` |
 | Exposure, saturation | settings `exposure`, `saturation` | 1.1, 1.1 |
 | Sky colours | [`SKY_GAIN`](../src/render/envSky.ts#L29), `HORIZON_*`, `ZENITH_*` in envSky.ts | 0.22 |
-| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L87) | 0.75 |
+| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L93) | 0.75 |
 | Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L85), `makeCsm` | 3 cascades, 512/1024/2048 px |
 | Shadow cache margin | [`CASCADE_MARGIN`](../src/render/envLight.ts#L54) | 0.15 | Extra cascade half-width. Wider = camera can move further before a forced re-render, but fewer texels per world unit. |
 | Shadow cache sun threshold | [`SHADOW_SUN_EPS`](../src/render/envLight.ts#L56) | 0.002 rad | Sun turn that marks cascades stale. Raise it if a slowly moving sun re-renders too often. |

@@ -1,7 +1,7 @@
 # Rendering architecture
 
 `src/render/` draws a `WorldState` with three.js r188 `WebGPURenderer` (native WebGPU, automatic WebGL2 fallback) and
-TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L87) is the only entry point
+TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L93) is the only entry point
 that `main.ts`, the previews and the UI use.
 
 This page is the summary. Each module has its own page under [`docs/render/`](../render/):
