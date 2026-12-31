@@ -76,30 +76,30 @@ const WIND_X = 0.24, WIND_Z = 0.09;
  */
 type Slot = readonly [FlameGroup, number, number, 0 | 1 | 2, number, number, number, number, number, number, number, 0 | 1];
 const SLOTS: readonly Slot[] = [
-  // Ignition: vivid licking tongues climbing from one roof corner, building into a small blaze.
-  [1, 0.60, 0.40, 2, 0.74, 0.56, 0.08, 1, 0, 0, 0, 1],
-  [1, 0.34, 0.54, 2, 0.82, 0.44, 0.04, 1, 0, 0, 0.22, 0],
-  [1, 0.74, 0.16, 2, 0.68, 0.38, 0.02, 1, 0, 0, 0.42, 0],
-  [0, 0.54, 0.44, 2, 0.68, 0.70, 0.04, 1, 0, 0, 0.62, 1],
-  // Engulfed: sculpted central video blaze + staggered flanking blazes + crisp licking tongues around eaves & walls.
-  [0, 0, 0, 1, 0.96, 1.0, 0.05, 0, 1, 0, 0, 1],
-  [0, -0.56, 0.20, 1, 0.88, 0.68, -0.02, 0, 1, 0, 0.1, 1],
-  [0, 0.58, -0.16, 1, 0.90, 0.72, 0.0, 0, 1, 0, 0.1, 0],
-  [1, 0.22, 0.08, 2, 0.92, 0.72, 0.06, 0, 1, 0, 0.12, 1],
-  [1, -0.36, -0.14, 2, 0.88, 0.64, 0.02, 0, 1, 0, 0.18, 0],
-  [1, 0.56, 0.32, 2, 0.82, 0.58, 0.01, 0, 1, 0, 0.22, 0],
-  [1, 0.86, 0.48, 1, 0.58, 0.58, 0.0, 0, 1, 0, 0.18, 0],
-  [1, -0.82, -0.52, 1, 0.54, 0.56, -0.02, 0, 1, 0, 0.18, 0],
-  [1, 0.18, 0.86, 1, 0.72, 0.64, 0.02, 0, 1, 0, 0.15, 1],
-  [1, -0.32, -0.84, 1, 0.76, 0.60, 0.0, 0, 1, 0, 0.22, 0],
-  [1, 0.70, -0.74, 0, 0, 0.38, -0.04, 0, 1, 0, 0.28, 0],
-  [1, -0.74, 0.70, 0, 0, 0.36, -0.04, 0, 1, 0, 0.28, 0],
+  // Ignition: crisp fiery-orange licking tongues climbing from one roof corner, building into a small blaze.
+  [1, 0.60, 0.40, 2, 0.74, 0.54, 0.03, 1, 0, 0, 0, 1],
+  [1, 0.34, 0.54, 2, 0.82, 0.42, 0.0, 1, 0, 0, 0.22, 0],
+  [1, 0.74, 0.16, 2, 0.68, 0.36, -0.02, 1, 0, 0, 0.42, 0],
+  [0, 0.54, 0.44, 2, 0.68, 0.62, -0.02, 1, 0, 0, 0.65, 1],
+  // Engulfed: one central rolling blaze + leaner flanking blazes + distinct crisp tongues around eaves & walls.
+  [0, 0, 0, 1, 0.94, 0.92, 0.0, 0, 1, 0, 0, 1],
+  [0, -0.62, 0.22, 1, 0.86, 0.58, -0.05, 0, 1, 0, 0.12, 1],
+  [0, 0.64, -0.18, 1, 0.88, 0.60, -0.04, 0, 1, 0, 0.12, 0],
+  [1, 0.22, 0.08, 2, 0.92, 0.74, 0.02, 0, 1, 0, 0.12, 1],
+  [1, -0.38, -0.16, 2, 0.88, 0.64, -0.02, 0, 1, 0, 0.18, 0],
+  [1, 0.58, 0.34, 2, 0.82, 0.58, -0.03, 0, 1, 0, 0.22, 0],
+  [1, 0.88, 0.48, 1, 0.58, 0.56, -0.04, 0, 1, 0, 0.18, 0],
+  [1, -0.84, -0.52, 1, 0.54, 0.54, -0.05, 0, 1, 0, 0.18, 0],
+  [1, 0.18, 0.86, 1, 0.72, 0.62, -0.02, 0, 1, 0, 0.15, 1],
+  [1, -0.32, -0.84, 1, 0.76, 0.58, -0.04, 0, 1, 0, 0.22, 0],
+  [1, 0.70, -0.74, 0, 0, 0.36, -0.08, 0, 1, 0, 0.28, 0],
+  [1, -0.74, 0.70, 0, 0, 0.34, -0.08, 0, 1, 0, 0.28, 0],
   // Ruin: bright low ember licks flickering among the charred wall stubs.
-  [1, 0.28, -0.18, 1, 0.45, 0.32, -0.05, 0, 0, 1, 0, 1],
-  [1, -0.34, 0.28, 1, 0.38, 0.28, -0.07, 0, 0, 1, 0.15, 0],
-  [1, 0.06, 0.40, 1, 0.28, 0.24, -0.09, 0, 0, 1, 0.3, 0],
-  [1, -0.12, -0.44, 0, 0, 0.28, -0.06, 0, 0, 1, 0.45, 0],
-  [1, 0.56, 0.50, 0, 0, 0.20, -0.10, 0, 0, 1, 0.55, 0],
+  [1, 0.28, -0.18, 1, 0.45, 0.30, -0.06, 0, 0, 1, 0, 1],
+  [1, -0.34, 0.28, 1, 0.38, 0.26, -0.08, 0, 0, 1, 0.15, 0],
+  [1, 0.06, 0.40, 1, 0.28, 0.22, -0.10, 0, 0, 1, 0.3, 0],
+  [1, -0.12, -0.44, 0, 0, 0.26, -0.07, 0, 0, 1, 0.45, 0],
+  [1, 0.56, 0.50, 0, 0, 0.18, -0.11, 0, 0, 1, 0.55, 0],
 ];
 
 interface FireState {
@@ -185,19 +185,20 @@ function flameMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
     return vec2(col.add(u.x).div(FLIPBOOK.cols), row.add(float(1).sub(u.y)).div(FLIPBOOK.rows));
   };
   const s = mix(texture(tex, cell(fi.mod(frames))), texture(tex, cell(fi.add(1).mod(frames))), blend);
-  // Upward-scrolling internal flame veins carve live shimmering ribbons into the flame core.
-  const vein = mx_noise_float(vec3(u.x.mul(4.5).add(a.y.mul(0.7)), u.y.mul(2.2).sub(time.mul(3.6)), a.y.mul(0.37)))
-    .mul(mix(float(0.15), float(0.07), g))
+  // Upward-scrolling internal flame veins carve crisp dark-orange crevices & bright gold filaments through the core.
+  const vein = mx_noise_float(vec3(u.x.mul(5.0).add(a.y.mul(0.7)), u.y.mul(2.4).sub(time.mul(3.6)), a.y.mul(0.37)))
+    .mul(mix(float(0.18), float(0.08), g))
     .mul(smoothstep(0.06, 0.48, s.r));
-  // Steep curve keeps 70% of each flame in saturated red-orange-amber under AgX, reserving white-yellow for the core.
-  const heat = clamp(pow(s.r, mix(float(2.25), float(1.45), g)).add(vein).add(a.z), 0.0, 1.0);
-  const red = vec3(0.55, 0.018, 0.0), orange = vec3(1.0, 0.19, 0.002), amber = vec3(1.0, 0.48, 0.025), core = vec3(1.0, 0.86, 0.45);
-  let c = mix(red, orange, smoothstep(0.04, 0.36, heat));
-  c = mix(c, amber, smoothstep(0.38, 0.74, heat));
-  c = mix(c, core, smoothstep(0.84, 1.0, heat));
-  // Calibrated for AgX with multi-layer overlap: saturated fiery orange body (~0.85) + incandescent core (~2.5)
-  // so stacked engulfed billboards stay deeply fiery instead of clipping to pale peach.
-  const energy = mix(float(0.85), float(2.5), pow(smoothstep(0.60, 1.0, heat), 1.8));
+  // Steep response puts ~80% of each flame into rich crimson/orange/amber under AgX, reserving hot gold-white
+  // strictly for the tightest inner core filaments (matching reference-fire-vfx.jpg Panels 01 & 04).
+  const heat = clamp(pow(s.r, mix(float(3.2), float(1.85), g)).add(vein).add(a.z), 0.0, 1.0);
+  const red = vec3(0.45, 0.012, 0.0), orange = vec3(0.95, 0.16, 0.001), amber = vec3(1.0, 0.42, 0.015), core = vec3(1.0, 0.74, 0.22);
+  let c = mix(red, orange, smoothstep(0.04, 0.34, heat));
+  c = mix(c, amber, smoothstep(0.38, 0.78, heat));
+  c = mix(c, core, smoothstep(0.86, 1.0, heat));
+  // Controlled AgX energy: rich deep orange (~0.62) up to luminous golden core (~1.65) so overlapping billboards
+  // never sum into a blown-out pale cream wash.
+  const energy = mix(float(0.62), float(1.65), pow(smoothstep(0.48, 1.0, heat), 1.85));
   const alpha = s.a.mul(a.x).mul(smoothstep(0.03, 0.22, heat));
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   m.name = 'fire-flames';
@@ -207,7 +208,9 @@ function flameMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
   m.blendSrcAlpha = THREE.OneFactor;
   m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
   m.colorNode = c.mul(energy).mul(alpha);
-  m.opacityNode = alpha.mul(mix(float(0.42), float(0.86), smoothstep(0.18, 0.80, heat)));
+  // Stronger premultiplied occlusion on inner tongues stops stacked layers from adding together into white-out,
+  // preserving individual layered flame silhouettes and deep fiery saturation.
+  m.opacityNode = alpha.mul(mix(float(0.58), float(0.96), smoothstep(0.15, 0.70, heat)));
   m.mrtNode = overlayMRT();
   m.fog = false; // fog would add its colour to the premultiplied quad
   return m;
@@ -221,12 +224,12 @@ function smokeMaterial(tex: THREE.Texture): MeshBasicNodeMaterial {
   const s = texture(tex, vec2(col.add(u.x).div(2.0), row.add(float(1).sub(u.y)).div(2.0)));
   const shade = s.r;
   // Directional volumetric lighting across each puff: sunlit upper cauliflower ridges vs dark shadowed underside.
-  const topLight = mix(float(0.55), float(1.45), smoothstep(0.1, 0.9, u.y));
-  const billow = mix(float(0.48), float(1.5), shade).mul(topLight);
+  const topLight = mix(float(0.52), float(1.42), smoothstep(0.1, 0.9, u.y));
+  const billow = mix(float(0.45), float(1.48), shade).mul(topLight);
   const grey = vec3(a.x.mul(0.95), a.x.mul(0.97), a.x.mul(1.03)).mul(billow);
-  // Warm orange underlighting from the fire below: illuminates the lower charcoal folds while the puff is young.
-  const under = smoothstep(0.62, 0.04, u.y).mul(float(1.0).sub(shade.mul(0.4)));
-  const glow = vec3(1.0, 0.28, 0.03).mul(a.z).mul(under).mul(2.4);
+  // Warm orange underlighting from the fire below: illuminates the lower charcoal folds without washing them pale.
+  const under = smoothstep(0.60, 0.04, u.y).mul(float(1.0).sub(shade.mul(0.42)));
+  const glow = vec3(1.0, 0.24, 0.02).mul(a.z).mul(under).mul(1.85);
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   m.name = 'fire-smoke';
   m.colorNode = grey.add(glow);
@@ -500,7 +503,7 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
       }
 
       // Flame licks: short-lived tongues over the burning area.
-      const lickRate = (L.engulf * 15 + L.ignite * 6 + L.ruin * 2.2) * lod;
+      const lickRate = (L.engulf * 12 + L.ignite * 5 + L.ruin * 2.0) * lod;
       for (let n = emitCount(st.acc.lick, lickRate, step); n > 0; n--) {
         const o = licks.spawn();
         if (o < 0) break;
@@ -509,16 +512,16 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
         const big = L.engulf / (L.engulf + L.ignite + L.ruin + 1e-3);
         d[o + LK.x] = pos.x; d[o + LK.y] = pos.y; d[o + LK.z] = pos.z;
         d[o + LK.life] = 0.42 + rnd() * 0.48;
-        d[o + LK.h] = pr.flame * (0.26 + 0.34 * big) * (0.7 + 0.6 * rnd());
+        d[o + LK.h] = pr.flame * (0.24 + 0.30 * big) * (0.7 + 0.6 * rnd());
         d[o + LK.frame] = rnd() * 8;
-        d[o + LK.heat] = 0.02 - rnd() * 0.08 - L.ruin * 0.08;
+        d[o + LK.heat] = -0.02 - rnd() * 0.08 - L.ruin * 0.08;
         d[o + LK.roll] = (rnd() - 0.5) * 0.55;
         d[o + LK.vy] = pr.flame * (0.28 + 0.34 * rnd());
         d[o + LK.pull] = pr.spread * 0.8;
       }
 
       // Smoke: a readable curling grey wisp on ignition/ruin, a billowing volumetric charcoal column when engulfed.
-      const smokeRate = L.smoke * (4.2 + 7.5 * L.dark) * (0.7 + 0.5 * pr.spread) * (near ? 1 : FAR_LOD * 1.5);
+      const smokeRate = L.smoke * (4.2 + 8.0 * L.dark) * (0.7 + 0.5 * pr.spread) * (near ? 1 : FAR_LOD * 1.5);
       for (let n = emitCount(st.acc.smoke, smokeRate, step); n > 0; n--) {
         const o = puffs.spawn();
         if (o < 0) break;
@@ -526,14 +529,14 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
         const d = puffs.data, sc = pr.flame * 0.62;
         d[o + SM.x] = pos.x; d[o + SM.y] = pos.y; d[o + SM.z] = pos.z;
         d[o + SM.vx] = (rnd() - 0.5) * 0.16; d[o + SM.vy] = (0.34 + 0.52 * L.dark) * sc * (0.8 + 0.4 * rnd()); d[o + SM.vz] = (rnd() - 0.5) * 0.16;
-        d[o + SM.life] = (3.4 + 3.0 * L.dark) * (0.8 + 0.4 * rnd());
+        d[o + SM.life] = (3.4 + 3.2 * L.dark) * (0.8 + 0.4 * rnd());
         d[o + SM.s0] = sc * (0.32 + 0.24 * L.dark);
         d[o + SM.s1] = sc * (1.05 + 1.65 * L.dark) * (0.8 + 0.4 * rnd()) * (0.8 + 0.4 * pr.spread);
         d[o + SM.rot] = rnd() * Math.PI * 2; d[o + SM.rotV] = (rnd() - 0.5) * 0.45;
-        // Billowing charcoal (~0.055 base, sunlit ridges ~0.15) when engulfed; pale cool grey (~0.21) on ignition & ruin.
-        d[o + SM.grey] = (0.26 - 0.205 * L.dark) * (0.85 + 0.3 * rnd());
-        d[o + SM.alpha] = (0.46 + 0.44 * L.dark) * Math.min(1, L.smoke * 1.55);
-        d[o + SM.warm] = Math.min(1, L.engulf * 0.95 + L.ignite * 0.45 + L.ruin * 0.30);
+        // Deep billowing charcoal (~0.045 base, sunlit ridges ~0.12) when engulfed; cool grey (~0.20) on ignition & ruin.
+        d[o + SM.grey] = (0.24 - 0.195 * L.dark) * (0.85 + 0.3 * rnd());
+        d[o + SM.alpha] = (0.48 + 0.44 * L.dark) * Math.min(1, L.smoke * 1.55);
+        d[o + SM.warm] = Math.min(1, L.engulf * 0.85 + L.ignite * 0.40 + L.ruin * 0.28);
         d[o + SM.sprite] = Math.floor(rnd() * 4);
       }
 
@@ -582,12 +585,12 @@ export function createFireLayer(scene: THREE.Scene): FireLayer {
         put(scorch, L.scorch, st.seed, L.ember, L.engulf);
       }
       if (L.glow > 0.005 && glow.n < MAX_DECALS) {
-        const size = pr.spread * 5 + 1.2;
+        const size = pr.spread * 4.6 + 1.0;
         const fl = 0.82 + 0.18 * flicker(clock * 1.7, st.seed * 13);
         pos.set(st.x, st.baseY + 0.03, st.z);
         quat.identity();
         scl.set(size, 1, size);
-        put(glow, L.glow * 0.55 * fl, st.seed, 0, 0);
+        put(glow, L.glow * 0.42 * fl, st.seed, 0, 0);
       }
     }
 
