@@ -11,9 +11,9 @@
 | [`EARTHQUAKE_CHANCE`](../../src/sim/powers.ts#L20) | 0.35 | Per vertex: raise with 0.35, lower with 0.35, else untouched. |
 | [`SWAMP_RADIUS`](../../src/sim/powers.ts#L22) | 2 | Tiles whose centre is within this distance can become swamp. |
 | [`SWAMP_TILES`](../../src/sim/powers.ts#L24) | 4 | Maximum swamp tiles per cast. |
-| [`QUAKE_CASUALTIES`](../../src/sim/powers.ts#L63) | from `PACING.quake*` | The `CasualtyParams` an Earthquake passes to `applyDisasterCasualties`. |
+| [`QUAKE_CASUALTIES`](../../src/sim/powers.ts#L73) | from `PACING.quake*` | The `CasualtyParams` an Earthquake passes to `applyDisasterCasualties`. |
 
-Earthquake tuning lives in [`PACING`](pacing.md#powers): `quakeCoreRadius` / `quakeCoreSteps` for the shaking and
+Earthquake tuning lives in [`PACING`](pacing.md#powers): `quakeEpicentreJitter`, `quakeCoreVertices` and `quakeCoreSteps` for the shaking and
 `quakeWalkerHitChance`, `quakeWalkerLoss`, `quakeHouseLossShare`, `quakeHouseLevelDrop`, `quakeMaxKillShare` for the casualties.
 
 `PowerId` is `'earthquake' | 'swamp' | 'flood'` ([`PowerId`](../../src/sim/types.ts#L41)).
@@ -28,12 +28,15 @@ Earthquake tuning lives in [`PACING`](pacing.md#powers): `quakeCoreRadius` / `qu
 ## What each power does
 
 - **Earthquake** (#99). Always succeeds once `canCast` passes. In order:
-  1. Every vertex within `EARTHQUAKE_RADIUS` (4) of `(x, z)`, in row-major order, rolls the rng once: `< 0.35` raise,
-     `< 0.7` lower, else nothing. Vertices within `quakeCoreRadius` (2) move `quakeCoreSteps` (2) levels (deeper cracks,
-     higher ridges); the rest move 1. Edits go through `terrain.raise/lower`, so the step rule (and its propagation) holds.
-  2. Tiles that were flat before and no longer are become [repair jobs](ai.md#repair-jobs) for every tribe with a house
+  1. The epicentre lands at a random point up to `quakeEpicentreJitter` (2.5) tiles from the aimed `(x, z)`, in a
+     random direction, always inside the ring. The player can't place it exactly.
+  2. Every vertex within `EARTHQUAKE_RADIUS` (4) of `(x, z)`, in row-major order, rolls the rng once: `< 0.35` raise 1,
+     `< 0.7` lower 1, else nothing. Then the `quakeCoreVertices` (1-2) vertices nearest the epicentre are lowered to
+     `quakeCoreSteps` (2) below their starting height: a small crack, and the only place that moves 2. Edits go through
+     `terrain.raise/lower`, so the step rule (and its propagation) holds; the crack's neighbours can follow by 1.
+  3. Tiles that were flat before and no longer are become [repair jobs](ai.md#repair-jobs) for every tribe with a house
      within 2 tiles of one of them ([`recordRepairJobs`](../../src/sim/repair.ts#L28)).
-  3. People in the radius die ([casualties](#earthquake-casualties) below). Houses whose tile tilted are destroyed on the
+  4. People in the ring die, most near the epicentre ([casualties](#earthquake-casualties) below). Houses whose tile tilted are destroyed on the
      next `stepPeople` and release all their survivors ([people](people-and-houses.md#steppeopleworld-rng-in-order)).
 - **Swamp.** Candidates are flat tiles without swamp or house whose centre lies within `SWAMP_RADIUS`.
   Up to `SWAMP_TILES` are picked with the rng and pushed to `world.swamps` owned by the caster
@@ -81,7 +84,7 @@ Both tribes are hit: a quake on a border also hurts the caster's people.
 | Goal | Where | Caveat |
 |---|---|---|
 | Costs | `POWER_COST` | Also shown in the power bar (`main.ts` reads `POWER_COST`). `tests/pacing.test.ts` checks when Swamp/Earthquake/Flood become affordable; AI tests use `POWER_COST × AI_MANA_SPARE_FACTOR`. |
-| Earthquake size/strength | `EARTHQUAKE_RADIUS`, `EARTHQUAKE_CHANCE`, `PACING.quakeCoreRadius`, `quakeCoreSteps` | `tests/powers.test.ts`, `tests/earthquake.test.ts`. |
+| Earthquake size/strength | `EARTHQUAKE_RADIUS`, `EARTHQUAKE_CHANCE`, `PACING.quakeEpicentreJitter`, `quakeCoreVertices`, `quakeCoreSteps` | `tests/powers.test.ts`, `tests/earthquake.test.ts`. |
 | Earthquake casualties | `PACING.quakeMaxKillShare`, `quakeHouseLossShare`, `quakeHouseLevelDrop`, `quakeWalkerHitChance`, `quakeWalkerLoss` | Stronger quakes make the rival harder; check `BALANCE_REPORT=60` ([pacing](pacing.md#measured-pacing-default-game)). `tests/earthquake.test.ts`. |
 | Swamp size | `SWAMP_RADIUS`, `SWAMP_TILES` | Brush ring follows `SWAMP_RADIUS` automatically. |
 | New power | `PowerId` (contract), `POWER_COST`, a `case` in `castPower`, a power bar entry in `main.ts`, an icon in `src/ui/icons.ts`, alert label in `alerts.ts`. | |

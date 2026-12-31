@@ -59,6 +59,16 @@ export function castPower(
   return ok;
 }
 
+/** The `count` map vertices nearest (x, z), nearest first (ties in row-major order), with their current heights. */
+function nearestVertices(t: WorldState['terrain'], x: number, z: number, count: number): Array<[number, number, number]> {
+  const cands: Array<[number, number, number, number]> = [];
+  for (let vz = Math.max(0, Math.floor(z) - 1); vz <= Math.min(t.size, Math.ceil(z) + 1); vz++)
+    for (let vx = Math.max(0, Math.floor(x) - 1); vx <= Math.min(t.size, Math.ceil(x) + 1); vx++)
+      cands.push([vx, vz, t.heights[vz * (t.size + 1) + vx]!, (vx - x) ** 2 + (vz - z) ** 2]);
+  cands.sort((a, b) => a[3] - b[3]);
+  return cands.slice(0, count).map(([vx, vz, h]) => [vx, vz, h]);
+}
+
 /** Earthquake casualties (#99), from PACING. Tsunami (#44) can pass its own. */
 export const QUAKE_CASUALTIES: CasualtyParams = {
   cause: 'quake',
@@ -71,9 +81,12 @@ export const QUAKE_CASUALTIES: CasualtyParams = {
 
 /**
  * Shake the ground and its people (#99):
- * 1. Every vertex within EARTHQUAKE_RADIUS, in row-major order, rolls the rng once: raise with EARTHQUAKE_CHANCE,
- *    else lower with the same chance. Vertices within `PACING.quakeCoreRadius` move `quakeCoreSteps` levels, the
- *    rest 1. Edits go through terrain.raise/lower, so the step rule (and its propagation) holds.
+ * 0. The epicentre lands at a random point up to `PACING.quakeEpicentreJitter` tiles from the target, in a random
+ *    direction, and always inside the EARTHQUAKE_RADIUS ring around the target.
+ * 1. Every vertex within EARTHQUAKE_RADIUS of the target, in row-major order, rolls the rng once: raise 1 with
+ *    EARTHQUAKE_CHANCE, else lower 1 with the same chance, else nothing. Then the 1-2 vertices nearest the epicentre
+ *    (`quakeCoreVertices`) are lowered `quakeCoreSteps` levels in total (a crack). Edits go through
+ *    terrain.raise/lower, so the step rule (and its propagation) holds.
  * 2. Tiles that were flat and no longer are become repair jobs for the tribes whose land was hit (`recordRepairJobs`).
  * 3. People in the radius die (`applyDisasterCasualties` with QUAKE_CASUALTIES; intensity 1 at the epicentre, 0 at
  *    the edge). Houses on tilted tiles are destroyed on the next `stepPeople` and release their survivors.
@@ -81,23 +94,34 @@ export const QUAKE_CASUALTIES: CasualtyParams = {
 function earthquake(world: WorldState, x: number, z: number, rng: () => number): boolean {
   const t = world.terrain;
   const r = EARTHQUAKE_RADIUS;
+  // Epicentre: random direction and distance, clamped inside the ring (and the map).
+  const ang = rng() * Math.PI * 2;
+  const dist = Math.min(PACING.quakeEpicentreJitter, r - 0.5) * Math.sqrt(rng());
+  const ex = Math.min(t.size, Math.max(0, x + Math.cos(ang) * dist));
+  const ez = Math.min(t.size, Math.max(0, z + Math.sin(ang) * dist));
+  const [cMin, cMax] = PACING.quakeCoreVertices;
+  const core = nearestVertices(t, ex, ez, cMin + Math.floor(rng() * (cMax - cMin + 1)));
   // Tiles touching a shaken vertex, plus one ring for propagation at the edge.
   const before = flatTilesIn(world, Math.ceil(x - r) - 2, Math.ceil(z - r) - 2, Math.floor(x + r) + 1, Math.floor(z + r) + 1);
-  const core2 = PACING.quakeCoreRadius ** 2;
   for (let vz = Math.ceil(z - r); vz <= Math.floor(z + r); vz++)
     for (let vx = Math.ceil(x - r); vx <= Math.floor(x + r); vx++) {
       if (vx < 0 || vz < 0 || vx > t.size || vz > t.size) continue;
       const d2 = (vx - x) ** 2 + (vz - z) ** 2;
       if (d2 > r * r) continue;
       const roll = rng();
-      const steps = d2 <= core2 ? PACING.quakeCoreSteps : 1;
-      if (roll < EARTHQUAKE_CHANCE) for (let s = 0; s < steps; s++) t.raise(vx, vz);
-      else if (roll < 2 * EARTHQUAKE_CHANCE) for (let s = 0; s < steps; s++) t.lower(vx, vz);
+      if (roll < EARTHQUAKE_CHANCE) t.raise(vx, vz);
+      else if (roll < 2 * EARTHQUAKE_CHANCE) t.lower(vx, vz);
     }
+  // The crack: the nearest vertices to the epicentre end up quakeCoreSteps below where they started (lower() stops
+  // at the map floor, so the loop is bounded by quakeCoreSteps + 1, covering a ring roll that raised the vertex).
+  for (const [vx, vz, h0] of core) {
+    const i = vz * (t.size + 1) + vx;
+    for (let s = 0; s <= PACING.quakeCoreSteps && t.heights[i]! > h0 - PACING.quakeCoreSteps; s++) t.lower(vx, vz);
+  }
   recordRepairJobs(world, before);
-  applyDisasterCasualties(world, x, z, (px, pz) => {
-    const d = Math.hypot(px - x, pz - z);
-    return d > r ? -1 : 1 - d / r;
+  applyDisasterCasualties(world, ex, ez, (px, pz) => {
+    if (Math.hypot(px - x, pz - z) > r) return -1; // only inside the aimed ring
+    return Math.max(0, 1 - Math.hypot(px - ex, pz - ez) / r);
   }, QUAKE_CASUALTIES, rng);
   return true;
 }

@@ -121,23 +121,29 @@ describe('earthquake casualties (#99)', () => {
 });
 
 describe('earthquake shaking (#99)', () => {
-  it('moves vertices 2 levels within quakeCoreRadius and 1 level at the edge', () => {
-    let twoSteps = 0;
-    for (let seed = 1; seed <= 10; seed++) {
-      // fakeTerrain has no step-rule propagation, so every change is the quake's own roll.
+  it('cracks only 1-2 vertices 2 deep at a jittered epicentre; the rest of the ring moves at most 1', () => {
+    const offsets = new Set<string>();
+    for (let seed = 1; seed <= 20; seed++) {
+      // fakeTerrain has no step-rule propagation, so every change is the quake's own.
       const w = mkWorld(fakeTerrain(24, () => 5));
       w.mana[0] = POWER_COST.earthquake;
       expect(castPower(w, 0, 'earthquake', 12, 12, mulberry32(seed))).toBe(true);
       const n = 25;
+      const deep: Array<[number, number]> = [];
       for (let i = 0; i < n * n; i++) {
-        const d = Math.hypot((i % n) - 12, Math.floor(i / n) - 12);
+        const vx = i % n, vz = Math.floor(i / n);
         const dh = w.terrain.heights[i]! - 5;
-        if (d > EARTHQUAKE_RADIUS) expect(dh).toBe(0);
-        else if (d <= PACING.quakeCoreRadius) { expect([0, 2, -2]).toContain(dh); if (dh !== 0) twoSteps++; }
-        else expect([0, 1, -1]).toContain(dh);
+        if (Math.hypot(vx - 12, vz - 12) > EARTHQUAKE_RADIUS) { expect(dh).toBe(0); continue; }
+        if (dh === -PACING.quakeCoreSteps) deep.push([vx, vz]);
+        else expect([-1, 0, 1]).toContain(dh);
       }
+      expect(deep.length).toBeGreaterThanOrEqual(PACING.quakeCoreVertices[0]);
+      expect(deep.length).toBeLessThanOrEqual(PACING.quakeCoreVertices[1]);
+      for (const [vx, vz] of deep) expect(Math.hypot(vx - 12, vz - 12)).toBeLessThanOrEqual(PACING.quakeEpicentreJitter + 1.5);
+      offsets.add(deep.map((d) => d.join(',')).join(';'));
     }
-    expect(twoSteps).toBeGreaterThan(20);
+    // The epicentre is not always under the cursor.
+    expect(offsets.size).toBeGreaterThan(5);
   });
 
   it('keeps the step rule on real terrain and is deterministic, casualties included', () => {

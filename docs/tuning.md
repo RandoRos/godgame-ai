@@ -28,7 +28,7 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | What | Where | Current | Effect | Caveats |
 |---|---|---|---|---|
 | Costs | [`POWER_COST`](../src/sim/powers.ts#L11) | swamp 25, earthquake 60, flood 300 | Mana per cast. Power bar shows them automatically. | Pacing test windows; AI tests use cost × spare factor. |
-| Earthquake area | [`EARTHQUAKE_RADIUS`](../src/sim/powers.ts#L18), [`EARTHQUAKE_CHANCE`](../src/sim/powers.ts#L20), [`quakeCoreRadius`](../src/sim/pacing.ts#L171), [`quakeCoreSteps`](../src/sim/pacing.ts#L173) | 4, 0.35, 2, 2 | Radius, per-vertex raise/lower chance, and the 2-step core. | Brush ring uses the radius. `tests/powers.test.ts`, `tests/earthquake.test.ts`. |
+| Earthquake area | [`EARTHQUAKE_RADIUS`](../src/sim/powers.ts#L18), [`EARTHQUAKE_CHANCE`](../src/sim/powers.ts#L20), [`quakeEpicentreJitter`](../src/sim/pacing.ts#L174), [`quakeCoreVertices`](../src/sim/pacing.ts#L176), [`quakeCoreSteps`](../src/sim/pacing.ts#L178) | 4, 0.35, 2.5, 1-2, 2 | Ring radius, per-vertex ±1 chance, how far the epicentre drifts from the aim, and the small crack at the epicentre. | Brush ring uses the radius. `tests/powers.test.ts`, `tests/earthquake.test.ts`. |
 | Earthquake casualties | [`quakeMaxKillShare`](../src/sim/pacing.ts#L169), [`quakeHouseLossShare`](../src/sim/pacing.ts#L162), [`quakeHouseLevelDrop`](../src/sim/pacing.ts#L164), [`quakeWalkerHitChance`](../src/sim/pacing.ts#L155), [`quakeWalkerLoss`](../src/sim/pacing.ts#L157) | 30%, 20–40%, 1, 10–50%, 1–3 | Kill cap per quake, house losses (edge to epicentre), level drop of flat houses, walker hit chance and loss ([powers](sim/powers.md#earthquake-casualties)). | The rival quakes the player too: stronger values end passive games earlier ([pacing](sim/pacing.md#measured-pacing-default-game)). |
 | Swamp area | [`SWAMP_RADIUS`](../src/sim/powers.ts#L22), [`SWAMP_TILES`](../src/sim/powers.ts#L24) | 2, 4 | Candidate radius, tiles per cast. | |
 | Hotkeys | `createPowerBar` call in [`main.ts`](../src/main.ts) | `1` raise, `2` lower, `3` swamp, `4` earthquake, `5` flood | | Avoid letters used elsewhere (see [controls](#controls-and-key-bindings)). |
@@ -37,21 +37,21 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L189) | 50 ticks (5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
-| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L191) | 1 | How fast the AI flattens. |
-| Repair after a power | [`aiRepairEditsPerStep`](../src/sim/pacing.ts#L196), [`aiRepairJobTicks`](../src/sim/pacing.ts#L198) | 3, 5 min | Edits per step while repairing damage to its land (no mana-saving pause), and how long a repair job stays open ([repair jobs](sim/ai.md#repair-jobs)). |
-| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L200), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L202) | 6 min, 10 min | No powers / no Earthquake before these, unless provoked. |
-| Earthquake spacing | [`aiEarthquakeCooldownTicks`](../src/sim/pacing.ts#L207) | 3 min | At least this long between two rival Earthquakes. |
-| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L209), [`aiPowerChance`](../src/sim/pacing.ts#L211), [`aiManaSpareFactor`](../src/sim/pacing.ts#L213) | 1 min, 0.6, 1.4× | Consider a power every minute, cast with 60% if mana ≥ 1.4× cost. |
-| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L226), [`aiProvokeRadius`](../src/sim/pacing.ts#L228) | 8 min, 6 tiles | No wave before 8 min unless the player provokes (attack order, capture, power near rival houses, any Flood). Settler fights and raids count only inside the rival's heartland ([combat](sim/combat-stances-banners.md#settlers-fight-without-orders)). |
-| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L232), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L230) | 1.05×, 6 | Needs 5% more people than the player and 6 walkers out. Raise the ratio for a calmer rival ([#65](https://github.com/RandoRos/godgame-ai/issues/65)). |
-| Wave size | [`musterShare`](../src/sim/pacing.ts#L77)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L247) | 35%, 16 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
-| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L241), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L249), [`aiMaxDominance`](../src/sim/pacing.ts#L237), [`aiRetreatWalkers`](../src/sim/pacing.ts#L239) | 1 min, 3 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
+| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L194) | 50 ticks (5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
+| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L196) | 1 | How fast the AI flattens. |
+| Repair after a power | [`aiRepairEditsPerStep`](../src/sim/pacing.ts#L201), [`aiRepairJobTicks`](../src/sim/pacing.ts#L203) | 3, 5 min | Edits per step while repairing damage to its land (no mana-saving pause), and how long a repair job stays open ([repair jobs](sim/ai.md#repair-jobs)). |
+| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L205), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L207) | 6 min, 10 min | No powers / no Earthquake before these, unless provoked. |
+| Earthquake spacing | [`aiEarthquakeCooldownTicks`](../src/sim/pacing.ts#L212) | 3 min | At least this long between two rival Earthquakes. |
+| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L214), [`aiPowerChance`](../src/sim/pacing.ts#L216), [`aiManaSpareFactor`](../src/sim/pacing.ts#L218) | 1 min, 0.6, 1.4× | Consider a power every minute, cast with 60% if mana ≥ 1.4× cost. |
+| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L231), [`aiProvokeRadius`](../src/sim/pacing.ts#L233) | 8 min, 6 tiles | No wave before 8 min unless the player provokes (attack order, capture, power near rival houses, any Flood). Settler fights and raids count only inside the rival's heartland ([combat](sim/combat-stances-banners.md#settlers-fight-without-orders)). |
+| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L237), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L235) | 1.05×, 6 | Needs 5% more people than the player and 6 walkers out. Raise the ratio for a calmer rival ([#65](https://github.com/RandoRos/godgame-ai/issues/65)). |
+| Wave size | [`musterShare`](../src/sim/pacing.ts#L77)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L252) | 35%, 16 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
+| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L246), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L254), [`aiMaxDominance`](../src/sim/pacing.ts#L242), [`aiRetreatWalkers`](../src/sim/pacing.ts#L244) | 1 min, 3 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
 | Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L79), [`raidLevelDefence`](../src/sim/pacing.ts#L81), [`captureMinStrength`](../src/sim/pacing.ts#L86) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. Keep `captureMinStrength` above `maxStrength` (8). |
 | Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
 | Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
-| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L218) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L513) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
-| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L220) | 8 min | From then on it flattens 5×5 yards around cottages. |
+| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L223) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L513) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
+| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L225) | 8 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L26) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
 ## Orders and auto-engage
@@ -68,9 +68,9 @@ See [orders](sim/orders.md).
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Which water blocks walkers | [`riverBlockFlow`](../src/sim/pacing.ts#L177) | 1.5 flow | Flowing water at or above it blocks unless bridged; lakes always block. A single mountain stream (flow 1) is a ford. |
-| Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L179), [`bridgeMinSpacing`](../src/sim/pacing.ts#L181) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
-| Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L183) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
+| Which water blocks walkers | [`riverBlockFlow`](../src/sim/pacing.ts#L182) | 1.5 flow | Flowing water at or above it blocks unless bridged; lakes always block. A single mountain stream (flow 1) is a ford. |
+| Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L184), [`bridgeMinSpacing`](../src/sim/pacing.ts#L186) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
+| Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L188) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
 | Stranded walkers | [`strandedRescueRadius`](../src/sim/pacing.ts#L28) | 3 tiles (Chebyshev) | A walker left on a lake or deep river moves to dry land this close, or drowns. |
 | Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L638) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
 
