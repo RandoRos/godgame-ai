@@ -3,6 +3,11 @@
 **Purpose.** Bottom-right collapsible panel with game time, FPS, counts, mana, a speed control, pause/step and a button that
 opens the visual settings panel. It also owns the fixed-timestep clock helper used by `main.ts`.
 
+## Developer docs link
+
+At the bottom of the panel, **📖 Developer docs ↗** opens `docs.html` (the live reference, built with the game) in a new
+tab. The link uses `import.meta.env.BASE_URL`, so it works under a sub-path deploy too.
+
 ## Keys
 
 | Key | Action |
@@ -40,7 +45,7 @@ On creation the panel fires `onSpeed` once with the restored speed. It always st
 
 ## API
 
-[`createDebugPanel`](../../src/ui/debugPanel.ts#L95)`(container, opts)`: options `onSpeed`, `onPause`, `onStep`, `onOpenSettings`, deprecated `onQuality`,
+[`createDebugPanel`](../../src/ui/debugPanel.ts#L96)`(container, opts)`: options `onSpeed`, `onPause`, `onStep`, `onOpenSettings`, deprecated `onQuality`,
 `initialSpeed`. Returns `update(stats)`, `setSpeed(m)`, `dispose()`. `main.ts` passes `onStep: () => tickWorld(world, rng)`.
 
 Tests: `tests/debugPanel.test.ts`.

@@ -204,7 +204,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `3` / `4` / `5` | Swamp / Earthquake / Flood | `main.ts` power bar config |
 | `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L76), commandBar.ts |
 | `Q` / `F` / `E` / `R` / `X` | Recall / Expand / Defend / Attack / Cancel | `onKey` in [`createCommandBar`](../src/ui/commandBar.ts#L75) |
-| `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L95) |
+| `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L223) |
 | `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L124) |

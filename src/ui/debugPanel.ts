@@ -59,6 +59,7 @@ const CSS = `
 .gg-dbg-btn:hover:not(:disabled){border-color:#f3d488;box-shadow:0 0 calc(8 * var(--u)) rgba(110,220,255,.4),inset 0 calc(1 * var(--u)) 0 rgba(255,255,255,.15)}
 .gg-dbg-btn:focus-visible{outline:calc(2 * var(--u)) solid #7fdcff;outline-offset:calc(1 * var(--u))}
 .gg-dbg-btn[aria-pressed=true]{border-color:#ffe9a0;color:#ffe7a6;box-shadow:0 0 calc(8 * var(--u)) rgba(255,190,60,.55),inset 0 0 calc(6 * var(--u)) rgba(255,214,110,.3)}
+.gg-dbg-link{box-sizing:border-box;margin-top:calc(8 * var(--u));text-decoration:none}
 .gg-dbg-btn:disabled{cursor:default;color:#93a0a8;background:rgba(255,255,255,.03);border-style:dashed;border-color:#5a4a2c}
 .gg-dbg-btn.gg-dbg-paused{border-color:#ffc24a;color:#ffd98a;box-shadow:0 0 calc(10 * var(--u)) rgba(255,180,60,.6)}
 .gg-dbg-label{display:flex;justify-content:space-between;margin-bottom:calc(3 * var(--u));color:#b9c6cf}
@@ -229,6 +230,16 @@ export function createDebugPanel(container: HTMLElement, opts: DebugPanelOptions
   sep();
   const vMana = [stat('Mana · blue'), stat('Mana · red')];
   body.append(stats);
+
+  // Developer docs (docs.html, built with the game) in a new tab.
+  const docs = el('a', 'gg-dbg-btn gg-dbg-settings gg-dbg-link') as HTMLAnchorElement;
+  docs.href = `${import.meta.env.BASE_URL}docs.html`;
+  docs.target = '_blank';
+  docs.rel = 'noopener';
+  docs.title = 'Open the developer docs in a new tab';
+  docs.textContent = '📖 Developer docs ↗';
+  docs.addEventListener('pointerdown', (e) => e.preventDefault()); // keep focus on the canvas
+  body.append(docs);
 
   shell.append(head, body);
   container.append(root);
