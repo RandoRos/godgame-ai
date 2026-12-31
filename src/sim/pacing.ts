@@ -176,6 +176,11 @@ export const PACING = {
   quakeCoreVertices: [1, 2] as const,
   /** Earthquake: levels the epicentre vertices are lowered (a crack). Neighbours follow by the step rule. */
   quakeCoreSteps: 2,
+  /**
+   * Cooldown after a successful cast, per power, in ticks (both tribes). Earthquake: 1 game minute. The rival also waits
+   * `aiEarthquakeCooldownTicks` between its own quakes. 0 = no cooldown.
+   */
+  powerCooldownTicks: { swamp: 0, earthquake: 600, flood: 0 } as const,
 
   // ------------------------------------------------------- rivers & bridges
   /** Minimum river flow that blocks walkers unless bridged (shallow mountain streams below this act as fords). */

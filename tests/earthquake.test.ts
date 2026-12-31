@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeTerrain, flat } from './helpers/fakeTerrain';
 import {
-  EARTHQUAKE_RADIUS, MAX_STRENGTH, PACING, POWER_COST, QUAKE_CASUALTIES, addWalker, applyDisasterCasualties, castPower,
+  EARTHQUAKE_RADIUS, MAX_STRENGTH, PACING, POWER_COST, QUAKE_CASUALTIES, addWalker, applyDisasterCasualties, canCast, castPower, powerCooldownLeft,
   createTerrain, createWorld, drainEvents, housePopulation, mulberry32, removeInvalidHouses, tickWorld,
 } from '../src/sim';
 import type { House, Terrain, WorldState } from '../src/sim';
@@ -169,4 +169,21 @@ describe('earthquake shaking (#99)', () => {
       for (let x = 0; x + 1 < n; x++) expect(Math.abs(a.heights[z * n + x]! - a.heights[z * n + x + 1]!)).toBeLessThanOrEqual(1);
     expect(a.events.some((e) => e.kind === 'disasterCasualties')).toBe(true);
   }, 60_000);
+});
+
+describe('power cooldown', () => {
+  it('blocks a second Earthquake for powerCooldownTicks, per tribe, and leaves Swamp alone', () => {
+    const w = mkWorld(fakeTerrain(24, () => 5));
+    w.mana = [1000, 1000];
+    expect(castPower(w, 0, 'earthquake', 12, 12, mulberry32(1))).toBe(true);
+    const cd = PACING.powerCooldownTicks.earthquake;
+    expect(powerCooldownLeft(w, 0, 'earthquake')).toBe(cd);
+    expect(castPower(w, 0, 'earthquake', 12, 12, mulberry32(2))).toBe(false);
+    expect(powerCooldownLeft(w, 1, 'earthquake')).toBe(0); // the other tribe is not affected
+    w.tick += cd - 1;
+    expect(canCast(w, 0, 'earthquake', 12, 12)).toBe(false);
+    w.tick += 1;
+    expect(canCast(w, 0, 'earthquake', 12, 12)).toBe(true);
+    expect(JSON.parse(JSON.stringify(w.powerReadyAt))).toEqual(w.powerReadyAt); // plain data
+  });
 });

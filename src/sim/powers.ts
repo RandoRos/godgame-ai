@@ -27,12 +27,24 @@ export const SWAMP_TILES = 4;
  * True if `tribe` can afford `power` and (x, z) is a finite position on the grid (0..size inclusive,
  * i.e. vertex coordinates; tile centres are valid too).
  */
+/** Ticks until `tribe` can cast `power` again (0 = ready). */
+export function powerCooldownLeft(world: WorldState, tribe: TribeId, power: PowerId): number {
+  const at = world.powerReadyAt?.[tribe]?.[power];
+  return at === undefined ? 0 : Math.max(0, at - world.tick);
+}
+
+/** Cooldown length for `power` in ticks (`PACING.powerCooldownTicks`). */
+export function powerCooldownTicks(power: PowerId): number {
+  return (PACING.powerCooldownTicks as Partial<Record<PowerId, number>>)[power] ?? 0;
+}
+
 export function canCast(world: WorldState, tribe: TribeId, power: PowerId, x: number, z: number): boolean {
   const size = world.terrain.size;
   if (tribe !== 0 && tribe !== 1) return false;
   const cost = POWER_COST[power];
   if (cost === undefined) return false;
   if (!Number.isFinite(x) || !Number.isFinite(z) || x < 0 || z < 0 || x > size || z > size) return false;
+  if (powerCooldownLeft(world, tribe, power) > 0) return false;
   return world.mana[tribe] >= cost;
 }
 
@@ -54,6 +66,11 @@ export function castPower(
   }
   if (ok) {
     world.mana[tribe] -= POWER_COST[power];
+    const cd = powerCooldownTicks(power);
+    if (cd > 0) {
+      const ready = (world.powerReadyAt ??= [{}, {}]);
+      ready[tribe][power] = world.tick + cd;
+    }
     emitEvent(world, { kind: 'powerCast', tick: world.tick, tribe, power, x, z });
   }
   return ok;
