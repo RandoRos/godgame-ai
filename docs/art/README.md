@@ -7,6 +7,10 @@ Concept art and texture sheets for the look of the game. All of these are AI-gen
 | File | What it shows |
 |---|---|
 | `reference-target-3.jpg` | Current main target: village close-up, lighting, terrain, water ([#78](https://github.com/RandoRos/godgame-ai/issues/78)). |
+| `reference-endgoal-fortified.jpg` | End-goal fortified village: wooden palisades, watchtowers, gatehouses, fractured limestone cliffs, coastal rocks and slate-teal sea ([#78](https://github.com/RandoRos/godgame-ai/issues/78), [#49](https://github.com/RandoRos/godgame-ai/issues/49), [#102](https://github.com/RandoRos/godgame-ai/issues/102)). |
+| `reference-endgoal-terraform.jpg` | End-goal terraforming feedback: luminous golden multi-tile brush grid lifting a cliffside terrace, smoking volcano in distance ([#78](https://github.com/RandoRos/godgame-ai/issues/78), [#67](https://github.com/RandoRos/godgame-ai/issues/67)). |
+| `reference-endgoal-citadel-knight.jpg` | End-goal late-game citadel: hilltop stone castle & curtain wall, Knight hero with radiant beam leading armoured soldiers across a bridge, terrace stairs and erupting volcano ([#49](https://github.com/RandoRos/godgame-ai/issues/49), [#67](https://github.com/RandoRos/godgame-ai/issues/67), [#68](https://github.com/RandoRos/godgame-ai/issues/68), [#106](https://github.com/RandoRos/godgame-ai/issues/106)). |
+| `reference-endgoal-burning-raid.jpg` | End-goal burning raid: cottages on fire with roof-hugging flames and wind-swept charcoal smoke inside palisades, melee combat and terrace stairs ([#77](https://github.com/RandoRos/godgame-ai/issues/77), [#78](https://github.com/RandoRos/godgame-ai/issues/78), [#104](https://github.com/RandoRos/godgame-ai/issues/104), [#105](https://github.com/RandoRos/godgame-ai/issues/105)). |
 | `reference-target-2.jpg` | Closer in-game view of an earlier target. |
 | `reference-target.jpg` | First overall target. |
 | `reference-water.jpg` | Sea, shallows and surf. |
