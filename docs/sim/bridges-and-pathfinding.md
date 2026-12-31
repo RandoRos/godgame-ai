@@ -16,7 +16,7 @@ The barrier and bridge rules live in [`hydrology.ts`](../../src/sim/hydrology.ts
 | Dry (`flow` 0), off the map, or no `world.ecology` | No |
 | Any tile with a bridge (`ecology.bridges[i] > 0`) | No |
 | Pooled water (`flowDir` −1): lakes and ponds | Yes, always |
-| Flowing, `flow ≥` [`riverBlockFlow`](../../src/sim/pacing.ts#L195) (1.5) | Yes |
+| Flowing, `flow ≥` [`riverBlockFlow`](../../src/sim/pacing.ts#L200) (1.5) | Yes |
 | Flowing, `0 < flow < 1.5` | No (a ford) |
 
 What this means on the default map:
@@ -66,9 +66,9 @@ Starting at a dry, non-sea bank tile and stepping `k = 1 .. bridgeMaxSpan + 1` t
 - Off the map or a sea tile ends the search with `null`.
 - A dry tile ends the span. It is the far bank only if the span is not empty, at least one span tile blocks
   (`flow ≥ riverBlockFlow`), and its average height differs from the last span tile by at most 1.25. Otherwise `null`.
-- A flowing tile joins the span if `k ≤` [`bridgeMaxSpan`](../../src/sim/pacing.ts#L197) (3), it can hold a bridge, it isn't
+- A flowing tile joins the span if `k ≤` [`bridgeMaxSpan`](../../src/sim/pacing.ts#L202) (3), it can hold a bridge, it isn't
   bridged yet, and its average height differs from the previous tile by at most 1.25 (first tile) or 0.85 (later tiles).
-- Spacing: no existing bridge tile may lie within [`bridgeMinSpacing`](../../src/sim/pacing.ts#L199) (5, Chebyshev) of the
+- Spacing: no existing bridge tile may lie within [`bridgeMinSpacing`](../../src/sim/pacing.ts#L204) (5, Chebyshev) of the
   span's bounding box.
 
 A span can include shallow ford tiles, as long as one of its tiles blocks.
@@ -86,7 +86,7 @@ the walker spends the turn working and doesn't move.
    and the far bank tile has no house. The first one wins.
 4. A walker without a goal (pull 0) joins in only when `rng() < 0.35`. Marching walkers always work and draw no rng here.
 5. It adds `clamp(strength, 1, 4)` to the work counter of its bank tile (capped at 255).
-6. At [`bridgeBuildEffort`](../../src/sim/pacing.ts#L201) (12) the span is built (`axis` 1 for an X crossing, 2 for Z), and
+6. At [`bridgeBuildEffort`](../../src/sim/pacing.ts#L206) (12) the span is built (`axis` 1 for an X crossing, 2 for Z), and
    [`recordRoadStep`](../../src/sim/ecology.ts#L142) wears road on the near and far bank. The walker may step onto the
    bridge in the same turn.
 

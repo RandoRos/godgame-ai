@@ -69,7 +69,7 @@ const PACING_UNITS: Record<string, string> = {
   aiEarthquakeCooldownTicks: 'ticks',
   quakeWalkerHitChance: 'chance, [edge, epicentre]', quakeWalkerLoss: 'people, [min, max]',
   quakeHouseLossShare: 'share of people, [edge, epicentre]', quakeHouseLevelDrop: 'levels',
-  quakeMaxKillShare: 'share of people in the radius', quakeCoreRadius: 'tiles', quakeCoreSteps: 'levels',
+  quakeMaxKillShare: 'share of people in the radius', quakeEpicentreJitter: 'tiles', quakeCoreVertices: 'vertices', quakeCoreSteps: 'levels',
   aiAttackGraceTicks: 'ticks', aiProvokeRadius: 'tiles (Chebyshev)', aiAttackMinWalkers: 'walkers',
   aiAttackStrengthRatio: '× player population', aiMaxDominance: 'dominance', aiRetreatWalkers: 'walkers',
   aiWaveMaxTicks: 'ticks × dominance', aiWaveMaxRaiders: 'walkers', aiWaveCooldownTicks: 'ticks ÷ dominance',
@@ -98,7 +98,7 @@ const PACING_DOCS: Record<string, string> = {
   fireSpreadRadius: 'combat-stances-banners.md', fireWaterBreak: 'combat-stances-banners.md', aiRiverGuardRadius: 'ai.md',
   aiRepairEditsPerStep: 'ai.md', aiRepairJobTicks: 'ai.md', quakeWalkerHitChance: 'powers.md', quakeWalkerLoss: 'powers.md',
   quakeHouseLossShare: 'powers.md', quakeHouseLevelDrop: 'powers.md', quakeMaxKillShare: 'powers.md',
-  quakeCoreRadius: 'powers.md', quakeCoreSteps: 'powers.md',
+  quakeEpicentreJitter: 'powers.md', quakeCoreVertices: 'powers.md', quakeCoreSteps: 'powers.md',
 };
 
 function pacingGroup(key: string): string {

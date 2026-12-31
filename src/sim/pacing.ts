@@ -185,9 +185,14 @@ export const PACING = {
    * radius, so one quake never wipes a village. Victims nearest the epicentre are counted first.
    */
   quakeMaxKillShare: 0.3,
-  /** Earthquake: vertices within this distance of the epicentre move quakeCoreSteps levels (deeper cracks, higher ridges)... */
-  quakeCoreRadius: 2,
-  /** ...and the rest of the radius moves 1 level. */
+  /**
+   * Earthquake: the epicentre is not where the player aimed. It lands a random distance up to this far from the target
+   * (tiles, any direction), always inside the EARTHQUAKE_RADIUS ring. Casualties are strongest at the epicentre.
+   */
+  quakeEpicentreJitter: 2.5,
+  /** Earthquake: how many vertices at the epicentre crack open, [min, max] (the nearest ones). The rest of the ring moves 1. */
+  quakeCoreVertices: [1, 2] as const,
+  /** Earthquake: levels the epicentre vertices are lowered (a crack). Neighbours follow by the step rule. */
   quakeCoreSteps: 2,
 
   // ------------------------------------------------------- rivers & bridges

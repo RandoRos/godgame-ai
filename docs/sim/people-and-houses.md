@@ -8,7 +8,7 @@ and [water barriers and bridges](bridges-and-pathfinding.md).
 
 ## House tiers
 
-[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L271)). Names come from
+[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L276)). Names come from
 [`HOUSE_LEVEL_NAMES`](../../src/ui/debugPanelLogic.ts#L12) in the UI.
 
 | Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L356)) | Capacity | Build time from previous | Growth per person |
