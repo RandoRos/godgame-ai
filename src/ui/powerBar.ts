@@ -1,4 +1,6 @@
 import type { PowerId, WorldState } from '../sim/types';
+import { powerCooldownLeft, powerCooldownTicks } from '../sim/powers';
+import { cooldownView } from './hudLogic';
 import { PLAYER_TRIBE, canAfford, matchHotkey, toggleSelection, toggleTerrainMode, type TerrainMode } from './inputLogic';
 import { manaRing } from './hudLogic';
 import { ICONS, PLATES, iconSvg } from './icons';
@@ -88,6 +90,12 @@ const CSS = `
 .gg-pbtn[aria-pressed=true] .gg-plabel{color:#ffe7a6}
 /* Unaffordable: icon desaturated, cost in red; still armable (casting waits for mana). */
 .gg-pbtn.gg-poor .gg-pplate{filter:saturate(.2) brightness(.72)}
+/* Recharging: a dark sweep that shrinks clockwise, plus the seconds left. */
+.gg-pcd{position:absolute;inset:0;z-index:1;display:none;place-items:center;border-radius:inherit;pointer-events:none;
+background:conic-gradient(rgba(6,10,16,.78) calc(var(--cd,0) * 360deg),rgba(6,10,16,0) 0)}
+.gg-pbtn.gg-cool .gg-pcd{display:grid}
+.gg-pbtn.gg-cool .gg-pplate .gg-ico{filter:saturate(.35) brightness(.8)}
+.gg-pcd-t{font-weight:800;font-size:calc(17 * var(--u));color:#fff;text-shadow:0 0 calc(3 * var(--u)) #000,0 calc(1 * var(--u)) calc(2 * var(--u)) #000;font-variant-numeric:tabular-nums}
 .gg-pbtn.gg-poor .gg-pcost{color:#ff9a8f;border-color:#b0402f;background:linear-gradient(180deg,#3a1614,#160706)}
 .gg-pbtn.gg-poor .gg-pcost svg{color:#ff9a8f}
 .gg-pbtn.gg-poor .gg-plabel{color:#c9d2d9}
@@ -151,6 +159,8 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
   const terrainCost = opts.terrain?.cost ?? 0;
   let terrainAffordable = terrainCost <= 0;
   const afford = new Map<PowerId, boolean>();
+  /** Cooldown ticks left per power as of the last update() (0 = ready). */
+  const coolLeft = new Map<PowerId, number>();
 
   const tip = document.createElement('div');
   tip.className = 'gg-tip';
@@ -243,14 +253,22 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
     cost.className = 'gg-pcost';
     cost.innerHTML = `${ICONS.drop}<span>${p.cost}</span>`;
     b.append(cost);
+    const cd = document.createElement('span');
+    cd.className = 'gg-pcd';
+    const cdText = document.createElement('span');
+    cdText.className = 'gg-pcd-t';
+    cd.append(cdText);
+    (b.querySelector('.gg-pplate') ?? b).append(cd);
     b.addEventListener('click', () => select(toggleSelection(current, p.id)));
     b.addEventListener('pointerenter', () => {
       const ok = afford.get(p.id) ?? false;
-      showTip(b, `<b>${p.label}</b>${p.description ?? DEFAULT_DESC[p.id] ?? ''}<div class="gg-tip-meta">${kbdTip(p.key)}<span class="${ok ? '' : 'poor'}">${p.cost} mana${ok ? '' : ' · not enough'}</span></div>`);
+      const left = coolLeft.get(p.id) ?? 0;
+      const cdMeta = left > 0 ? `<span class="poor">Recharging · ${cooldownView(left, powerCooldownTicks(p.id)).label}</span>` : '';
+      showTip(b, `<b>${p.label}</b>${p.description ?? DEFAULT_DESC[p.id] ?? ''}<div class="gg-tip-meta">${kbdTip(p.key)}<span class="${ok ? '' : 'poor'}">${p.cost} mana${ok ? '' : ' · not enough'}</span>${cdMeta}</div>`);
     });
     body.append(b);
     afford.set(p.id, false);
-    return { def: p, el: b };
+    return { def: p, el: b, cd, cdText };
   });
 
   // Locked future powers.
@@ -371,7 +389,17 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
           for (const { el } of terrainBtns) el.classList.toggle('gg-poor', !ok);
         }
       }
-      for (const { def, el } of buttons) {
+      for (const { def, el, cd, cdText } of buttons) {
+        const left = powerCooldownLeft(world, PLAYER_TRIBE, def.id);
+        if (left !== (coolLeft.get(def.id) ?? 0)) {
+          coolLeft.set(def.id, left);
+          el.classList.toggle('gg-cool', left > 0);
+          if (left > 0) {
+            const v = cooldownView(left, powerCooldownTicks(def.id));
+            cd.style.setProperty('--cd', v.fraction.toFixed(4));
+            if (cdText.textContent !== v.label) cdText.textContent = v.label;
+          }
+        }
         const ok = canAfford(mana, def.cost);
         if (afford.get(def.id) === ok) continue;
         afford.set(def.id, ok);
@@ -389,7 +417,8 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
     },
     selected: () => current,
     select,
-    affordable: (id) => afford.get(id) ?? false,
+    // Casting needs mana and a finished cooldown; brush feedback greys the ring and input won't cast otherwise.
+    affordable: (id) => (afford.get(id) ?? false) && (coolLeft.get(id) ?? 0) === 0,
     terrainMode: () => mode,
     setTerrainMode,
     affordableTerrain: () => terrainAffordable,

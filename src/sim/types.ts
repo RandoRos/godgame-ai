@@ -246,4 +246,6 @@ export interface WorldState {
   bothTribesActive?: boolean;
   /** Open terrain repair jobs, oldest first (see `RepairJob`). Optional for hand-built worlds; undefined = none. */
   repairs?: RepairJob[];
+  /** Per tribe, the tick from which each power can be cast again (`PACING.powerCooldownTicks`). Missing = ready. */
+  powerReadyAt?: [Partial<Record<PowerId, number>>, Partial<Record<PowerId, number>>];
 }

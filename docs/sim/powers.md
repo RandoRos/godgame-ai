@@ -11,7 +11,7 @@
 | [`EARTHQUAKE_CHANCE`](../../src/sim/powers.ts#L20) | 0.35 | Per vertex: raise with 0.35, lower with 0.35, else untouched. |
 | [`SWAMP_RADIUS`](../../src/sim/powers.ts#L22) | 2 | Tiles whose centre is within this distance can become swamp. |
 | [`SWAMP_TILES`](../../src/sim/powers.ts#L24) | 4 | Maximum swamp tiles per cast. |
-| [`QUAKE_CASUALTIES`](../../src/sim/powers.ts#L73) | from `PACING.quake*` | The `CasualtyParams` an Earthquake passes to `applyDisasterCasualties`. |
+| [`QUAKE_CASUALTIES`](../../src/sim/powers.ts#L90) | from `PACING.quake*` | The `CasualtyParams` an Earthquake passes to `applyDisasterCasualties`. |
 
 Earthquake tuning lives in [`PACING`](pacing.md#powers): `quakeEpicentreJitter`, `quakeCoreVertices` and `quakeCoreSteps` for the shaking and
 `quakeWalkerHitChance`, `quakeWalkerLoss`, `quakeHouseLossShare`, `quakeHouseLevelDrop`, `quakeMaxKillShare` for the casualties.
@@ -22,8 +22,9 @@ Earthquake tuning lives in [`PACING`](pacing.md#powers): `quakeEpicentreJitter`,
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| [`canCast`](../../src/sim/powers.ts#L30) | `(world, tribe, power, x, z) => boolean` | Valid tribe, known power, finite target within `0..size` (inclusive), enough mana. |
-| [`castPower`](../../src/sim/powers.ts#L44) | `(world, tribe, power, x, z, rng) => boolean` | Validates, applies, deducts mana and emits `powerCast` on success. Returns false and changes nothing otherwise. |
+| [`canCast`](../../src/sim/powers.ts#L41) | `(world, tribe, power, x, z) => boolean` | Valid tribe, known power, finite target within `0..size` (inclusive), enough mana, and the power's cooldown is over. |
+| [`powerCooldownLeft`](../../src/sim/powers.ts#L31) | `(world, tribe, power) => number` | Ticks until `tribe` can cast `power` again; 0 = ready. A successful cast sets `world.powerReadyAt[tribe][power] = tick + PACING.powerCooldownTicks[power]` (Earthquake 600 = 1 game minute, both tribes). |
+| [`castPower`](../../src/sim/powers.ts#L56) | `(world, tribe, power, x, z, rng) => boolean` | Validates, applies, deducts mana and emits `powerCast` on success. Returns false and changes nothing otherwise. |
 
 ## What each power does
 
