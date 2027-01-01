@@ -3,10 +3,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  ARRIVAL_LEAD, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV, LINGER_TICKS, buildWaveField, createWaveField,
-  fxPhase, sampleWater, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
+  ARRIVAL_LEAD, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
+  LINGER_TICKS, MAX_FALLS, buildWaveField, createWaveField, crestHeightAt, crestTaper, fxPhase, sampleWater,
+  valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
 import { createTsunamiLayer } from '../src/render/tsunamiFx';
+import { groundY } from '../src/render/terrainMesh';
 import { countVertexBuffers, WEBGPU_MAX_VERTEX_BUFFERS } from '../src/render/propsKit';
 import { fakeTerrain } from './helpers/fakeTerrain';
 
@@ -136,6 +138,86 @@ describe('tsunami visual timeline', () => {
     expect(waterAt(w, f, x, z, w.recedeTick)[0]).toBeLessThan(0.01);
     expect(waterAt(w, f, x, z, w.recedeTick)[3]).toBeGreaterThan(0);
     expect(waterAt(w, f, x, z, w.recedeTick + LINGER_TICKS)[3]).toBe(0);
+  });
+});
+
+describe('tsunami wave shape (pass 1)', () => {
+  it('the crest grows as it approaches, peaks several house heights tall near landfall, then collapses', () => {
+    const w = wave();
+    const c = (t: number) => waveClock(w, t, 5, {} as WaveClock).crest;
+    let prev = -1;
+    for (let t = 0; t <= 29; t++) { expect(c(t)).toBeGreaterThanOrEqual(prev); prev = c(t); }
+    expect(c(0)).toBeLessThan(0.35 * CREST_HEIGHT);
+    expect(c(29)).toBeGreaterThan(0.9 * CREST_HEIGHT);
+    expect(CREST_HEIGHT).toBeGreaterThan(3 * 1.2); // a cottage is ~1.2 tall
+    expect(c(w.landfallTick + 4)).toBe(0);
+    for (const t of [0, 7.5, 20, 29.5, 31, 33]) expect(crestHeightAt(w, t)).toBeCloseTo(c(t), 6);
+  });
+
+  it('curls and breaks toward the coast, and its speed carries it to the coast at landfall', () => {
+    const w = wave();
+    const a = waveClock(w, 2, 5, {} as WaveClock), b = waveClock(w, 29, 5, {} as WaveClock);
+    expect(b.curl).toBeGreaterThan(a.curl);
+    expect(a.breaking).toBe(0);
+    expect(b.breaking).toBeGreaterThan(0.5);
+    expect(waveClock(w, 31, 5, {} as WaveClock).breaking).toBe(1);
+    expect(waveClock(w, 10, 5, {} as WaveClock, 9).speed).toBeCloseTo(9 / 30, 6);
+  });
+
+  it('the crest is full width across its core (~5 tiles) and fades to nothing at the grid side (~7 tiles out)', () => {
+    for (let v = 0; v <= CREST_HALF_W; v += 0.2) expect(crestTaper(v)).toBeGreaterThan(0.7);
+    expect(crestTaper(GRID_HALF_W)).toBe(0);
+    expect(crestTaper(-GRID_HALF_W)).toBe(0);
+    expect(crestTaper(5)).toBeLessThan(crestTaper(2));
+  });
+
+  it('value noise is deterministic, in [0, 1) and continuous', () => {
+    for (let i = 0; i < 50; i++) {
+      const x = i * 0.37, z = i * 0.91;
+      const n = valueNoise(x, z, 7);
+      expect(n).toBe(valueNoise(x, z, 7));
+      expect(n).toBeGreaterThanOrEqual(0);
+      expect(n).toBeLessThan(1);
+      expect(Math.abs(valueNoise(x + 1e-3, z, 7) - n)).toBeLessThan(0.01);
+    }
+  });
+
+  it('the fingered front only ever runs early: land jitter is within [0, FRONT_JITTER] ticks and zero at sea', () => {
+    const w = wave();
+    const f = field(w);
+    for (let k = 0; k < f.frame.nu * GRID_NV; k++) {
+      expect(f.jit[k]).toBeGreaterThanOrEqual(0);
+      expect(f.jit[k]).toBeLessThanOrEqual(1);
+      if (f.sea[k] === 1) expect(f.jit[k]).toBe(0);
+    }
+    expect(FRONT_JITTER).toBeGreaterThan(0);
+    expect(FRONT_JITTER).toBeLessThan(ARRIVAL_LEAD + 3); // a tile is hit every 3 ticks: never more than ~one tile early
+  });
+
+  it('records cascade points where the flood pours down a terrace step inside the band, and none on flat land', () => {
+    // Land at level 2 for x = 6..8, level 1 from x = 10: the flood runs +x and pours down the step at x = 9.
+    const terr = fakeTerrain(SIZE, (x) => (x <= 4 ? 0 : x <= 5 ? 1 : x <= 8 ? 2 : 1));
+    // The real terraced surface (cliff faces between levels), as the game passes it in.
+    const gnd = (x: number, z: number) => groundY(terr, x, z);
+    const w = wave();
+    const f = createWaveField();
+    buildWaveField(w, terr, gnd, f, new Float32Array(SIZE * SIZE), new Float32Array(SIZE * SIZE));
+    expect(f.nFalls).toBeLessThanOrEqual(MAX_FALLS);
+    let onStep = 0;
+    for (let n = 0; n < f.nFalls; n++) {
+      const x = f.falls[n * 4]!, z = f.falls[n * 4 + 1]!;
+      expect(f.falls[n * 4 + 2]).toBeGreaterThanOrEqual(0.45);
+      // Only on a level change between wet vertices (the coast, the 1->2 step at x = 6, the 2->1 step at x = 9).
+      const atCoast = x < 6.6, atStep = x > 7.9 && x < 10.1;
+      expect(atCoast || atStep, `fall at ${x}`).toBe(true);
+      if (atStep) onStep++;
+      expect(z).toBeGreaterThan(5.5);
+      expect(z).toBeLessThan(11.5);
+    }
+    expect(onStep).toBeGreaterThan(0);
+    // The flat-land fixture has no terrace inside the band: no cascade inland of the coast lip.
+    const flat = field(w);
+    for (let n = 0; n < flat.nFalls; n++) expect(flat.falls[n * 4]!).toBeLessThan(5.1);
   });
 });
 
