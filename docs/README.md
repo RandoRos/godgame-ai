@@ -112,11 +112,11 @@ Pages served by the dev server:
 | Page | Entry | Purpose |
 |---|---|---|
 | `/` (`index.html`) | [`src/main.ts`](../src/main.ts) | The game. |
-| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L135) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
+| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L181) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
 | `/ui-preview.html` | [`src/ui/previewMain.ts`](../src/ui/previewMain.ts) | Real sim world with every HUD widget, for screenshots. |
 | `/docs.html` | [`src/docs/main.ts`](../src/docs/main.ts) | Interactive live reference (no three.js, no game). |
 
-`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L135):
+`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L181):
 
 | Param | Effect |
 |---|---|
@@ -128,6 +128,7 @@ Pages served by the dev server:
 | `shot=wide\|falls\|lake\|meander\|delta` | With `view=river`: framed camera on the whole map, the tiered cascade, the lake, the meander or the braided delta. Camera params override it. |
 | `walkers=N` | Number of preview walkers (default 80, 240 with `perf=1`). |
 | `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). The sun is frozen at `t = 0` unless `sunT` is given. |
+| `scale=endgoal` | End-goal stress preset (#109, implies `perf=1`): river fixture with 180 houses, 30 fires, 250 walkers and a dense forest, fixed camera (`angle=orbit` to orbit). See [perf harness](render/perf-harness.md#end-goal-stress-preset-scaleendgoal). |
 | `q=low\|medium\|high\|ultra` | Apply a render preset. |
 | `hide=veg,walkers,...` | Hide scene objects whose name starts with one of the prefixes. |
 

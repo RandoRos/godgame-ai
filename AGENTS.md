@@ -90,7 +90,7 @@ Keep visual checks reproducible so before/after diffs are real:
   - UI & HUD: `ui-preview.html` plus one fixed load of `/` at `1280×800`.
 - **Primary backend (WebGPU)**: always verify on native WebGPU (`WebGPURenderer`). For shader/MRT/post or renderer-init/fallback changes, also do one WebGL2 load (`navigator.gpu` hidden) and check for console errors — minor visual differences on WebGL2 are acceptable, and WebGL2 screenshots/perf are not needed on routine PRs.
 - **Perf budget (owner decision): 60 FPS on High.** On the reference machine (Apple M3 Pro, WebGPU, 1280×800, `q=high`): frame ≤ 16.7 ms, GPU ≤ ~12 ms, CPU `cpuAvgMs` ≤ ~6 ms. The 28 FPS in the art targets' debug panels is not a target.
-- **Perf delta**: every render PR includes a before/after delta from `preview.html?perf=1&sunT=0` on WebGPU (`calls`, `triangles`, `cpuAvgMs`, GPU pass times), and from the end-goal-scale stress preset once #109 adds it. A PR that breaks the budget optimises first or moves the cost to a lower quality preset; it doesn't merge over budget.
+- **Perf delta**: every render PR includes a before/after delta from `preview.html?perf=1&sunT=0` on WebGPU (`calls`, `triangles`, `cpuAvgMs`, GPU pass times), and from the end-goal stress preset `preview.html?perf=1&scale=endgoal&sunT=0&q=high` (180 houses, 30 fires, 250 walkers; baseline in `docs/render/perf-harness.md`). A PR that breaks the budget optimises first or moves the cost to a lower quality preset; it doesn't merge over budget.
 
 ## Roles and models
 Pick the cheapest tier that fits the task's ambiguity; escalate up one tier only when blocked, touching shaders or `src/sim/types.ts` contracts, or making open-ended architecture/design calls.

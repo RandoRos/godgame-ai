@@ -212,7 +212,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L231) |
-| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L135) |
+| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L181) |
 
 Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` default 90 ms.
 
