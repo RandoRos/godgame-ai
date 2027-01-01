@@ -15,12 +15,13 @@ Pools: [`MAX_PARTICLES`](../../src/render/effects.ts#L14) = 512, [`MAX_RINGS`](.
 | Event | Effect |
 |---|---|
 | `combatHit` | Spark burst (gold and bigger on high ground) and a ring in the attacker's tribe colour. |
-| `walkerDied` | Burst in tribe colour (combat), water colour (drown) or swamp green (swamp). |
+| `walkerDied` | Burst in tribe colour (combat), water colour (drown, tsunami) or swamp green (swamp, quake). |
 | `houseDamaged` | Smoke and gold sparks, red ring. |
 | `houseIgnited` | Ember burst and a ring in the burning house's tribe colour. The fire itself is drawn by the [fire layer](#fire-layer-firefxts). |
 | `houseDestroyed` | Smoke burst. |
 | `bannerPlaced` | Two rings and a burst in tribe colour. |
-| `powerCast` | Earthquake: dust ring (radius 4.4) and dust burst. Swamp: green ring and burst. Flood: water ring (radius 5.0) and more. |
+| `powerCast` | Earthquake: dust ring (radius 4.4) and dust burst. Swamp: green ring and burst. |
+| `tsunamiHit` | Placeholder landfall splash at the Tsunami's target (#44): water ring (radius 5.0) and spray. The wave visual will replace it. |
 
 Colours: `C_BLUE #4ca8ff`, `C_RED #ff4f3d`, `C_GOLD #ffd45a`, `C_SPARK #fff0b5`, `C_SMOKE #5a544c`, `C_WATER #7ee8ff`,
 `C_SWAMP #6de042`, `C_DUST #c49862`, `C_EMBER #ff8a2a`.

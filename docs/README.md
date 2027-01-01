@@ -136,7 +136,7 @@ Pressing `q` in the preview toggles between the `high` and `low` presets. The pr
 `window.__view`, `__world`, `__probe(u, v)`, `__labels(cols, rows)` and `__presets` for screenshot reviews.
 
 `ui-preview.html` URL parameters (documented at the top of [`src/ui/previewMain.ts`](../src/ui/previewMain.ts#L1)):
-`ticks=N` (pre-run N sim ticks, default 1200), `mana=N` (player mana), `demo=raise|lower|swamp|earthquake|flood`
+`ticks=N` (pre-run N sim ticks, default 1200), `mana=N` (player mana), `demo=raise|lower|swamp|earthquake|tsunami`
 (pin the brush feedback near the player village), `tip=<id>` (show a power bar tooltip), `dist=N` (camera distance),
 `open=1` (expand the debug panel), `settings=1` (open the settings panel), `fresh=1` (ignore stored render settings).
 
@@ -152,7 +152,7 @@ and does not start the game. Sections (each has a `#hash` URL):
 | `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L279), [`renderTunables`](../src/docs/tunables.ts#L14) |
 | `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L76) |
 | `#presets` | `RenderSettings` across low/medium/high/ultra with differences highlighted, settings-panel ranges and hints, and your stored `gg.renderSettings` if present. | [`renderPresets`](../src/docs/presets.ts#L10) |
-| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L193) |
+| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L196) |
 | `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L48) |
 
 To extend it: add rows in `src/docs/data.ts` (exported values are imported, private ones use `constNumber`/`matchNumber`),

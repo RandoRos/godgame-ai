@@ -11,8 +11,13 @@ and the mana orb.
 | Lower | terrain tool | `2` | `SCULPT_COST` (1) per edit |
 | Swamp | `swamp` | `3` | `POWER_COST.swamp` (25) |
 | Earthquake | `earthquake` | `4` | `POWER_COST.earthquake` (60) |
-| Flood | `flood` | `5` | `POWER_COST.flood` (300) |
+| Tsunami | `tsunami` | `5` | `POWER_COST.tsunami` (300) |
 | Volcano, Knight, Armageddon | locked | | never selectable |
+
+Tooltips come from `DEFAULT_DESC` in [`powerBar.ts`](../../src/ui/powerBar.ts#L133) unless a `description` is passed. Tsunami
+(#44, slot 5, replacing Flood): "Call a great wave from the nearest open sea. Aim at a coast: it sweeps about 8 tiles inland
+over low land, drowning people and destroying houses. High ground stops it." While it is armed the brush previews the
+predicted wave ([brush](brush.md)).
 
 No tool is selected at start: the bar starts in the neutral [inspect cursor](inspect-tooltip.md) (`terrainMode()` is `null`).
 Clicking Raise or Lower (or pressing `1`/`2`) arms it; doing it again returns to the inspect cursor
@@ -25,7 +30,7 @@ while mana is below the cost, and their tooltip says "1 mana · not enough". The
 
 **Cooldown.** After a cast, a power with a cooldown (`PACING.powerCooldownTicks`; Earthquake 1 game minute) shows a dark
 sweep over its icon that shrinks clockwise, with the game seconds left (`1:00`, `59`, …; [`cooldownView`](../../src/ui/hudLogic.ts#L34)).
-`update(world)` reads [`powerCooldownLeft`](../../src/sim/powers.ts#L31) each frame and only touches the DOM when the value
+`update(world)` reads [`powerCooldownLeft`](../../src/sim/powers.ts#L38) each frame and only touches the DOM when the value
 changes. While it recharges, `affordable(id)` is false, so the brush ring turns grey and clicks don't cast; the tooltip
 adds "Recharging · N". The sim enforces the cooldown in `canCast` for both tribes.
 

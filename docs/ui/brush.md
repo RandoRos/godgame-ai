@@ -52,14 +52,22 @@ To change the hold timing, edit `HOLD_DELAY_MS` and `HOLD_REPEAT_MS`, or pass `h
 
 ## Cursor feedback: `brushFeedback.ts`
 
-[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L243)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
+[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L251)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
 additive materials. It never touches sim state.
 
 - **None** (`{ kind: 'none' }`, the inspect cursor, or any armed order): nothing is drawn.
-- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L94) = 1.05 above its highest corner):
+- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L101) = 1.05 above its highest corner):
   draped outline, pillars, rim, level lines, wall curtains, top glow, and 3 arrows rising (raise) or sinking (lower, orange).
-- **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, flood blue; red-grey when unaffordable).
-  Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L22), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L18), and 3 for flood.
+- **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, tsunami turquoise; red-grey when
+  unaffordable). Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L29), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L25), and 1.2 for tsunami.
+  A mode with `invalid: true` (the hovered spot is not a valid target) draws the red-grey ring with a cross through it.
+- **Tsunami preview** (#44): while Tsunami is armed, `main.ts` asks [`createTsunamiPreviewCache`](../../src/ui/tsunamiPreview.ts#L17)
+  for the wave a click would send (the sim's [`predictTsunami`](../sim/powers.md#tsunami) at the tile centre, rerun only when
+  the tile or tick changes) and passes it to `setTsunamiPlan(plan)`. With a plan the brush draws every predicted tile as a
+  turquoise square glow (at most 200), an arrow from the sea through the target along the wave's direction, a front line
+  sweeping inland across the band, and a small target ring; red-grey when unaffordable. No plan (inland or open-sea spot):
+  `invalid: true`, the crossed red-grey ring. All of it goes into the existing ribbon and glow meshes (node materials with
+  `mrtNode = overlayMRT()`), so no draw calls are added.
 - `pulse()` flashes when an action is emitted (`main.ts` calls it in `emit`).
 - **Blocked** raise/lower (`blocked: true`): the column turns red-grey (`POOR`) with lower gains, and the arrows are hidden.
 - **Warning** raise/lower (`warn: true`, [#115](https://github.com/RandoRos/godgame-ai/issues/115)): the edit is allowed but would destroy or flood the player's houses. The
@@ -69,8 +77,8 @@ additive materials. It never touches sim state.
   A mode with `exact: true` is the op that will fire, so it is never inverted.
 - **Idle** raise/lower (`idle: true`, drag-to-level on a tile already at the target): a dimmed gold column with no arrows.
 
-[`brushModeOf`](../../src/ui/brushFeedback.ts#L59)`(powerSource, blocked = false, level = null, warn = false)` maps the power bar state to a
-[`BrushMode`](../../src/ui/brushFeedback.ts#L22) (`none`, `raise`/`lower` with `blocked`/`exact`/`idle`/`warn`, or `power`). With `level`
+[`brushModeOf`](../../src/ui/brushFeedback.ts#L64)`(powerSource, blocked = false, level = null, warn = false)` maps the power bar state to a
+[`BrushMode`](../../src/ui/brushFeedback.ts#L24) (`none`, `raise`/`lower` with `blocked`/`exact`/`idle`/`warn`, or `power`). With `level`
 from `input.levelOp()`, a `'raise'`/`'lower'` is shown as that exact op and `'level'` as the idle column. Each frame `main.ts`
 uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked, level, warn)`. `blocked` comes from
 `canEditTile(world, 0, x, z, op)` for the hovered tile, where `op` is the levelling op during a drag-to-level and otherwise the op a

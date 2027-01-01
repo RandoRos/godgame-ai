@@ -11,7 +11,7 @@ an action), so the two always agree on the clicked tile.
 | [`SCULPT_COST`](../../src/sim/actions.ts#L14) | 1 mana per edit | [`PACING.sculptCost`](../../src/sim/pacing.ts#L169) |
 | [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L16) | 2 tiles (Chebyshev, the enemy house's 5×5 yard) | [`PACING.enemyHouseProtectRadius`](../../src/sim/pacing.ts#L171) |
 | [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L18) | 4 tiles (Chebyshev) | [`PACING.territoryRadius`](../../src/sim/pacing.ts#L173) |
-| [`PACING.startMana`](../../src/sim/pacing.ts#L167) | 5 mana per tribe | Read as [`START_MANA`](../../src/sim/world.ts#L15) by `createWorld`, so the player can sculpt at once. |
+| [`PACING.startMana`](../../src/sim/pacing.ts#L167) | 5 mana per tribe | Read as [`START_MANA`](../../src/sim/world.ts#L16) by `createWorld`, so the player can sculpt at once. |
 
 ## `isEnemyTerritory(world, tribe, tx, tz)`
 
@@ -72,7 +72,7 @@ One edit costs 1 mana however many neighbouring corners the step rule moves alon
 - **Both tribes.** Every queued edit goes through `canEditTile`, including the rival's.
 - **Rival AI.** `flattenStep` skips its turn below `SCULPT_COST` mana, drops candidate edits on enemy territory, and queues
   at most `floor(mana / SCULPT_COST)` edits ([rival AI](ai.md#one-step)).
-- **Powers** are not affected: Swamp, Earthquake and Flood ignore territory and pay only their own `POWER_COST`.
+- **Powers** are not affected: Swamp, Earthquake and Tsunami ignore territory and pay only their own `POWER_COST`.
 
 ## UI
 

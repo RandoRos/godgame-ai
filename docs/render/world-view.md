@@ -68,7 +68,7 @@ With `events` (the game path), it sets dirty flags from the event kinds:
 
 | Event | Marks |
 |---|---|
-| `tileEdited`, `powerCast` (earthquake, flood) | terrain |
+| `tileEdited`, `powerCast` (earthquake) | terrain |
 | `houseBuilt/Upgraded/Downgraded/Destroyed`, `houseIgnited`, `houseBurning`, `ruinCleared` | houses (burning houses and ruins are drawn by the entity layer from `world.fires`) |
 | `swampCreated`, `swampConsumed` | swamps |
 | `bannerPlaced` (+ bounce), `bannerCleared`, `stanceChanged` | banners |

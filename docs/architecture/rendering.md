@@ -25,7 +25,7 @@ This page is the summary. Each module has its own page under [`docs/render/`](..
 ## Frame structure
 
 `WorldView.update(world, events)` runs once per frame. With the drained sim events it rebuilds only what changed:
-terrain rows after `tileEdited` or an earthquake/flood, house and prop layout after house events, the swamp mesh after swamp
+terrain rows after `tileEdited` or an earthquake, house and prop layout after house events, the swamp mesh after swamp
 events, banners after banner/stance events. Vegetation and the ground splat also watch `ecology.hydroVersion` and `ecoVersion`
 (the sim bumps `ecoVersion` at most every 6 s for slow ecology, see [ecology](../sim/ecology.md#publishing-cadence)); vegetation
 re-scatters only dirty 16×16-tile chunks within ~1 ms per frame. Rivers rebuild on `hydroVersion` or when roads/houses near

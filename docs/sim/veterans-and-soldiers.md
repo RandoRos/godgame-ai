@@ -59,7 +59,7 @@ the tooltip says.
 
 ## Inspecting it
 
-[`houseUpgradeInfo`](../../src/sim/people.ts#L419) returns `veteranBonus`, `maxVeteranBonus` and `nextVeteranTicks`
+[`houseUpgradeInfo`](../../src/sim/people.ts#L435) returns `veteranBonus`, `maxVeteranBonus` and `nextVeteranTicks`
 (ticks until the next +1, or `null` at the cap). The tooltip shows "Training +b/max Str · +1 in m:ss" or
 "Veteran +b Str (Max)".
 

@@ -4,14 +4,14 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 
 | Folder | Owns | Imports | Key entry points |
 |---|---|---|---|
-| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L32), [`tickWorld`](../../src/sim/world.ts#L93), [`queueAction`](../../src/sim/actions.ts#L102), [`drainEvents`](../../src/sim/events.ts#L19) |
+| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L33), [`tickWorld`](../../src/sim/world.ts#L94), [`queueAction`](../../src/sim/actions.ts#L102), [`drainEvents`](../../src/sim/events.ts#L19) |
 | `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L111), [`RenderSettings`](../../src/render/settings.ts#L7) |
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L60), [`attachInput`](../../src/ui/brush.ts#L311) |
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L18), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L19) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
 
-The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L217),
-[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L84), [`SimEvent`](../../src/sim/types.ts#L162).
+The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L271),
+[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L132), [`SimEvent`](../../src/sim/types.ts#L210).
 AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
 
 ## Boot sequence
@@ -47,7 +47,7 @@ them in reverse and clears `#app`; `boot()` checks `disposed` after every `await
    to an accumulator and returns how many whole ticks of `TICK_MS` (100 ms) are due. At most
    `MAX_STEPS_PER_FRAME` (8) run; any extra backlog is dropped, so at high speed the game slows
    down instead of stalling a frame. While paused the accumulator is cleared.
-3. [`tickWorld`](../../src/sim/world.ts#L93)`(world, rng)` runs that many times. It drains the action queue, steps people,
+3. [`tickWorld`](../../src/sim/world.ts#L94)`(world, rng)` runs that many times. It drains the action queue, steps people,
    ecology, mana, the win check and the AI (see [world and tick](../sim/world-and-tick.md)).
 4. [`drainEvents`](../../src/sim/events.ts#L19)`(world)` takes every event emitted during those ticks (and by any direct sim call).
 5. The events go to the alert feed (`alerts.pushEvents`), then the debug panel gets fresh stats.
@@ -108,7 +108,7 @@ Caveats visible in the code:
 - The debug panel's single-step button calls `tickWorld(world, rng)` directly from `main.ts`
   (`onStep`). That is still a normal tick, so replay is unaffected.
 - Some sim bookkeeping lives outside `WorldState`, in `WeakMap`s: the id counter ([`allocId`](../../src/sim/people.ts#L233)), the
-  [spatial index](../sim/spatial-index.md) cache, the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L52): provocation, waves,
+  [spatial index](../sim/spatial-index.md) cache, the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L53): provocation, waves,
   recall window), bridge construction progress and the pathfinding flow fields
   ([bridges](../sim/bridges-and-pathfinding.md)). A cloned world loses the AI memory and bridge progress. The win/loss gate `bothTribesActive` is a `WorldState` field, so cloned worlds keep it.
 - `WorldEcology.ecoPending` is render bookkeeping inside the state: it only decides when `ecoVersion` is bumped and never
