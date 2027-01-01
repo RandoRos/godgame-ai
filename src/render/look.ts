@@ -17,17 +17,107 @@ export interface LookSettings {
   seaWaterColor: string;
   /** River & lake water body colour (`freshwater.ts` shallow/mid/deep ramp), hex `#rrggbb`. */
   riverWaterColor: string;
+  /** Peak sun intensity (`envLight.ts`), scaled down towards the horizon. */
+  sunIntensity: number;
+  /** Sun colour near the horizon, at mid elevation and near noon (`envLight.ts`), hex `#rrggbb`. */
+  sunColorLow: string;
+  sunColorMid: string;
+  sunColorHigh: string;
+  /** PCF shadow filter radius at High (2048px cascades); lower tiers scale it by 0.75 / 0.5. */
+  shadowSoftness: number;
+  /** Hemisphere bounce light sky and ground colours (`envLight.ts`), hex `#rrggbb`. */
+  hemiSkyColor: string;
+  hemiGroundColor: string;
+  /** Hemisphere intensity = `hemiBase + hemiRange * smoothstep(0, 0.6, sunElevationSine)`. */
+  hemiBase: number;
+  hemiRange: number;
+  /** Physical sky radiance gain before horizon compression (`envSky.ts`); also feeds the IBL bake. */
+  skyGain: number;
+  /** Analytic horizon / zenith colours at day and at dusk (`envSky.ts`: fog, water, clouds, IBL ground), hex. */
+  skyHorizonDay: string;
+  skyHorizonDusk: string;
+  skyZenithDay: string;
+  skyZenithDusk: string;
+  /** Brightness-neutral hue tint on the fog colour, which otherwise follows the sky horizon; hex. */
+  fogTint: string;
 }
 
 export type LookKey = keyof LookSettings;
+/** Look keys holding `#rrggbb` colours. */
+export type LookColorKey = { [K in LookKey]: LookSettings[K] extends string ? K : never }[LookKey];
+/** Look keys holding plain numbers. */
+export type LookNumberKey = { [K in LookKey]: LookSettings[K] extends number ? K : never }[LookKey];
 
-/** Defaults matching the shipped shader baselines (within 8-bit hex precision). */
+export interface LookRange {
+  min: number;
+  max: number;
+  step: number;
+}
+
+/** Slider ranges for numeric Look keys; stored and pasted values are clamped to these. */
+export const LOOK_RANGES: Readonly<Record<LookNumberKey, LookRange>> = {
+  sunIntensity: { min: 0.5, max: 8, step: 0.05 },
+  shadowSoftness: { min: 0, max: 6, step: 0.1 },
+  hemiBase: { min: 0, max: 0.6, step: 0.01 },
+  hemiRange: { min: 0, max: 0.6, step: 0.01 },
+  skyGain: { min: 0.05, max: 0.6, step: 0.01 },
+};
+
+export function isLookNumberKey(key: string): key is LookNumberKey {
+  return Object.prototype.hasOwnProperty.call(LOOK_RANGES, key);
+}
+
+/** Clamp a finite number into the key's range; anything else returns `null`. */
+export function clampLookNumber(key: LookNumberKey, v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  const r = LOOK_RANGES[key];
+  return Math.min(r.max, Math.max(r.min, v));
+}
+
+/**
+ * Normalise one Look value: colours become lowercase `#rrggbb`, numbers are clamped to `LOOK_RANGES`.
+ * Invalid input returns `fallback`.
+ */
+export function normalizeLookValue<K extends LookKey>(key: K, v: unknown, fallback: LookSettings[K]): LookSettings[K] {
+  if (isLookNumberKey(key)) {
+    const n = clampLookNumber(key, v);
+    return (n ?? fallback) as LookSettings[K];
+  }
+  return normalizeHex(v, fallback as string) as LookSettings[K];
+}
+
+/**
+ * PCF filter radius for a cascade map size. `softness` is the High-tier (2048px cascade) radius; the
+ * 1024px and 512px cascades scale it by 0.75 and 0.5, which reproduces the old fixed 2.0 / 1.5 / 1.0.
+ */
+export function shadowRadiusFor(cascadeSize: number, softness: number): number {
+  const k = cascadeSize >= 2048 ? 1 : cascadeSize >= 1024 ? 0.75 : 0.5;
+  return softness * k;
+}
+
+/** Defaults matching the shipped shader and light baselines (colours within 8-bit hex precision). */
 export const DEFAULT_LOOK: LookSettings = {
   shadowTintColor: '#dce7ff',
   highlightTintColor: '#fff1d9',
   godRayColor: '#ffdb9e',
   seaWaterColor: '#14ada8',
   riverWaterColor: '#0d8070',
+  // Sun, ambient, sky and fog (#84): the values `envLight.ts` / `envSky.ts` shipped as constants.
+  sunIntensity: 3.5,
+  sunColorLow: '#ff9a52',
+  sunColorMid: '#ffd3a0',
+  sunColorHigh: '#fff1d6',
+  shadowSoftness: 2.0,
+  hemiSkyColor: '#88b2e0',
+  hemiGroundColor: '#6b5a3a',
+  hemiBase: 0.12,
+  hemiRange: 0.13,
+  skyGain: 0.22,
+  skyHorizonDay: '#9ec4e6',
+  skyHorizonDusk: '#c98862',
+  skyZenithDay: '#1d5ca8',
+  skyZenithDusk: '#203864',
+  fogTint: '#ffffff',
 };
 
 export interface SeaWaterPalette {

@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LOOK, godRayColorFromHex, hexToRgb, highlightTintFromHex, isValidHex, normalizeHex,
   riverWaterPalette, seaWaterPalette, shadowTintFromHex, tintFromHex, type LookSettings,
+  LOOK_RANGES, normalizeLookValue, shadowRadiusFor,
 } from '../src/render/look';
 import {
-  LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, diffLook, formatLookPasteStatus,
+  LOOK_REBAKE_INTERVAL, REBAKE_ANGLE, REBAKE_MIN_INTERVAL, shouldRebake,
+} from '../src/render/envRebake';
+import {
+  LOOK_GROUPS, LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, formatLookNumber, diffLook, formatLookPasteStatus,
   isLookEnabled, parseLookJson, parseStoredLook, sanitizeLookPatch, serializeLook,
 } from '../src/ui/lookPanelLogic';
 
@@ -123,10 +127,13 @@ describe('render/look colour helpers (#83)', () => {
 });
 
 describe('lookPanelLogic (#83)', () => {
-  it('has one color spec for every DEFAULT_LOOK key and a dedicated localStorage key', () => {
+  it('has one spec for every DEFAULT_LOOK key and a dedicated localStorage key', () => {
     expect(LOOK_STORAGE_KEY).toBe('gg.lookSettings');
     expect(LOOK_SPECS.map((s) => s.key).sort()).toEqual(Object.keys(DEFAULT_LOOK).sort());
-    for (const s of LOOK_SPECS) expect(s.kind).toBe('color');
+    for (const s of LOOK_SPECS) {
+      expect(s.kind).toBe(typeof DEFAULT_LOOK[s.key] === 'number' ? 'range' : 'color');
+      expect(LOOK_GROUPS).toContain(s.group);
+    }
   });
 
   it('gates visibility by dev mode or ?look URL flag', () => {
@@ -175,7 +182,7 @@ describe('lookPanelLogic (#83)', () => {
     expect(parseLookJson('', DEFAULT_LOOK)).toEqual({ ok: false, error: 'Clipboard is empty' });
     expect(parseLookJson('{bad', DEFAULT_LOOK)).toEqual({ ok: false, error: 'Invalid JSON' });
     expect(parseLookJson('[1,2]', DEFAULT_LOOK)).toEqual({ ok: false, error: 'Expected a JSON object' });
-    expect(parseLookJson('{"foo":"#112233"}', DEFAULT_LOOK)).toEqual({ ok: false, error: 'No valid Look colours found' });
+    expect(parseLookJson('{"foo":"#112233"}', DEFAULT_LOOK)).toEqual({ ok: false, error: 'No valid Look values found' });
   });
 
   it('drives restore, paste -> diff -> onChange, debounced storage, reset, and flush-on-dispose', () => {
@@ -254,5 +261,129 @@ describe('lookPanelLogic (#83)', () => {
     expect(writes).toHaveLength(2);
     expect(parseStoredLook(stored)).toEqual(DEFAULT_LOOK);
     expect(pending.size).toBe(0);
+  });
+});
+
+describe('sun, ambient, sky and fog Look values (#84)', () => {
+  it('defaults equal the constants envLight.ts / envSky.ts shipped before #84', () => {
+    // Literal values from main ccfdf80, asserted independently of any code path.
+    expect(DEFAULT_LOOK.sunIntensity).toBe(3.5);
+    expect(DEFAULT_LOOK.sunColorLow).toBe('#ff9a52');
+    expect(DEFAULT_LOOK.sunColorMid).toBe('#ffd3a0');
+    expect(DEFAULT_LOOK.sunColorHigh).toBe('#fff1d6');
+    expect(DEFAULT_LOOK.shadowSoftness).toBe(2.0);
+    expect(DEFAULT_LOOK.hemiSkyColor).toBe('#88b2e0');
+    expect(DEFAULT_LOOK.hemiGroundColor).toBe('#6b5a3a');
+    expect(DEFAULT_LOOK.hemiBase).toBe(0.12);
+    expect(DEFAULT_LOOK.hemiRange).toBe(0.13);
+    expect(DEFAULT_LOOK.skyGain).toBe(0.22);
+    expect(DEFAULT_LOOK.skyHorizonDay).toBe('#9ec4e6');
+    expect(DEFAULT_LOOK.skyHorizonDusk).toBe('#c98862');
+    expect(DEFAULT_LOOK.skyZenithDay).toBe('#1d5ca8');
+    expect(DEFAULT_LOOK.skyZenithDusk).toBe('#203864');
+    // Fog followed the horizon colour untinted.
+    expect(DEFAULT_LOOK.fogTint).toBe('#ffffff');
+    expect(tintFromHex(DEFAULT_LOOK.fogTint)).toEqual([1, 1, 1]);
+  });
+
+  it('reproduces the old per-tier shadow radius 2.0 / 1.5 / 1.0 and scales continuously', () => {
+    expect(shadowRadiusFor(2048, DEFAULT_LOOK.shadowSoftness)).toBe(2.0);
+    expect(shadowRadiusFor(1024, DEFAULT_LOOK.shadowSoftness)).toBe(1.5);
+    expect(shadowRadiusFor(512, DEFAULT_LOOK.shadowSoftness)).toBe(1.0);
+    expect(shadowRadiusFor(2048, 3)).toBe(3);
+    expect(shadowRadiusFor(2048, 0)).toBe(0);
+  });
+
+  it('keeps every numeric default inside its range and on its step grid', () => {
+    for (const s of LOOK_SPECS) {
+      if (s.kind !== 'range') continue;
+      const v = DEFAULT_LOOK[s.key];
+      expect(LOOK_RANGES[s.key]).toEqual({ min: s.min, max: s.max, step: s.step });
+      expect(s.min).toBeLessThan(s.max);
+      expect(v).toBeGreaterThanOrEqual(s.min);
+      expect(v).toBeLessThanOrEqual(s.max);
+      const steps = (v - s.min) / s.step;
+      expect(Math.abs(steps - Math.round(steps))).toBeLessThan(1e-6);
+      expect(Number(formatLookNumber(s, v))).toBeCloseTo(v, 10);
+    }
+  });
+
+  it('sanitises numbers by type and range, and colours by hex', () => {
+    expect(sanitizeLookPatch({
+      sunIntensity: 99, hemiBase: -1, skyGain: 0.3, shadowSoftness: '2', hemiRange: Number.NaN,
+      sunColorLow: '#FFAA00', fogTint: 12, skyZenithDay: 'blue',
+    })).toEqual({ sunIntensity: 8, hemiBase: 0, skyGain: 0.3, sunColorLow: '#ffaa00' });
+    expect(normalizeLookValue('sunIntensity', 'x', 3.5)).toBe(3.5);
+    expect(normalizeLookValue('sunIntensity', 0.1, 3.5)).toBe(0.5);
+    expect(normalizeLookValue('fogTint', '#ABCDEF', '#ffffff')).toBe('#abcdef');
+    expect(normalizeLookValue('fogTint', 7, '#ffffff')).toBe('#ffffff');
+  });
+
+  it('loads an old #83 stored look (colours only) with the new keys at their defaults', () => {
+    const old = JSON.stringify({
+      shadowTintColor: '#dce7ff', highlightTintColor: '#fff1d9', godRayColor: '#ffdb9e',
+      seaWaterColor: '#1188aa', riverWaterColor: '#0d8070',
+    });
+    expect(parseStoredLook(old, DEFAULT_LOOK)).toEqual({ ...DEFAULT_LOOK, seaWaterColor: '#1188aa' });
+  });
+
+  it('round-trips numeric values through copy/paste and storage', () => {
+    const tuned: LookSettings = { ...DEFAULT_LOOK, sunIntensity: 3.9, hemiBase: 0.08, skyHorizonDusk: '#d09060' };
+    expect(parseStoredLook(serializeLook(tuned), DEFAULT_LOOK)).toEqual(tuned);
+    const res = parseLookJson(JSON.stringify({ sunIntensity: 4.2, hemiRange: 0.05, fogTint: 'nope' }), DEFAULT_LOOK);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.values).toEqual({ ...DEFAULT_LOOK, sunIntensity: 4.2, hemiRange: 0.05 });
+      expect(res.appliedKeys.sort()).toEqual(['hemiRange', 'sunIntensity']);
+      expect(res.ignoredKeys).toEqual(['fogTint']);
+    }
+    expect(parseLookJson('{"sunIntensity":"4"}', DEFAULT_LOOK)).toEqual({ ok: false, error: 'No valid Look values found' });
+  });
+
+  it('controller emits numeric diffs and reset restores numeric defaults', () => {
+    const patches: Array<Partial<LookSettings>> = [];
+    const ctrl = createLookController({
+      initial: DEFAULT_LOOK, readStore: () => null, writeStore: () => {}, onChange: (p) => patches.push(p),
+      timer: { set: () => 0, clear: () => {} },
+    });
+    ctrl.commit({ skyGain: 0.3 });
+    ctrl.commit({ skyGain: 0.3 });
+    ctrl.commit({ sunIntensity: 100 });
+    expect(patches).toEqual([{ skyGain: 0.3 }, { sunIntensity: 8 }]);
+    expect(ctrl.reset()).toEqual({ skyGain: DEFAULT_LOOK.skyGain, sunIntensity: DEFAULT_LOOK.sunIntensity });
+  });
+});
+
+describe('env re-bake throttle (#84)', () => {
+  const base = { first: false, bakedAt: 10, sunAngle: 0, lookDirty: false };
+
+  it('keeps the pre-#84 sun rule: first bake, then angle > 2 degrees and > 0.5 s', () => {
+    expect(REBAKE_ANGLE).toBeCloseTo(Math.PI / 90, 12);
+    expect(REBAKE_MIN_INTERVAL).toBe(0.5);
+    expect(shouldRebake({ ...base, first: true }, 10)).toBe(true);
+    expect(shouldRebake(base, 20)).toBe(false);
+    expect(shouldRebake({ ...base, sunAngle: REBAKE_ANGLE * 2 }, 10.4)).toBe(false);
+    expect(shouldRebake({ ...base, sunAngle: REBAKE_ANGLE * 2 }, 10.6)).toBe(true);
+    expect(shouldRebake({ ...base, sunAngle: REBAKE_ANGLE * 0.5 }, 30)).toBe(false);
+  });
+
+  it('coalesces a slider drag into at most one bake per LOOK_REBAKE_INTERVAL, with a trailing bake', () => {
+    // Simulate a 2 s drag at 60 fps with the slider moving every frame, then release.
+    const s = { first: false, bakedAt: 0, sunAngle: 0, lookDirty: false };
+    const bakes: number[] = [];
+    for (let f = 0; f <= 180; f++) {
+      const t = 5 + f / 60;
+      if (t <= 7) s.lookDirty = true; // setLook() called this frame
+      if (shouldRebake(s, t)) {
+        bakes.push(t);
+        s.bakedAt = t;
+        s.lookDirty = false;
+      }
+    }
+    for (let i = 1; i < bakes.length; i++) expect(bakes[i]! - bakes[i - 1]!).toBeGreaterThanOrEqual(LOOK_REBAKE_INTERVAL - 1e-9);
+    expect(bakes.length).toBeLessThanOrEqual(Math.ceil(2 / LOOK_REBAKE_INTERVAL) + 2);
+    // The last change (t = 7) is baked afterwards.
+    expect(bakes[bakes.length - 1]!).toBeGreaterThanOrEqual(7);
+    expect(s.lookDirty).toBe(false);
   });
 });
