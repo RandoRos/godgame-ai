@@ -7,15 +7,15 @@ import {
 } from 'three/tsl';
 import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
 import type { PowerId } from '../sim/types';
-import type { PickResult } from './picking';
+import type { PickResult, Tile } from './picking';
 import type { PowerSource } from './brush';
 import { overlayMRT } from '../render/sceneNormals';
 
 /** What the cursor feedback shows. */
 export type BrushMode =
   | { kind: 'none' }
-  | { kind: 'raise'; blocked?: boolean }
-  | { kind: 'lower'; blocked?: boolean }
+  | { kind: 'raise'; blocked?: boolean; warn?: boolean }
+  | { kind: 'lower'; blocked?: boolean; warn?: boolean }
   | { kind: 'power'; power: PowerId; affordable?: boolean };
 
 export interface BrushFeedbackOptions {
@@ -33,6 +33,10 @@ export interface BrushFeedback {
   /** Cursor target, or null to hide. Pass the same PickResult the input layer uses. */
   setPick(pick: PickResult | null): void;
   setMode(mode: BrushMode): void;
+  /** Player houses the current edit would destroy or flood (#115): amber markers while the mode has `warn`. */
+  setWarnTiles(tiles: readonly Tile[] | null): void;
+  /** True while Shift/Ctrl is held, i.e. the preview (and the click) use the opposite raise/lower tool. */
+  inverted(): boolean;
   /** Brief flash, e.g. when an action is emitted. */
   pulse(): void;
   /** Animate and re-drape on the current terrain. Call once per frame with seconds. */
@@ -40,13 +44,13 @@ export interface BrushFeedback {
   dispose(): void;
 }
 
-/** Brush mode for the current power-bar state. */
-export function brushModeOf(src: PowerSource | null, blocked = false): BrushMode {
+/** Brush mode for the current power-bar state. `warn`: the edit would cost the player houses (#115). */
+export function brushModeOf(src: PowerSource | null, blocked = false, warn = false): BrushMode {
   const p = src?.selected() ?? null;
   if (p) return { kind: 'power', power: p, affordable: src?.affordable?.(p) ?? true };
   const t = src?.terrainMode?.() ?? null;
   if (!t) return { kind: 'none' };
-  return { kind: t, blocked };
+  return warn && !blocked ? { kind: t, blocked, warn: true } : { kind: t, blocked };
 }
 
 // Saturated on purpose: the post pipeline's AgX tone mapping pulls bright additive light toward white.
@@ -59,6 +63,13 @@ const POWER_COLOR: Record<PowerId, THREE.Color> = {
 const POOR = new THREE.Color(0.75, 0.16, 0.12);
 
 const LOWER = new THREE.Color(1.0, 0.36, 0.04);
+/** House-loss warning (#115): yellow amber, between the gold/orange tools and the red `blocked` state, and throbbing. */
+const WARN = new THREE.Color(1.0, 0.74, 0.0);
+/** At most this many house markers are drawn (they share the brush meshes, so no extra draw calls). */
+const MAX_WARN_MARKERS = 32;
+/** Marker: outline grown past the tile so it shows around the house, and corner posts this tall. */
+const WARN_PAD = 0.1;
+const WARN_POST_H = 0.9;
 /** Deeper gold for the raise column so its beams survive tone mapping as gold, not cream. */
 const COLUMN = new THREE.Color(1.0, 0.5, 0.04);
 const LIFT = 0.05;
@@ -257,6 +268,7 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   });
 
   let pick: PickResult | null = null;
+  let warnTiles: Tile[] = [];
   let mode: BrushMode = { kind: 'raise' };
   let shift = false;
   let time = 0;
@@ -362,9 +374,29 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     cb.quad(prev, prev + 1, first, first + 1);
   }
 
+  /** Amber outline, corner posts and halo around each warned house tile, in the brush's own meshes. */
+  function addWarnMarkers(): void {
+    const count = Math.min(warnTiles.length, MAX_WARN_MARKERS);
+    for (let k = 0; k < count; k++) {
+      const { x, z } = warnTiles[k]!;
+      const x0 = x - WARN_PAD, z0 = z - WARN_PAD, x1 = x + 1 + WARN_PAD, z1 = z + 1 + WARN_PAD;
+      addRibbon([
+        ...line(x0, z0, x1, z0).slice(0, -1), ...line(x1, z0, x1, z1).slice(0, -1),
+        ...line(x1, z1, x0, z1).slice(0, -1), ...line(x0, z1, x0, z0).slice(0, -1),
+      ], 0.1, true);
+      for (const [cx, cz] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]] as const) {
+        const y = gy(cx, cz) + LIFT;
+        mid[0]!.set(cx, y, cz);
+        mid[1]!.set(cx, y + WARN_POST_H, cz);
+        addBeam(mid[0]!, mid[1]!, 0.07, 0.8);
+      }
+      addGlow(x0 - 0.3, z0 - 0.3, x1 + 0.3, z1 + 0.3, 0, LIFT * 0.4);
+    }
+  }
+
   function effective(): BrushMode {
     if (mode.kind === 'power' || mode.kind === 'none' || !shift) return mode;
-    return { kind: mode.kind === 'raise' ? 'lower' : 'raise', blocked: mode.blocked };
+    return { kind: mode.kind === 'raise' ? 'lower' : 'raise', blocked: mode.blocked, warn: mode.warn };
   }
 
   function rebuild(): void {
@@ -439,16 +471,20 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       addGlow(x0, z0, x1, z1, 1, LIFT * 0.8);
       addGlow(x0 - 0.6, z0 - 0.6, x1 + 0.6, z1 + 0.6, 0, LIFT * 0.4);
       const blocked = m.blocked === true;
-      const col = blocked ? POOR : lower ? LOWER : COLUMN;
+      const warn = !blocked && m.warn === true;
+      if (warn) addWarnMarkers();
+      const col = blocked ? POOR : warn ? WARN : lower ? LOWER : COLUMN;
       ribbonB.uniforms.uColor.value.copy(col);
       curtainB.uniforms.uColor.value.copy(col).multiplyScalar(blocked ? 0.45 : 0.7);
       glowB.uniforms.uColor.value.copy(col).multiplyScalar(blocked ? 0.6 : 0.85);
       glowB.uniforms.uSquare!.value = 1;
       curtainB.uniforms.uDir!.value = lower ? -1 : 1;
       // Below 1 so the beam cores stay gold instead of clipping to white under AgX.
-      ribbonB.uniforms.uGain.value = (blocked ? 0.65 : 0.8) * pulse;
-      glowB.uniforms.uGain.value = (blocked ? 0.8 : 1.3) * pulse;
-      curtainB.uniforms.uGain.value = (blocked ? 0.55 : 1) * pulse;
+      // The warning throbs (~1.4 Hz) so it reads as a caution even where amber sits close to the gold tools.
+      const throb = warn ? 0.8 + 0.3 * Math.sin(time * 9) : 1;
+      ribbonB.uniforms.uGain.value = (blocked ? 0.65 : 0.8) * pulse * throb;
+      glowB.uniforms.uGain.value = (blocked ? 0.8 : 1.3) * pulse * throb;
+      curtainB.uniforms.uGain.value = (blocked ? 0.55 : 1) * pulse * throb;
       curtain.visible = true;
       // Arrows rise through the column (raise) or sink into the tile (lower); hidden when blocked.
       const cx = x0 + 0.5;
@@ -495,6 +531,10 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     setMode(m) {
       mode = m;
     },
+    setWarnTiles(tiles) {
+      warnTiles = tiles ? tiles.slice(0, MAX_WARN_MARKERS) : [];
+    },
+    inverted: () => shift,
     pulse() {
       flash = 1;
     },
