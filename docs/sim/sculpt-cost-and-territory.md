@@ -85,6 +85,22 @@ the hovered tile every frame while Raise or Lower is armed:
 - [Inspect tooltip](../ui/inspect-tooltip.md): "Enemy territory — cannot sculpt" or "Not enough mana (needs 1)".
 - [Power bar](../ui/power-bar.md): Raise and Lower show a mana-cost pill and turn grey (`gg-poor`) below `SCULPT_COST` mana.
 
+### House-loss warning ([#115](https://github.com/RandoRos/godgame-ai/issues/115))
+
+When the edit is allowed, `main.ts` also asks what it would cost the player. The edit is never blocked: as in the original game you may
+lower land under a house to knock it down or shift a village, so the click always applies, including hold-repeat and drag.
+
+- [`editDestroysHouses`](../../src/sim/editRisk.ts#L19)`(world, tribe, x, z, op, out?)`: ids of the tribe's houses that
+  `removeInvalidHouses` would destroy because the edit's footprint (`tileEditFootprint`, including step-rule propagation) leaves
+  their tile tilted or at/below water. A house whose corners all move together and stay above water survives (raising its own
+  flat tile). Cheap; evaluated every frame.
+- [`editFloodsHouses`](../../src/sim/editRisk.ts#L54)`(world, tribe, x, z, op, out?)`: ids of the tribe's dry houses a river or
+  lake would be rerouted onto, from a full [`wouldFloodTiles`](hydrology.md#exports) trial pass. Expensive: the UI caches it per
+  tile, op, `ecology.hydroVersion` and the tribe's house set ([`createEditWarningCache`](../../src/ui/editWarningLogic.ts#L69)).
+- Neither helper checks `canEditTile` or mutates the world. A blocked edit shows the blocked state, not a house warning.
+- The brush turns amber (`WARN`) and marks each house at risk, and the [inspect tooltip](../ui/inspect-tooltip.md) shows e.g.
+  "Lowering here destroys 1 house (3 people leave)" or "Raising here may flood 2 houses (5 people leave)".
+
 ## What to change
 
 | Goal | Where |

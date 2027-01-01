@@ -66,7 +66,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
 ## How it connects
 
 `main.ts` calls `tickWorld` from the frame loop after [`advanceClock`](../../src/ui/debugPanelLogic.ts#L87) decides how many ticks are due.
-[`TICK_MS`](../../src/main.ts#L17) = 100 lives in `main.ts`, so 10 ticks = 1 s at 1× speed.
+[`TICK_MS`](../../src/main.ts#L18) = 100 lives in `main.ts`, so 10 ticks = 1 s at 1× speed.
 
 ## What to change
 

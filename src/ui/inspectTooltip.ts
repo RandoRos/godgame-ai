@@ -10,6 +10,8 @@ export interface InspectTooltip {
   setHover(tile: Tile | null, screen?: ScreenPos | null): void;
   /** Set a sculpt block warning (enemy territory / out of mana) when Raise/Lower is active, or null in cursor mode. */
   setBlockReason(reason: EditBlockReason | null): void;
+  /** Set an amber house-loss warning for the Raise/Lower edit under the cursor (#115), or null. A block reason wins. */
+  setEditWarning(text: string | null): void;
   /** Refresh displayed values from `world`. Call once per frame so upgrade timers count down live. */
   update(world: WorldState, inspectEnabled: boolean): void;
   dispose(): void;
@@ -26,6 +28,9 @@ const CSS = `
 .gg-insp.on{opacity:1}
 .gg-insp.gg-insp-warn{min-width:0;padding:calc(6 * var(--u)) calc(10 * var(--u));border-color:#d44b3c;
   background:linear-gradient(180deg,rgba(56,18,16,.95),rgba(28,8,8,.96));color:#ffd6cf;font-weight:600}
+.gg-insp.gg-insp-caution{min-width:0;max-width:calc(300 * var(--u));padding:calc(6 * var(--u)) calc(10 * var(--u));border-color:#f0a63a;
+  background:linear-gradient(180deg,rgba(58,36,8,.95),rgba(30,18,4,.96));color:#ffe2a8;font-weight:600;
+  box-shadow:0 0 0 calc(1 * var(--u)) #0a0703,0 0 calc(12 * var(--u)) rgba(255,166,40,.35),0 calc(6 * var(--u)) calc(18 * var(--u)) rgba(0,0,0,.65)}
 .gg-insp-hd{display:flex;align-items:center;justify-content:space-between;gap:calc(8 * var(--u));margin-bottom:calc(5 * var(--u))}
 .gg-insp-title{font-size:calc(13 * var(--u));font-weight:700;color:#fff6dc;display:flex;align-items:center;gap:calc(6 * var(--u))}
 .gg-insp-dot{width:calc(8 * var(--u));height:calc(8 * var(--u));border-radius:50%;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.7)}
@@ -104,8 +109,21 @@ export function createInspectTooltip(container: HTMLElement): InspectTooltip {
   let tile: Tile | null = null;
   let screen: ScreenPos | null = null;
   let blockReason: EditBlockReason | null = null;
+  let editWarning: string | null = null;
   let lastHtml = '';
-  let lastWarn = false;
+  /** Which compact style the element shows: a red block warning, an amber house warning, or neither (inspector). */
+  let lastWarn: 'block' | 'caution' | false = false;
+  const showCompact = (kind: 'block' | 'caution', text: string): void => {
+    if (text !== lastHtml || lastWarn !== kind) {
+      el.classList.toggle('gg-insp-warn', kind === 'block');
+      el.classList.toggle('gg-insp-caution', kind === 'caution');
+      el.textContent = text;
+      lastHtml = text;
+      lastWarn = kind;
+    }
+    el.classList.add('on');
+    position();
+  };
 
   const hide = (): void => {
     el.classList.remove('on');
@@ -136,6 +154,9 @@ export function createInspectTooltip(container: HTMLElement): InspectTooltip {
     setBlockReason(r) {
       blockReason = r;
     },
+    setEditWarning(text) {
+      editWarning = text;
+    },
     update(world, inspectEnabled) {
       if (!tile || !screen) {
         hide();
@@ -143,17 +164,11 @@ export function createInspectTooltip(container: HTMLElement): InspectTooltip {
       }
       if (!inspectEnabled) {
         if (blockReason === 'territory' || blockReason === 'mana') {
-          const html = blockReason === 'territory'
+          showCompact('block', blockReason === 'territory'
             ? 'Enemy territory — cannot sculpt'
-            : `Not enough mana (needs ${SCULPT_COST})`;
-          if (html !== lastHtml || !lastWarn) {
-            el.classList.add('gg-insp-warn');
-            el.innerHTML = html;
-            lastHtml = html;
-            lastWarn = true;
-          }
-          el.classList.add('on');
-          position();
+            : `Not enough mana (needs ${SCULPT_COST})`);
+        } else if (editWarning) {
+          showCompact('caution', editWarning);
         } else {
           hide();
         }
@@ -166,7 +181,7 @@ export function createInspectTooltip(container: HTMLElement): InspectTooltip {
       }
       const html = renderInspectHtml(info);
       if (html !== lastHtml || lastWarn) {
-        el.classList.remove('gg-insp-warn');
+        el.classList.remove('gg-insp-warn', 'gg-insp-caution');
         el.innerHTML = html;
         lastHtml = html;
         lastWarn = false;

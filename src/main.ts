@@ -11,6 +11,7 @@ import {
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel, isLookEnabled,
   createCommandBar, createGameOverOverlay, createAlertFeed,
   createLoadingScreen, nextPaint, createInspectTooltip, createAudio, createFireAudio,
+  createEditWarningCache, effectiveTerrainOp,
   type PowerSource, type PickResult,
 } from './ui';
 
@@ -209,6 +210,7 @@ async function boot(): Promise<void> {
   // Game time starts now: the loop (and so the clock) only runs from the reveal on.
   let last = performance.now();
   const housesByLevel = [0, 0, 0, 0, 0];
+  const editWarnings = createEditWarningCache(); // #115: warn (never block) before an edit costs the player houses
   view.renderer.setAnimationLoop((now: number) => {
     const dt = Math.max(0, Math.min(now - last, 250));
     last = now;
@@ -229,15 +231,19 @@ async function boot(): Promise<void> {
     fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
-    // During a drag-to-level the op that fires can differ from the armed tool ('level' = nothing fires).
+    // The op a click would fire: during a drag-to-level the levelling op (#117, 'level' = nothing fires there),
+    // else the armed tool inverted while Shift/Ctrl is held. Warn (never block) before it costs the player houses (#115).
     const level = tMode !== null ? input.levelOp() : null;
-    const op = level === 'raise' || level === 'lower' ? level : tMode;
+    const op = level === 'raise' || level === 'lower' ? level : effectiveTerrainOp(tMode, brush.inverted());
     const editCheck = op !== null && level !== 'level' && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
-    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level);
+    const warning = op !== null && level !== 'level' && lastPick && editCheck?.ok ? editWarnings.evaluate(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
+    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level, warning !== null);
     brush.setMode(mode);
+    brush.setWarnTiles(warning?.tiles ?? null);
     cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
     brush.update(dt / 1000);
     inspectTip.setBlockReason(editCheck && !editCheck.ok ? editCheck.reason : null);
+    inspectTip.setEditWarning(warning?.text ?? null);
     inspectTip.update(world, order === null && mode.kind === 'none');
     minimap.update(world, camCtl, now);
     powerBar.update(world);

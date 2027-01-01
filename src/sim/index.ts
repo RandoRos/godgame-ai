@@ -4,6 +4,7 @@ export * from './people';
 export * from './fire';
 export * from './world';
 export * from './actions';
+export * from './editRisk';
 export * from './powers';
 export * from './ai';
 export * from './aiState';

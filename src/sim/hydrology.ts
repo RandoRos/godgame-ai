@@ -509,13 +509,17 @@ function routeWater(
  * diffusion, bridge validation or events). Returns true if any currently dry tile index in `protectedTiles`
  * (`tz * size + tx`) would receive freshwater (`flow > 0`).
  * Used by the rival AI to reject terrain edits that reroute rivers onto its own houses at any distance (#86).
+ * When `flooded` is given, it is cleared and filled with every protected tile that would flood (in `protectedTiles`
+ * order, duplicates kept) instead of stopping at the first one; the return value is the same (#115).
  */
 export function wouldFloodTiles(
   world: WorldState,
   verts: readonly number[],
   newHeights: readonly number[],
   protectedTiles: readonly number[],
+  flooded?: number[],
 ): boolean {
+  if (flooded) flooded.length = 0;
   const eco = world.ecology;
   if (!eco || eco.springs.length === 0 || protectedTiles.length === 0) return false;
   const terrain = world.terrain;
@@ -530,9 +534,12 @@ export function wouldFloodTiles(
   routeWater(terrain, ws.trialHeights, eco.springs, ws.trialFlow, ws.trialFlowDir, ws.trialSurface, ws);
   for (let i = 0; i < protectedTiles.length; i++) {
     const ti = protectedTiles[i]!;
-    if (ti >= 0 && ti < tiles && ws.trialFlow[ti]! > 0 && !(eco.flow[ti]! > 0)) return true;
+    if (ti >= 0 && ti < tiles && ws.trialFlow[ti]! > 0 && !(eco.flow[ti]! > 0)) {
+      if (!flooded) return true;
+      flooded.push(ti);
+    }
   }
-  return false;
+  return flooded !== undefined && flooded.length > 0;
 }
 
 /**
