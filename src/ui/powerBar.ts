@@ -135,7 +135,7 @@ const DEFAULT_DESC: Partial<Record<string, string>> = {
   lower: 'Sink the land under the cursor. Hold to keep lowering.',
   swamp: 'Turn nearby flat land into a swamp that drowns enemy walkers.',
   earthquake: 'Shake the ground, tearing flat land apart.',
-  flood: 'The sea rises one level across the whole world.',
+  tsunami: 'Call a great wave from the nearest open sea. Aim at a coast: it sweeps about 8 tiles inland over low land, drowning people and destroying houses. High ground stops it.',
   volcano: 'Raise a mountain of fire.',
   knight: 'Turn a follower into a champion.',
   armageddon: 'The final battle.',

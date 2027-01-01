@@ -504,7 +504,7 @@ export function createWorldView(container: HTMLElement): WorldView {
           terrainDirty = true;
           break;
         case 'powerCast':
-          if (e.power === 'earthquake' || e.power === 'flood') terrainDirty = true;
+          if (e.power === 'earthquake') terrainDirty = true;
           break;
         case 'houseBuilt':
         case 'houseUpgraded':

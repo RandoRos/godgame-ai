@@ -21,6 +21,8 @@ export * from './lookPanelLogic';
 export * from './commandBar';
 export * from './gameOver';
 export * from './alerts';
+export * from './alertsLogic';
+export * from './tsunamiPreview';
 export * from './loadingScreen';
 export * from './inspectLogic';
 export * from './inspectTooltip';

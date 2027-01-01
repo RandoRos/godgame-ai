@@ -6,6 +6,8 @@ import {
   positionWorld,
 } from 'three/tsl';
 import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
+import { PACING } from '../sim/pacing';
+import type { TsunamiPlan } from '../sim/tsunami';
 import type { PowerId } from '../sim/types';
 import type { PickResult, Tile } from './picking';
 import type { LevelOp, PowerSource } from './brush';
@@ -23,14 +25,15 @@ export type BrushMode =
   | { kind: 'none' }
   | ({ kind: 'raise' } & TerrainBrushFlags)
   | ({ kind: 'lower' } & TerrainBrushFlags)
-  | { kind: 'power'; power: PowerId; affordable?: boolean };
+  /** `invalid`: the hovered spot is not a valid target (a Tsunami needs a coast): drawn in the unaffordable style. */
+  | { kind: 'power'; power: PowerId; affordable?: boolean; invalid?: boolean };
 
 export interface BrushFeedbackOptions {
   /** Smooth rendered ground height, e.g. `(x, z) => groundY(terrain, x, z)`. */
   groundY(x: number, z: number): number;
   /** Terrain size in tiles (`terrain.size`). */
   size: number;
-  /** Ring radius per power in world units. Defaults: sim SWAMP_RADIUS / EARTHQUAKE_RADIUS, flood 3. */
+  /** Ring radius per power in world units. Defaults: sim SWAMP_RADIUS / EARTHQUAKE_RADIUS, tsunami 1.2 (target ring). */
   radius?: Partial<Record<PowerId, number>>;
   /** Holding Shift previews the opposite terrain tool (matches attachInput). Default true. */
   trackShift?: boolean;
@@ -42,6 +45,8 @@ export interface BrushFeedback {
   setMode(mode: BrushMode): void;
   /** Player houses the current edit would destroy or flood (#115): amber markers while the mode has `warn`. */
   setWarnTiles(tiles: readonly Tile[] | null): void;
+  /** Tsunami preview (#44): the predicted wave for the hovered tile (`predictTsunami`), shown while Tsunami is armed. */
+  setTsunamiPlan(plan: TsunamiPlan | null): void;
   /** True while Shift/Ctrl is held, i.e. the preview (and the click) use the opposite raise/lower tool. */
   inverted(): boolean;
   /** Brief flash, e.g. when an action is emitted. */
@@ -72,13 +77,15 @@ const GOLD = new THREE.Color(1.0, 0.62, 0.12);
 const POWER_COLOR: Record<PowerId, THREE.Color> = {
   swamp: new THREE.Color(0.35, 1.0, 0.1),
   earthquake: new THREE.Color(1.0, 0.32, 0.04),
-  flood: new THREE.Color(0.08, 0.6, 1.0),
+  tsunami: new THREE.Color(0.05, 0.85, 1.0),
 };
 const POOR = new THREE.Color(0.75, 0.16, 0.12);
 
 const LOWER = new THREE.Color(1.0, 0.36, 0.04);
 /** House-loss warning (#115): yellow amber, between the gold/orange tools and the red `blocked` state, and throbbing. */
 const WARN = new THREE.Color(1.0, 0.74, 0.0);
+/** At most this many Tsunami preview tiles are drawn (a wave reaches ~60-120 tiles). */
+const MAX_TSUNAMI_TILES = 200;
 /** At most this many house markers are drawn (they share the brush meshes, so no extra draw calls). */
 const MAX_WARN_MARKERS = 32;
 /** Marker: outline grown past the tile so it shows around the house, and corner posts this tall. */
@@ -238,11 +245,12 @@ function arrowTexture(): THREE.CanvasTexture {
  * Raise/lower: exactly one tile (the sim edits `pick.tile`). A golden column outline stands on that
  * tile: draped ground outline, glowing pillars and top rim, faint level lines, light curtains on the
  * walls, a soft additive glow on the tile top, and arrows rising (raise) or sinking (lower). Powers: a pulsing ring in the power's
- * colour with the power's radius (red-grey when unaffordable). Never touches sim state.
+ * colour with the power's radius (red-grey when unaffordable or an invalid target, crossed when invalid). Tsunami with a
+ * valid target: the predicted wave (`addTsunamiPreview`). Never touches sim state.
  */
 export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptions): BrushFeedback {
   const radius: Record<PowerId, number> = {
-    swamp: SWAMP_RADIUS, earthquake: EARTHQUAKE_RADIUS, flood: 3, ...opts.radius,
+    swamp: SWAMP_RADIUS, earthquake: EARTHQUAKE_RADIUS, tsunami: 1.2, ...opts.radius,
   };
   const group = new THREE.Group();
   group.name = 'gg-brush-feedback';
@@ -283,6 +291,7 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
 
   let pick: PickResult | null = null;
   let warnTiles: Tile[] = [];
+  let tsunamiPlan: TsunamiPlan | null = null;
   let mode: BrushMode = { kind: 'raise' };
   let shift = false;
   let time = 0;
@@ -408,6 +417,39 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     }
   }
 
+  /**
+   * Tsunami preview (#44): every predicted tile as a square glow, an arrow from the sea through the target along the
+   * wave's direction, a front line sweeping inland across the ~7-tile band, and a small ring at the target. All in the
+   * shared ribbon and glow meshes (no extra draw calls).
+   */
+  function addTsunamiPreview(plan: TsunamiPlan, poor: boolean, pulse: number): void {
+    const count = Math.min(plan.tiles.length, MAX_TSUNAMI_TILES);
+    for (let i = 0; i < count; i++) {
+      const c = plan.tiles[i]!;
+      addGlow(c.x + 0.06, c.z + 0.06, c.x + 0.94, c.z + 0.94, 1, LIFT * 0.8);
+    }
+    const { x, z, dirX, dirZ } = plan;
+    const px = -dirZ, pz = dirX;
+    const ax = x - dirX * 2.6, az = z - dirZ * 2.6;
+    const bx = x + dirX * 2.6, bz = z + dirZ * 2.6;
+    addRibbon(line(ax, az, bx, bz), 0.2, false);
+    for (const s of [1, -1]) {
+      const hx = bx - dirX * 0.9 + px * 0.7 * s, hz = bz - dirZ * 0.9 + pz * 0.7 * s;
+      addRibbon(line(bx, bz, hx, hz), 0.2, false);
+    }
+    addRibbon(circle(x, z, radius.tsunami * 0.5), 0.12, true, 0.9);
+    const hw = PACING.tsunamiHalfWidth;
+    const f = (time * 0.45) % 1;
+    const fx = x + dirX * (f * PACING.tsunamiReach - 2), fz = z + dirZ * (f * PACING.tsunamiReach - 2);
+    addRibbon(line(fx - px * hw, fz - pz * hw, fx + px * hw, fz + pz * hw), 0.24, false, (1 - f) * 0.9);
+    const color = poor ? POOR : POWER_COLOR.tsunami;
+    ribbonB.uniforms.uColor.value.copy(color);
+    glowB.uniforms.uColor.value.copy(color).multiplyScalar(0.6);
+    glowB.uniforms.uSquare!.value = 1;
+    ribbonB.uniforms.uGain.value = (poor ? 0.7 : 1) * pulse;
+    glowB.uniforms.uGain.value = (poor ? 0.5 : 0.9) * pulse;
+  }
+
   function effective(): BrushMode {
     if (mode.kind === 'power' || mode.kind === 'none' || !shift || mode.exact) return mode;
     return { kind: mode.kind === 'raise' ? 'lower' : 'raise', blocked: mode.blocked, idle: mode.idle, warn: mode.warn };
@@ -421,8 +463,12 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     if (!visible || !pick) return;
     const pulse = 1 + flash * 1.2;
 
-    if (m.kind === 'power') {
-      const color = m.affordable === false ? POOR : POWER_COLOR[m.power];
+    if (m.kind === 'power' && m.power === 'tsunami' && tsunamiPlan && m.invalid !== true) {
+      addTsunamiPreview(tsunamiPlan, m.affordable === false, pulse);
+      curtain.visible = false;
+      for (const a of arrows) a.visible = false;
+    } else if (m.kind === 'power') {
+      const color = m.affordable === false || m.invalid === true ? POOR : POWER_COLOR[m.power];
       const r = radius[m.power];
       const cx = pick.tile.x + 0.5;
       const cz = pick.tile.z + 0.5;
@@ -439,8 +485,14 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       ribbonB.uniforms.uColor.value.copy(color);
       glowB.uniforms.uColor.value.copy(color).multiplyScalar(0.55);
       glowB.uniforms.uSquare!.value = 0;
-      ribbonB.uniforms.uGain.value = (m.affordable === false ? 0.7 : 1) * pulse;
-      glowB.uniforms.uGain.value = (m.affordable === false ? 0.5 : 1) * pulse;
+      const poor = m.affordable === false || m.invalid === true;
+      if (m.invalid === true) { // a cross through the ring: nothing would happen here
+        const k = r * 0.6;
+        addRibbon(line(cx - k, cz - k, cx + k, cz + k), 0.16, false);
+        addRibbon(line(cx - k, cz + k, cx + k, cz - k), 0.16, false);
+      }
+      ribbonB.uniforms.uGain.value = (poor ? 0.7 : 1) * pulse;
+      glowB.uniforms.uGain.value = (poor ? 0.5 : 1) * pulse;
       curtain.visible = false;
       for (const a of arrows) a.visible = false;
     } else {
@@ -549,6 +601,9 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     },
     setWarnTiles(tiles) {
       warnTiles = tiles ? tiles.slice(0, MAX_WARN_MARKERS) : [];
+    },
+    setTsunamiPlan(plan) {
+      tsunamiPlan = plan;
     },
     inverted: () => shift,
     pulse() {

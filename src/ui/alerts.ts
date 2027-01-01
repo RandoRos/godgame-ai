@@ -1,4 +1,5 @@
-import type { PowerId, SimEvent } from '../sim/types';
+import type { SimEvent } from '../sim/types';
+import { powerAlert } from './alertsLogic';
 import { acquireTheme, injectCss, releaseTheme } from './theme';
 
 export interface AlertFeedOptions {
@@ -46,13 +47,10 @@ const CSS = `
 @keyframes gg-alert-in{from{opacity:0;transform:translateY(-8px) scale(.96)}to{opacity:1;transform:none}}
 `;
 
-const POWER_LABEL: Record<PowerId, string> = {
-  swamp: 'Swamp',
-  earthquake: 'Earthquake',
-  flood: 'Flood',
-};
-
-/** Top-center clickable alert toasts driven by `SimEvent`s (rival attacks, enemy powers, house raids). */
+/**
+ * Top-center clickable alert toasts driven by `SimEvent`s (rival attacks, rival major powers via `powerAlert`, house
+ * raids and fires).
+ */
 export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions): AlertFeed {
   acquireTheme();
   const style = injectCss(CSS);
@@ -106,8 +104,9 @@ export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions):
             lastAttackBannerAt = nowMs;
             add('Rival tribe is attacking!', 'danger', null, null, nowMs);
           }
-        } else if (e.kind === 'powerCast' && e.tribe === 1) {
-          add(`Rival deity cast ${POWER_LABEL[e.power]}!`, 'danger', e.x, e.z, nowMs);
+        } else if (e.kind === 'powerCast' || e.kind === 'tsunamiIncoming' || e.kind === 'tsunamiHit') {
+          const a = powerAlert(e);
+          if (a) add(a.text, a.tone, a.x, a.z, nowMs);
         } else if (e.kind === 'houseDamaged' && e.tribe === 0) {
           if (nowMs - lastDamageAt >= DAMAGE_THROTTLE_MS) {
             lastDamageAt = nowMs;
