@@ -304,6 +304,7 @@ export function createSunRig(scene: THREE.Scene): SunRig {
         // Re-create a fresh CSMShadowNode so re-enabling after `AnalyticLightNode.disposeShadow()` works cleanly.
         csm = makeCsm();
         sun.shadow.shadowNode = csm;
+        applyRadius(); // the new cascades take the current shadowSoftness (review on #112)
       }
       sun.castShadow = on;
     },
