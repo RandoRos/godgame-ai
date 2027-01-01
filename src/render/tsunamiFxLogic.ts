@@ -33,7 +33,7 @@ export interface TsunamiFxSource {
 export const GRID_DU = 0.25;
 export const GRID_DV = 0.25;
 /** Half width of the grid across the wave (tiles); the sim band is 3.5 each side (PACING.tsunamiHalfWidth). */
-export const GRID_HALF_W = 5;
+export const GRID_HALF_W = 7;
 export const GRID_NV = Math.round((2 * GRID_HALF_W) / GRID_DV) + 1;
 /** Vertices along the wave (fixed pool size); a wave longer than (GRID_NU_MAX - 1) * GRID_DU is clipped inland. */
 export const GRID_NU_MAX = 128;
@@ -45,8 +45,12 @@ export const ARRIVAL_LEAD = 0.8;
 export const LINGER_TICKS = 30;
 /** Of the recede span, the ticks the water takes to drain from the farthest tile back to the coast. */
 export const DRAIN_SHARE = 0.65;
-/** Peak crest height above the sea (world units; one terrain level = 1). */
-export const CREST_HEIGHT = 2.0;
+/** Peak crest height above the sea (world units; one terrain level = 1; a cottage is about 1.2 tall). */
+export const CREST_HEIGHT = 3.8;
+/** Half width (tiles) of the swell at full height; it tapers to nothing at GRID_HALF_W. */
+export const CREST_HALF_W = 2.4;
+/** Most cascade points (terrace edges the flood pours over) a wave keeps for its white-water spray. */
+export const MAX_FALLS = 48;
 /** Sea surface the swell rises from (worldView WATER_Y). */
 export const SEA_Y = WATER_LEVEL + 0.2;
 
@@ -128,6 +132,23 @@ export interface WaveField {
    * never drapes a stretched glassy wall over a terrace step or a sea cliff.
    */
   flat: Float32Array;
+  /** Land only: 0..1 value noise that fingers the front (arrival earlier by up to FRONT_JITTER ticks). */
+  jit: Float32Array;
+  /** Cascade points: x, z, drop (world units), grid vertex index per point; `nFalls` used. */
+  falls: Float32Array;
+  nFalls: number;
+}
+
+/** Ticks the fingered front may run ahead of the sim tile ticks (never behind, so houses are under water when hit). */
+export const FRONT_JITTER = 1.4;
+
+/** Smooth 2D value noise in [0, 1) on a unit lattice (hash2 corners, smoothstep blend). */
+export function valueNoise(x: number, z: number, seed: number): number {
+  const x0 = Math.floor(x), z0 = Math.floor(z);
+  const ax = x - x0, az = z - z0;
+  const sx = ax * ax * (3 - 2 * ax), sz = az * az * (3 - 2 * az);
+  const h = (a: number, b: number) => hash2(seed + (x0 + a) * 73856093, z0 + b);
+  return (h(0, 0) * (1 - sx) + h(1, 0) * sx) * (1 - sz) + (h(0, 1) * (1 - sx) + h(1, 1) * sx) * sz;
 }
 
 export function createWaveField(): WaveField {
@@ -137,6 +158,7 @@ export function createWaveField(): WaveField {
     ground: new Float32Array(n), arrival: new Float32Array(n), d: new Float32Array(n), cover: new Float32Array(n),
     sea: new Uint8Array(n), taper: new Float32Array(n),
     shore: new Float32Array(n), burst: new Float32Array(n), flat: new Float32Array(n),
+    jit: new Float32Array(n), falls: new Float32Array(MAX_FALLS * 4), nFalls: 0,
   };
 }
 
@@ -196,8 +218,7 @@ export function buildWaveField(
       field.ground[k] = g;
       field.sea[k] = g < SEA_Y - 0.03 ? 1 : 0;
       onLand = field.sea[k] === 0;
-      const across = Math.abs(j * GRID_DV - GRID_HALF_W);
-      field.taper[k] = Math.pow(smooth(GRID_HALF_W, 1.2, across), 0.75) * smooth(0, GRID_BACK, i * GRID_DU)
+      field.taper[k] = crestTaper(j * GRID_DV - GRID_HALF_W) * smooth(0, GRID_BACK, i * GRID_DU)
         * smooth(0, 2.5, (f.nu - 1 - i) * GRID_DU); // no cut-off wall where open sea runs past the far end
       // Bilinear over the four nearest tile centres.
       const fx = x - 0.5, fz = z - 0.5;
@@ -216,19 +237,36 @@ export function buildWaveField(
       field.cover[k] = cw;
       field.arrival[k] = cw > 1e-4 ? aw / cw : Infinity;
       field.d[k] = cw > 1e-4 ? dw / cw : 0;
+      field.jit[k] = onLand ? 0.65 * valueNoise(x * 1.3, z * 1.3, 11) + 0.35 * valueNoise(x * 3.1, z * 3.1, 23) : 0;
     }
   }
-  // Cliff mask: the steepest ground step to a 4-neighbour (water height counts as the ground at sea).
+  // Cliff mask: the steepest ground step to a 4-neighbour (water height counts as the ground at sea). A step between
+  // two wet vertices (flooded land or sea on both sides) is kept: the sheet drapes down it as a cascade (the shader
+  // turns steep land water into falling white water). Only a step up to dry land cuts the sheet.
+  const wetV = (k: number): boolean => field.sea[k] === 1 || field.cover[k]! >= 0.3;
+  field.nFalls = 0;
   for (let i = 0; i < f.nu; i++) {
     for (let j = 0; j < GRID_NV; j++) {
       const k = i * GRID_NV + j;
       const g = Math.max(field.ground[k]!, SEA_Y);
-      let step = 0;
-      if (i > 0) step = Math.max(step, Math.abs(g - Math.max(field.ground[k - GRID_NV]!, SEA_Y)));
-      if (i < f.nu - 1) step = Math.max(step, Math.abs(g - Math.max(field.ground[k + GRID_NV]!, SEA_Y)));
-      if (j > 0) step = Math.max(step, Math.abs(g - Math.max(field.ground[k - 1]!, SEA_Y)));
-      if (j < GRID_NV - 1) step = Math.max(step, Math.abs(g - Math.max(field.ground[k + 1]!, SEA_Y)));
+      const wk = wetV(k);
+      let step = 0, drop = 0;
+      const nb = (n: number): void => {
+        const d = g - Math.max(field.ground[n]!, SEA_Y);
+        if (wk && wetV(n)) { if (d > drop) drop = d; return; }
+        step = Math.max(step, Math.abs(d));
+      };
+      if (i > 0) nb(k - GRID_NV);
+      if (i < f.nu - 1) nb(k + GRID_NV);
+      if (j > 0) nb(k - 1);
+      if (j < GRID_NV - 1) nb(k + 1);
       field.flat[k] = 1 - smooth(0.3, 0.5, step);
+      // A flooded lip over a drop of half a level or more: a cascade point (thinned to one per ~0.75 tiles).
+      if (drop >= 0.45 && field.sea[k] === 0 && field.cover[k]! >= 0.5 && field.nFalls < MAX_FALLS && (i + j) % 3 === 0) {
+        const o = field.nFalls++ * 4;
+        field.falls[o] = gridX(f, i, j); field.falls[o + 1] = gridZ(f, i, j);
+        field.falls[o + 2] = drop; field.falls[o + 3] = k;
+      }
     }
   }
   // Widen the cut into a soft ramp over the next grid steps (two min-passes; `shore` is free scratch until below).
@@ -284,14 +322,24 @@ export interface WaveClock {
   wetFade: number;
   dMax: number;
   landfall: number;
+  /** Speed of the sea crest (tiles per tick); converts tick offsets to the swell's shape in tiles. */
+  speed: number;
+  /** 0..1 how far the lip curls forward (grows as the wave nears the coast). */
+  curl: number;
+  /** 0..1 breaking: the face turns to white water over the last ticks before landfall and the collapse. */
+  breaking: number;
 }
 
-export function waveClock(w: TsunamiFxSource, now: number, dMax: number, out: WaveClock): WaveClock {
+export function waveClock(w: TsunamiFxSource, now: number, dMax: number, out: WaveClock, uCoast = 9): WaveClock {
   const travel = Math.max(1, w.landfallTick - w.castTick);
   const prog = Math.min(1, Math.max(0, (now - w.castTick) / travel));
-  const grow = 0.3 + 0.7 * smooth(0, 1, prog);
+  // Rises out of the sea quickly, then keeps growing as it shoals toward the coast.
+  const grow = 0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8);
   // The crest collapses into the land bore over the first ticks after landfall.
-  const collapse = 1 - smooth(w.landfallTick - 1, w.landfallTick + 6, now);
+  const collapse = 1 - smooth(w.landfallTick - 0.5, w.landfallTick + 3.5, now);
+  out.speed = Math.max(0.5, uCoast) / travel;
+  out.curl = 0.45 + 0.55 * smooth(0.3, 0.95, prog);
+  out.breaking = smooth(w.landfallTick - 4, w.landfallTick + 1, now);
   out.now = now;
   out.prog = prog;
   out.crest = CREST_HEIGHT * grow * collapse;
@@ -303,6 +351,21 @@ export function waveClock(w: TsunamiFxSource, now: number, dMax: number, out: Wa
   out.dMax = dMax;
   out.landfall = w.landfallTick;
   return out;
+}
+
+/** Sea crest height (before the across taper) at tick `t`, as waveClock computes it. */
+export function crestHeightAt(w: TsunamiFxSource, t: number): number {
+  const travel = Math.max(1, w.landfallTick - w.castTick);
+  const prog = Math.min(1, Math.max(0, (t - w.castTick) / travel));
+  const grow = 0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8);
+  return CREST_HEIGHT * grow * (1 - smooth(w.landfallTick - 0.5, w.landfallTick + 3.5, t));
+}
+
+/** Across taper of the crest at `v` tiles from the centre line (1 inside CREST_HALF_W, 0 at GRID_HALF_W). */
+export function crestTaper(v: number): number {
+  const e = smooth(GRID_HALF_W, CREST_HALF_W, Math.abs(v));
+  // Rounded shoulders, and a crest line that rises and dips along its length (no ruler-straight wall).
+  return e * (1.4 - 0.4 * e) * e * (0.74 + 0.26 * valueNoise(v * 0.55 + 3.7, 0.5, 5));
 }
 
 /** Land sheet lift above the ground (against z-fighting); the water base is max(ground + LAND_LIFT, SEA_Y). */
@@ -332,26 +395,34 @@ export function sampleWater(
   let hs = 0, fs = 0, foamS = 0, transS = 0;
   const H = c.crest * taper * shore;
   if (H > 1e-3 || sea) {
-    const FRONT = 2.6, TOP = 1.2, BACK = 16;
-    if (s >= -FRONT && s < 0) hs = H * Math.pow((s + FRONT) / FRONT, 1.8);
-    else if (s >= 0 && s < TOP) hs = H * (1 - 0.08 * (s / TOP));
-    else if (s >= TOP && s < BACK) hs = H * (0.92 * Math.exp(-(s - TOP) / 4) * (1 - (s - TOP) / (BACK - TOP)));
+    // Shape in tiles: x > 0 ahead of the crest. A steep concave face, a lip that curls forward over it, a long back.
+    const x = -s * (c.speed > 0 ? c.speed : 0.3);
+    const Lf = 0.42 * H + 0.35, Lb = 1.5 * H + 2.5, lipW = 0.3 * H + 0.35;
+    if (x >= 0 && x < Lf) { const t = 1 - x / Lf; hs = H * t * t * (1.6 - 0.6 * t); }
+    else if (x < 0 && x > -Lb) { const b = -x / Lb; hs = H * (1 - b) * (1 - b) * (1 + b * 0.6); }
+    // Curl: vertices just behind the crest are thrown forward over the face and droop at the tip.
+    if (x <= 0.05 && x > -lipW) {
+      const lp = 1 + Math.min(0, x) / lipW;
+      const cu = c.curl * (1 - 0.55 * c.breaking);
+      fs = cu * H * 0.34 * lp * Math.sqrt(lp);
+      hs += cu * H * (0.1 * lp - 0.22 * lp * lp * lp * lp);
+    }
     // Raised water left behind the passing crest (sea only), settling as the wave drains.
     if (sea && s > 0) hs += 0.12 * smooth(0, 3, s) * c.drain0 * taper;
     hs *= cv;
-    // The lip leans forward over the face.
-    const lx = (s + 0.2) / 1.0;
-    fs = H * 0.28 * Math.max(0, 1 - lx * lx);
-    // White cap over the crest, churn at the foot of the face, a fading wake behind.
-    const cap = smooth(-1.0, -0.3, s) * (1 - smooth(1.0, 4.5, s));
-    const foot = 0.4 * smooth(-3.0, -2.5, s) * (1 - smooth(-2.3, -1.7, s));
-    const backFoam = s > 0 ? 0.34 * Math.exp(-s / 7) : 0;
+    fs *= cv;
+    // Thick white-water lip over the crest, churn at the foot of the face, a fading wake behind; when breaking the
+    // whole face turns white.
+    const cap = smooth(0.32 * Lf, 0.02 * Lf, x) * (1 - smooth(-lipW - 0.2, -lipW - 2.8, x) * 0.55);
+    const foot = 0.45 * smooth(Lf * 1.2, Lf * 0.92, x) * (1 - smooth(Lf * 0.85, Lf * 0.55, x));
+    const backFoam = x < -lipW ? 0.34 * Math.exp((x + lipW) / 4) : 0;
+    const brk = c.breaking * smooth(Lf * 1.15, Lf * 0.7, x);
     // Surf burst where the breaking swell meets a dry shore: a churned white band at the rock foot.
     const surf = burst * c.crestBase * smooth(-1.2, 0, s) * (1 - smooth(1.5, 7, s)) * c.drain0;
-    foamS = Math.min(1, (Math.max(cap, foot) * (0.35 + 0.65 * c.prog) + backFoam * c.drain0) * taper + surf * taper);
+    foamS = Math.min(1, (Math.max(cap * (0.55 + 0.45 * c.prog), foot, brk) + backFoam * c.drain0) * taper + surf * taper);
     if (sea && surf > 0) hs += 0.18 * surf * taper;
-    // Sun through the thin upper face, under the lip.
-    transS = smooth(-2.4, -1.3, s) * (1 - smooth(-0.9, -0.3, s)) * Math.min(1, H / 0.8);
+    // Sun through the thin upper face, under the lip (peaks a third of the way down the face).
+    transS = smooth(0.85 * Lf, 0.35 * Lf, x) * smooth(-0.05 * Lf, 0.12 * Lf, x) * Math.min(1, H / 1.2);
   }
   if (sea) {
     out[0] = hs; out[1] = fs; out[2] = foamS; out[4] = transS; out[5] = flowSign;
@@ -370,17 +441,19 @@ export function sampleWater(
     else if (s < 1.2) h = bore * (0.35 + 0.65 * smooth(0, 1.2, s));
     else h = sheet + (bore - sheet) * Math.exp(-(s - 1.2) / 3);
     // Landfall plunge: the collapsing crest piles up on the first tiles.
-    if (dd < 2.5) h += 0.6 * (1 - dd / 2.5) * Math.exp(-Math.max(0, s) / 1.8) * smooth(-0.5, 0.6, s);
+    const plunge = dd < 3 ? (1 - dd / 3) * Math.exp(-Math.max(0, s) / 2.2) * smooth(-0.5, 0.6, s) : 0;
+    h += 0.9 * plunge;
     // Drain: the farthest tiles empty first, the coast last; the sheet thins as it goes.
     const tDrain = c.drainStart + c.drainSpan * (1 - Math.min(1, dd / c.dMax));
     if (c.now > tDrain) h *= Math.exp(-(c.now - tDrain) / 2.5);
     h *= cv;
     const lx = s / 0.8;
     fl = bore * 0.35 * Math.max(0, 1 - lx * lx);
-    const front = 0.86 * smooth(-0.5, 0, s) * (1 - smooth(0.6, 3.2, s));
-    const churn = s > 0 ? 0.3 + 0.25 * Math.exp(-s / 5) : 0;
-    const streaks = draining ? 0.5 * (1 - smooth(tDrain, tDrain + 10 + LINGER_TICKS * 0.6, c.now)) : 0;
-    foamL = Math.min(1, Math.max(front, churn * (c.now > tDrain ? Math.exp(-(c.now - tDrain) / 3) : 1), streaks) * cv);
+    const front = smooth(-0.6, -0.1, s) * (1 - smooth(0.5, 2.2, s));
+    const churn = s > 0 ? 0.16 + 0.26 * Math.exp(-s / 4) : 0;
+    // Draining: the sheet thins into foam streaks that outlast the water a little.
+    const streaks = draining ? 0.3 * (1 - smooth(tDrain, tDrain + 10 + LINGER_TICKS * 0.6, c.now)) : 0;
+    foamL = Math.min(1, Math.max(front, plunge, churn * (c.now > tDrain ? Math.exp(-(c.now - tDrain) / 4) : 1), streaks) * cv);
     wet = s > 0 ? smooth(0, 2, s) * c.wetFade * cv : 0;
     transL = smooth(-0.5, 0, s) * (1 - smooth(0.2, 1.4, s)) * 0.6;
   }
