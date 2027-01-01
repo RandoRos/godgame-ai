@@ -11,7 +11,7 @@ Open/closed state persists in `localStorage['gg.settingsPanelOpen']` (`'1'` / `'
 ## Contents
 
 - Preset buttons Low / Medium / High / Ultra ([`PRESET_ORDER`](../../src/ui/settingsPanelLogic.ts#L13)) and Reset (to `opts.defaults`, default `PRESETS.high`).
-  The active preset is highlighted when the current settings match one exactly ([`matchPreset`](../../src/ui/settingsPanelLogic.ts#L161)).
+  The active preset is highlighted when the current settings match one exactly ([`matchPreset`](../../src/ui/settingsPanelLogic.ts#L162)).
 - One control per field from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38), grouped into
   [`SETTING_GROUPS`](../../src/ui/settingsPanelLogic.ts#L10) Performance, Lighting, Effects, Water, World. Controls with a `dep` grey out while that toggle is off
   (e.g. AO intensity needs AO).
@@ -37,10 +37,10 @@ every change fires it again. `main.ts` forwards it to the [audio engine](audio.m
 1. On creation, `parseStoredSettings(localStorage['gg.renderSettings'], opts.initial)` restores stored values; if they differ,
    `onChange` fires once with the difference so the renderer starts in sync.
 2. Every change calls `onChange(patch)` with only the changed fields; sliders are throttled to about 30 Hz
-   ([`createPatchThrottle`](../../src/ui/settingsPanelLogic.ts#L205)). `main.ts` forwards the patch to `view.applySettings`.
+   ([`createPatchThrottle`](../../src/ui/settingsPanelLogic.ts#L206)). `main.ts` forwards the patch to `view.applySettings`.
 3. The full settings are written back to `gg.renderSettings`, debounced by 200 ms (and flushed on dispose).
 
-Values are validated and clamped with [`sanitizeValue`](../../src/ui/settingsPanelLogic.ts#L88) / [`sanitizeSettings`](../../src/ui/settingsPanelLogic.ts#L106).
+Values are validated and clamped with [`sanitizeValue`](../../src/ui/settingsPanelLogic.ts#L89) / [`sanitizeSettings`](../../src/ui/settingsPanelLogic.ts#L107).
 
 ## API
 

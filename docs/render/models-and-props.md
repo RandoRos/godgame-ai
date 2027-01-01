@@ -40,23 +40,23 @@ blue banners; the rival's is stone with terracotta roofs and red banners.
 
 | Symbol | Value | Meaning |
 |---|---|---|
-| [`TIER_SCALE`](../../src/render/models.ts#L26) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
-| [`makeHouseGeometries`](../../src/render/models.ts#L443) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
-| [`makeHouseLodGeometries`](../../src/render/models.ts#L452) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
-| [`makeWalkerGeometry`](../../src/render/models.ts#L511) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
-| [`houseYaw`](../../src/render/models.ts#L737) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
-| [`houseBaseY`](../../src/render/models.ts#L742) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
-| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L752) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
-| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L748) | 18 | Low-poly villager beyond this. |
-| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L750) | 160 | Walkers not drawn beyond this. |
+| [`TIER_SCALE`](../../src/render/models.ts#L28) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
+| [`makeHouseGeometries`](../../src/render/models.ts#L445) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
+| [`makeHouseLodGeometries`](../../src/render/models.ts#L454) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
+| [`makeWalkerGeometry`](../../src/render/models.ts#L513) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
+| [`houseYaw`](../../src/render/models.ts#L741) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
+| [`houseBaseY`](../../src/render/models.ts#L746) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
+| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L756) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
+| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L752) | 18 | Low-poly villager beyond this. |
+| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L754) | 160 | Walkers not drawn beyond this. |
 
-[`createEntityLayer`](../../src/render/models.ts#L754)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L709):
+[`createEntityLayer`](../../src/render/models.ts#L767)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L711):
 ten house layers (5 tiers × 2 tribes, 32-tile chunks), three walker layers, one per variant (16-tile chunks, no shadows, dynamic,
 `color: false`, per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or
 terrain change; walkers every frame. Sim walkers use variant 2 when `w.soldier` is set, else `id & 1`; chore villagers use
 `variant & 1`. Walker scale is `1 + min(0.24, strength × 0.025)`.
 
-Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L651), since #42): the sim moves walkers one tile per step, and
+Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L653), since #42): the sim moves walkers one tile per step, and
 the layer glides each one from its previous drawn position to the new tile at constant speed. It learns each walker's step
 interval (`stepDur`, start 1.35 s, blended 65/35 with each observed interval between 0.04 and 3 s, clamped to 0.06..2 s) and
 spends `0.96 × stepDur` on the segment, so walkers move continuously at any game speed and on roads. Jumps over 3.5 tiles snap.
@@ -66,6 +66,13 @@ On a bridge tile the walker is lifted onto the deck: `y = max(ground, base + 0.0
 `base = max(ground + 0.02, waterSurface − 0.03)` (or `ground + 0.04` without a surface) and `frac` is the position along
 the bridge axis. `setForceLod(true)` forces far house
 geometry for the reflection pass. `setProps(on)` toggles settlement props.
+
+**Contact skirts (#103).** `createEntityLayer(scene, maxHouses, maxWalkers, skirtMaterial?)` also owns two
+[contact-shadow skirt](contact-shadows.md) layers. `skirts-houses` holds a rounded-rect decal per house (from each tier's
+bounding box, `skirtFootprints[tribe][tier]`; the castle's is a ring), per burning shell or ruin, and per yard prop in
+`PROP_SKIRTS`. It is rebuilt whenever houses, fires or props rebuild, or props are toggled. `skirts-walkers` is a small round
+blob under each walker at its ground height (not its bob), refilled each frame and hidden beyond `WALKER_SKIRT_DISTANCE` (90).
+The skirts are separate meshes, so the walker vertex-buffer budget is unchanged. `stats()` adds `skirtsStatic` and `skirtsWalkers`.
 
 ## Burning houses and ruins
 
@@ -129,7 +136,7 @@ Rendering (since #32): one frustum-culled `InstancedMesh` per static kind (named
 the house material), grouped under `props-field` (fields), `props-small` (haystack, woodpile, barrels, well, cart, pen,
 banner pole) and `props-tall` (watchtower, windmill). The group names keep the ocean's reflection cull list working.
 They replaced three `BatchedMesh` buckets, which expanded into many draws on WebGPU. Caps per kind
-([`CAP_KIND`](../../src/render/props.ts#L501)): green and gold fields 768 each, haystack, woodpile, barrels and cart 384, pen,
+([`CAP_KIND`](../../src/render/props.ts#L505)): green and gold fields 768 each, haystack, woodpile, barrels and cart 384, pen,
 banner pole, watchtower and windmill 256, well 192. Empty kinds are hidden. Animals (sheep, cow, cap 768) and windmill
 sails (cap 128) are `ChunkedInstances` updated every frame, hidden beyond 120 units.
 
@@ -143,6 +150,7 @@ sails (cap 128) are `ChunkedInstances` updated every frame, hidden beyond 120 un
 | Prop variety per tier | `SLOTS` and `CHORES` in props.ts. |
 | Distance LOD | `HOUSE_LOD_DISTANCE`, `WALKER_LOD_DISTANCE`, `WALKER_MAX_DISTANCE`. |
 | Walk cycle amplitude | `WALK_SWING` in propsKit.ts. |
+| Ground shadow under a house or prop | `HOUSE_SKIRT_STRENGTH`, `HOUSE_SKIRT_PAD`, `PROP_SKIRTS` in contactShadows.ts ([contact skirts](contact-shadows.md)). |
 
 ## Known limitations
 

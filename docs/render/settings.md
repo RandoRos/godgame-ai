@@ -1,7 +1,7 @@
 # Render settings and presets (`src/render/settings.ts`)
 
 **Purpose.** The contract between the settings panel and the renderer. [`RenderSettings`](../../src/render/settings.ts#L7) lists every
-graphics option; [`PRESETS`](../../src/render/settings.ts#L77) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L86) is `PRESETS.high`.
+graphics option; [`PRESETS`](../../src/render/settings.ts#L82) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L91) is `PRESETS.high`.
 The file has no three.js import, so the docs page and tests can import it.
 
 Apply with `view.applySettings(partialSettings)`; every field is safe to change at runtime.
@@ -19,6 +19,7 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 | `aoRadius` | 0.5..4 | 2 | post (`aoPass.radius`) | How far occlusion reaches, world units. |
 | `aoSamples` | 8 / 12 / 16 | 12 | post (`aoPass.samples`) | GTAO samples per pixel; changing it recompiles the AO pass. |
 | `contactShadows` | bool | true | post | Screen-space contact shadows. |
+| `contactSkirts` | 0..1.5 | 0.7 | skirt material (`setStrength`) | Baked ground shadows under houses, props, trees and walkers; 0 hides them. Low 0.9, Medium 0.8 ([contact skirts](contact-shadows.md)). |
 | `bloom`, `bloomStrength` | bool, 0..1.5 | true, 0.35 | post | Bloom; 0.35 maps to node strength 0.18. |
 | `bloomThreshold`, `bloomRadius` | 0..3, 0..1 | 1.1, 0.55 | post (`BloomNode`) | HDR luminance that starts to glow, and how far the glow spreads. |
 | `godRays`, `godRayStrength` | bool, 0..2 | true, 1 | post | Sun shafts in the grade pass; strength multiplies the 0.28 base. |
@@ -48,8 +49,8 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 
 | Preset | Overrides from `BASE` |
 |---|---|
-| `low` | `renderScale 0.75`, `shadowMapSize 1024`, `ao false`, `contactShadows false`, `bloom false`, `godRays false`, `cloudShadows false`, `reflections false`, `reflectionScale 0.25`, `vegetationDensity 0.5`, `grass false` |
-| `medium` | `renderScale 1`, `shadowMapSize 2048`, `ao true`, `contactShadows true`, `godRays false`, `reflectionScale 0.35`, `vegetationDensity 0.8` |
+| `low` | `renderScale 0.75`, `shadowMapSize 1024`, `ao false`, `contactShadows false`, `contactSkirts 0.9`, `bloom false`, `godRays false`, `cloudShadows false`, `reflections false`, `reflectionScale 0.25`, `vegetationDensity 0.5`, `grass false` |
+| `medium` | `renderScale 1`, `shadowMapSize 2048`, `ao true`, `contactShadows true`, `contactSkirts 0.8`, `godRays false`, `reflectionScale 0.35`, `vegetationDensity 0.8` |
 | `high` | none (`BASE`) |
 | `ultra` | `shadowMapSize 4096`, `reflectionScale 1`, `vegetationDensity 1.3`, `aoIntensity 1.2` |
 
