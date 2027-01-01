@@ -16,11 +16,13 @@ export interface PackVillage { cx: number; cz: number; tribe: TribeId; tiers: re
 const YARD = 2;
 /** Houses of this level and above keep a yard (sim: PACING.yardFromLevel). */
 const YARD_FROM = 3;
+/** Manors and castles keep their yards apart from each other (visual spacing, stricter than the sim). */
+const BIG_FROM = 4;
 
 /**
  * Packs houses onto flat, unblocked tiles around each village centre with the sim's spacing rules:
  * houses at least 2 tiles apart (Chebyshev), cottages and better need a flat 3x3 and keep their 5x5 yard
- * free of other houses. Every tile belongs to its nearest village (ties to the lower index), so villages
+ * free of other houses, and manors and castles stay more than 4 tiles from each other. Every tile belongs to its nearest village (ties to the lower index), so villages
  * don't mix. Tiers are placed from the castle down, each on the free tile nearest its village centre, and
  * villages take turns so they grow evenly. Returns fewer houses than asked when the land runs out.
  */
@@ -63,6 +65,8 @@ export function packVillages(t: Terrain, blocked: (x: number, z: number) => bool
         if (cheb <= r || (o >= YARD_FROM && cheb <= YARD)) return false;
       }
     }
+    // Manors and castles are wider than a tile: keep them out of each other's yards so the models don't overlap.
+    if (level >= BIG_FROM) for (const h of out) if (h.level >= BIG_FROM && Math.max(Math.abs(h.x - x), Math.abs(h.z - z)) <= 2 * YARD) return false;
     if (level >= YARD_FROM) {
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!ownedFlat(x + dx, z + dz, vi)) return false;
     }

@@ -27,6 +27,7 @@ describe('end-goal preview layout (#109)', () => {
         const d = cheb(h[i]!, h[j]!);
         expect(d).toBeGreaterThanOrEqual(2);
         if (h[i]!.level >= 3 || h[j]!.level >= 3) expect(d).toBeGreaterThan(2);
+        if (h[i]!.level >= 4 && h[j]!.level >= 4) expect(d).toBeGreaterThan(4);
       }
     }
   });
