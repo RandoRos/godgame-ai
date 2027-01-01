@@ -589,6 +589,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     waterUniforms.uTime.value = time;
     waterUniforms.uSunDir.value.copy(dirTmp);
     waterUniforms.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
+    vegetation.setSun(dirTmp, sun.color, sun.intensity);
     waterUniforms.uHorizon.value.copy(env.horizon);
     waterUniforms.uZenith.value.copy(env.zenith);
     clouds.update(time, dirTmp, waterUniforms.uSunColor.value, env.horizon, camera.position.y); // [landscape]
