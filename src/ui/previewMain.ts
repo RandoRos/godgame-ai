@@ -5,7 +5,7 @@
 //   tip=<id>  show the power bar tooltip for a button   (raise, lower, swamp, earthquake, flood, volcano...)
 //   dist=N    camera distance                           open=1   expand the debug panel
 //   settings=1  open the visual settings panel           fresh=1  ignore stored render settings
-import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_COST } from '../sim';
+import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_COST, createQueuedHeights } from '../sim';
 import type { PlayerAction, PowerId } from '../sim';
 import { createWorldView } from '../render';
 import { groundY } from '../render/worldView';
@@ -66,7 +66,11 @@ const emit = (a: PlayerAction): void => {
   brush.pulse();
   queueAction(world, a.kind === 'power' ? { ...a, x: a.x + 0.5, z: a.z + 0.5 } : a);
 };
-const input = attachInput(dom, picker, powerBar, emit, { onHover: (p) => { if (!demo) brush.setPick(p); } });
+const queuedHeights = createQueuedHeights();
+const input = attachInput(dom, picker, powerBar, emit, {
+  cornerHeights: (x, z) => queuedHeights.cornerHeights(world, x, z),
+  onHover: (p) => { if (!demo) brush.setPick(p); },
+});
 const hud = createHud(container);
 const minimap = createMinimap(container, { onNavigate: (x, z) => camCtl.focus(x, z) });
 
@@ -135,7 +139,7 @@ view.renderer.setAnimationLoop((now: number) => {
   });
   camCtl.update(dt / 1000);
   view.update(world);
-  const mode = brushModeOf(powerBar);
+  const mode = brushModeOf(powerBar, false, input.levelOp());
   brush.setMode(mode);
   cursor.set(mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
   brush.update(dt / 1000);

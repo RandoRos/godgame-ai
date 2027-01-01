@@ -2,18 +2,40 @@
 
 ## Pointer input: `brush.ts`
 
-[`attachInput`](../../src/ui/brush.ts#L178)`(dom, picker, powers, emit, opts)` wires pointer events on the canvas to `PlayerAction`s for tribe 0.
-The logic is in the DOM-free state machine [`createInputController`](../../src/ui/brush.ts#L91):
+[`attachInput`](../../src/ui/brush.ts#L311)`(dom, picker, powers, emit, opts)` wires pointer events on the canvas to `PlayerAction`s for tribe 0.
+The logic is in the DOM-free state machine [`createInputController`](../../src/ui/brush.ts#L146):
 
-- **Left press** decides a mode with [`decideInputMode`](../../src/ui/inputLogic.ts#L26) ([input logic](input-logic.md)). With no tool
+- **Left press** decides a mode with [`decideInputMode`](../../src/ui/inputLogic.ts#L27) ([input logic](input-logic.md)). With no tool
   selected (the neutral [inspect cursor](inspect-tooltip.md)) it does nothing.
 - **RTS order** (Expand/Defend/Attack armed): one click emits `placeBanner` + `setStance`, then `onOrderIssued` disarms targeting.
 - **Power** selected: one click emits a `power` action if `affordable(id)` is true.
-- **Raise/lower**: emits immediately, then repeats while held. Every emit first asks `canEdit(x, z, op)` with the armed `'raise'` or
-  `'lower'`; a blocked tile (the edit would move a corner inside enemy territory, or too little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing
-  ([sculpt cost](../sim/sculpt-cost-and-territory.md)). A timer runs every `max(16, intervalMs / 2)` ms and a throttle
-  allows one action per `intervalMs` (default **90 ms**). Each repeat re-picks under the last pointer position, so a moving
-  camera or a still pointer always targets the current tile.
+- **Raise/lower** ([#116](https://github.com/RandoRos/godgame-ai/issues/116)): pointerdown edits the tile under the cursor at once.
+  Holding on that tile waits [`HOLD_DELAY_MS`](../../src/ui/brush.ts#L60) (**330 ms**), then repeats every
+  [`HOLD_REPEAT_MS`](../../src/ui/brush.ts#L62) (**200 ms**), so a normal click is exactly one step. A pointer move onto a
+  different tile edits that tile at once and restarts the hold delay; moves within the same tile edit nothing. A move only counts
+  as a new tile once the pointer is [`DRAG_DEADZONE_PX`](../../src/ui/brush.ts#L68) (3 px) from where the current tile was last
+  targeted, so jitter on the edge of a just-raised tile can't double-step. Repeat ticks re-pick under the last pointer position
+  (a panning camera keeps working), but a re-pick that lands on a neighbour keeps the current cadence instead of firing an extra
+  step. Every emit first asks `canEdit(x, z, op)`; a blocked tile (the edit would move a corner inside enemy territory, or too
+  little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing and uses up no timing
+  ([sculpt cost](../sim/sculpt-cost-and-territory.md)).
+- **Drag-to-level** ([#117](https://github.com/RandoRos/godgame-ai/issues/117), when `cornerHeights` is passed, as `main.ts` and
+  `previewMain.ts` do): the first tile gets the armed op (a click is one step, a hold repeats it). When the pointer first moves
+  onto another tile, the target height is captured from the first tile with [`levelTarget`](../../src/ui/inputLogic.ts#L91)
+  (its height if flat, else its highest corner for raise and lowest for lower, after Shift/Ctrl inversion, clamped to
+  `MIN_HEIGHT..MAX_HEIGHT`). From then on every tile entered, and every repeat while holding, steps one level toward the target
+  in either direction ([`levelStepOp`](../../src/ui/inputLogic.ts#L100)) and stops once all four corners match, so a sweep
+  terraces a slope without spikes or pits. `canEdit` is asked about the op that actually fires. A tile already at the target
+  is re-checked after `intervalMs` instead of on every 20 ms poll (a `canEdit` refusal is still retried on the next poll). A step
+  can disturb shared corners of tiles already passed; re-entering a tile corrects it.
+  - **Queued edits.** Emitted actions wait in `world.actions` until the next `tickWorld` (100 ms at 1×, longer when slowed,
+    never while paused). `cornerHeights` must therefore return the heights *after* the queue: `main.ts` and `previewMain.ts` pass
+    [`createQueuedHeights`](../../src/sim/actions.ts#L286)`().cornerHeights(world, x, z)` ([actions](../sim/actions.md#projecting-the-queue)).
+    Without that, a fast drag or a paused hold would queue steps against stale heights and overshoot the target. The controller
+    keeps no prediction of its own.
+  - **`levelOp()`** on the handle returned by `attachInput` (and on the controller) reports, once the target is captured, the op
+    the next step on the hovered tile would fire (`'raise'`/`'lower'`), `'level'` when that tile is already at the target, and
+    `null` otherwise (no gesture, still on the first tile, or no `cornerHeights`). It does not consult `canEdit`.
 - A second `pointerdown` cancels the previous gesture first; `pointerup`, `pointercancel`, `lostpointercapture`,
   a window `pointerup` fallback and window `blur` all end it.
 - **Right button**: `attachInput` records where it went down. On release, if the pointer moved less than 5 px, it calls
@@ -22,19 +44,19 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
 - `onHover(pick, screen)` reports the picked tile and the pointer position on every pick; `main.ts` feeds it to the brush
   feedback and the inspect tooltip.
 
-[`PowerSource`](../../src/ui/brush.ts#L35) is the slice of the power bar and command bar the input needs (`selected`, `affordable`,
+[`PowerSource`](../../src/ui/brush.ts#L36) is the slice of the power bar and command bar the input needs (`selected`, `affordable`,
 `terrainMode`, `canEdit`, `orderTarget`, `onOrderIssued`, `onRightCancel`); `main.ts` builds it. A missing `terrainMode` now
-means no tool (it used to mean `'raise'`). [`attachBrush`](../../src/ui/brush.ts#L244) is a deprecated wrapper.
+means no tool (it used to mean `'raise'`). [`attachBrush`](../../src/ui/brush.ts#L380) is a deprecated wrapper.
 
-To change the drag repeat rate, pass `intervalMs` in the `attachInput` options in `main.ts`.
+To change the hold timing, edit `HOLD_DELAY_MS` and `HOLD_REPEAT_MS`, or pass `holdDelayMs` and `intervalMs` in the `attachInput` options in `main.ts`.
 
 ## Cursor feedback: `brushFeedback.ts`
 
-[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L229)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
+[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L243)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
 additive materials. It never touches sim state.
 
 - **None** (`{ kind: 'none' }`, the inspect cursor, or any armed order): nothing is drawn.
-- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L80) = 1.05 above its highest corner):
+- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L94) = 1.05 above its highest corner):
   draped outline, pillars, rim, level lines, wall curtains, top glow, and 3 arrows rising (raise) or sinking (lower, orange).
 - **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, flood blue; red-grey when unaffordable).
   Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L22), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L18), and 3 for flood.
@@ -44,12 +66,16 @@ additive materials. It never touches sim state.
   column turns amber (`WARN`) with a ~1.4 Hz pulse, and `setWarnTiles(tiles)` draws an outline, corner posts and a halo on each
   house at risk (at most 32), built into the existing brush meshes so no draw calls are added. `blocked` wins over `warn`.
 - With `trackShift` (default true) holding Shift or Ctrl previews the opposite terrain tool, matching `decideInputMode`.
+  A mode with `exact: true` is the op that will fire, so it is never inverted.
+- **Idle** raise/lower (`idle: true`, drag-to-level on a tile already at the target): a dimmed gold column with no arrows.
 
-[`brushModeOf`](../../src/ui/brushFeedback.ts#L48)`(powerSource, blocked = false, warn = false)` maps the power bar state to a
-[`BrushMode`](../../src/ui/brushFeedback.ts#L15) (`none`, `raise`/`lower` with `blocked` and `warn`, or `power`). Each frame `main.ts`
-uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked)` with `blocked` from `canEditTile(world, 0, x, z, op)` for
-the hovered tile and the op a click would fire (the armed op, inverted while Shift/Ctrl is held, via `effectiveTerrainOp`), so only
-the edit you would make is checked. When it is allowed, `warn` and the marked houses come from the
+[`brushModeOf`](../../src/ui/brushFeedback.ts#L59)`(powerSource, blocked = false, level = null, warn = false)` maps the power bar state to a
+[`BrushMode`](../../src/ui/brushFeedback.ts#L22) (`none`, `raise`/`lower` with `blocked`/`exact`/`idle`/`warn`, or `power`). With `level`
+from `input.levelOp()`, a `'raise'`/`'lower'` is shown as that exact op and `'level'` as the idle column. Each frame `main.ts`
+uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked, level, warn)`. `blocked` comes from
+`canEditTile(world, 0, x, z, op)` for the hovered tile, where `op` is the levelling op during a drag-to-level and otherwise the op a
+click would fire (the armed op, inverted while Shift/Ctrl is held, via `effectiveTerrainOp`); there is no check for `'level'`. So only
+the edit that would fire is checked. When it is allowed, `warn` and the marked houses come from the
 [house-loss warning](../sim/sculpt-cost-and-territory.md#house-loss-warning-115).
 
 ## Tile outline: `highlight.ts`

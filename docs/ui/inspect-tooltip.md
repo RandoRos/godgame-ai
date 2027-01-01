@@ -6,14 +6,14 @@ element shows a short red warning when the hovered tile can't be sculpted.
 
 ## Neutral cursor
 
-- [`TerrainMode`](../../src/ui/inputLogic.ts#L19) is `'raise' | 'lower' | null`; `null` is the inspect cursor and the power
+- [`TerrainMode`](../../src/ui/inputLogic.ts#L20) is `'raise' | 'lower' | null`; `null` is the inspect cursor and the power
   bar starts there.
-- [`decideInputMode`](../../src/ui/inputLogic.ts#L26) returns `null` for a left click with no order armed, no power selected and
+- [`decideInputMode`](../../src/ui/inputLogic.ts#L27) returns `null` for a left click with no order armed, no power selected and
   no terrain tool, so nothing is emitted.
-- Clicking the active Raise/Lower button or pressing its key again ([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L67)),
-  `Esc`, and a quick right-click (moved less than 5 px between press and release, in [`attachInput`](../../src/ui/brush.ts#L178))
+- Clicking the active Raise/Lower button or pressing its key again ([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L68)),
+  `Esc`, and a quick right-click (moved less than 5 px between press and release, in [`attachInput`](../../src/ui/brush.ts#L311))
   all return to it. Right-drag still rotates the camera.
-- [`brushModeOf`](../../src/ui/brushFeedback.ts#L48) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
+- [`brushModeOf`](../../src/ui/brushFeedback.ts#L59) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
   the plain gold `pointer`.
 
 ## Pure logic: `inspectLogic.ts`

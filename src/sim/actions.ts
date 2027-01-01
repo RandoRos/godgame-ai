@@ -5,8 +5,8 @@ import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
 import { PACING } from './pacing';
 import { castPower } from './powers';
-import { isWaterTile, lowerTile, raiseTile, tileEditFootprint } from './terrain';
-import type { PlayerAction, TribeId, TribeStance, WorldState } from './types';
+import { isWaterTile, lowerTile, raiseTile, terrainOverHeights, tileEditFootprint } from './terrain';
+import type { PlayerAction, Terrain, TribeId, TribeStance, WorldState } from './types';
 
 const VALID_STANCES: ReadonlySet<TribeStance> = new Set(['settle', 'gather', 'attack']);
 
@@ -224,4 +224,94 @@ export function applyQueuedActions(world: WorldState, rng: () => number): void {
     if (applyActionInternal(world, a, rng, true).hydroDirty) hydroDirty = true;
   }
   if (hydroDirty && world.ecology) recomputeHydrology(world, true);
+}
+
+/** True when `actions` holds at least one raise or lower. */
+function hasQueuedTerrainEdit(actions: readonly PlayerAction[]): boolean {
+  for (const a of actions) if (a.kind === 'raise' || a.kind === 'lower') return true;
+  return false;
+}
+
+/**
+ * Heights the terrain will have once the queued `raise`/`lower` actions in `world.actions` apply, without
+ * changing `world` (#117 review). Edits are replayed FIFO on a scratch terrain with the real `raiseTile`/`lowerTile`
+ * (step-rule propagation, MIN/MAX_HEIGHT). Each edit is first checked with `canEditTile` against the scratch state
+ * (bounds, territory including propagated corners, and a running mana count per tribe that drops by SCULPT_COST
+ * for each edit that changes a corner), so edits the sim will refuse are not projected.
+ * Not mirrored: queued powers (their terrain changes and mana spend) and anything `tickWorld` does after the queue.
+ * With no queued terrain edit it returns `world.terrain.heights` itself (no copy). Otherwise it fills and returns
+ * `out` (allocated when missing or the wrong length). Treat the result as read-only.
+ */
+export function projectQueuedHeights(world: WorldState, out?: Float32Array): Float32Array {
+  const live = world.terrain.heights;
+  if (!hasQueuedTerrainEdit(world.actions)) return live;
+  const buf = out && out.length === live.length ? out : new Float32Array(live.length);
+  replayTerrainEdits(world, terrainOverHeights(world.terrain.size, buf));
+  return buf;
+}
+
+/** Copies the live heights into `scratch` and replays the queued terrain edits on it (see projectQueuedHeights). */
+function replayTerrainEdits(world: WorldState, scratch: Terrain): void {
+  scratch.heights.set(world.terrain.heights);
+  // canEditTile reads only terrain, houses and mana; give it the scratch terrain and a running mana copy.
+  const view: WorldState = { ...world, terrain: scratch, mana: [world.mana[0], world.mana[1]] };
+  const h = scratch.heights;
+  const n = scratch.size + 1;
+  for (const a of world.actions) {
+    if (a.kind !== 'raise' && a.kind !== 'lower') continue;
+    if (!canEditTile(view, a.tribe, a.x, a.z, a.kind).ok) continue;
+    const i = a.z * n + a.x;
+    const c0 = h[i]!, c1 = h[i + 1]!, c2 = h[i + n]!, c3 = h[i + n + 1]!;
+    if (a.kind === 'raise') raiseTile(scratch, a.x, a.z);
+    else lowerTile(scratch, a.x, a.z);
+    if (h[i] !== c0 || h[i + 1] !== c1 || h[i + n] !== c2 || h[i + n + 1] !== c3) {
+      view.mana[a.tribe] = Math.max(0, view.mana[a.tribe] - SCULPT_COST);
+    }
+  }
+}
+
+/** Cached reader over `projectQueuedHeights`. See `createQueuedHeights`. */
+export interface QueuedHeights {
+  /** Projected heights of `world` (the live array when nothing terrain-related is queued). Read-only; valid until the next call. */
+  heights(world: WorldState): Float32Array;
+  /** Projected corner heights of tile (x, z) in `tileCornerHeights` order. Off-grid corners clamp to the edge, as in `heightAt`. */
+  cornerHeights(world: WorldState, x: number, z: number): [number, number, number, number];
+}
+
+/**
+ * A `projectQueuedHeights` reader for the UI (drag-to-level, #117) that reuses one scratch buffer and caches the
+ * projection until the queue, tick, terrain or mana change (key: terrain, actions array and its length, tick,
+ * both mana values). Writing `terrain.heights` directly between ticks (which AGENTS.md forbids) is not detected.
+ */
+export function createQueuedHeights(): QueuedHeights {
+  let scratch: Terrain | null = null;
+  let kTerrain: Terrain | null = null;
+  let kActions: PlayerAction[] | null = null;
+  let kLen = -1, kTick = -1, kMana0 = NaN, kMana1 = NaN;
+  const heights = (world: WorldState): Float32Array => {
+    const t = world.terrain;
+    if (!hasQueuedTerrainEdit(world.actions)) return t.heights;
+    if (!scratch || scratch.size !== t.size) scratch = terrainOverHeights(t.size, new Float32Array(t.heights.length));
+    if (kTerrain !== t || kActions !== world.actions || kLen !== world.actions.length || kTick !== world.tick ||
+      kMana0 !== world.mana[0] || kMana1 !== world.mana[1]) {
+      replayTerrainEdits(world, scratch);
+      kTerrain = t; kActions = world.actions; kLen = world.actions.length; kTick = world.tick;
+      kMana0 = world.mana[0]; kMana1 = world.mana[1];
+    }
+    return scratch.heights;
+  };
+  return {
+    heights,
+    cornerHeights(world, x, z) {
+      const h = heights(world);
+      const size = world.terrain.size;
+      const n = size + 1;
+      const at = (vx: number, vz: number): number => {
+        const cx = Math.min(size, Math.max(0, Math.round(vx)));
+        const cz = Math.min(size, Math.max(0, Math.round(vz)));
+        return h[cz * n + cx]!;
+      };
+      return [at(x, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)];
+    },
+  };
 }

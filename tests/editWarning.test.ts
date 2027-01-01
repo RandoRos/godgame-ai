@@ -63,8 +63,8 @@ describe('houseLoss', () => {
 describe('brushModeOf warn', () => {
   const src = { selected: () => null, terrainMode: () => 'lower' as const };
   it('marks the terrain brush as a warning unless the edit is blocked', () => {
-    expect(brushModeOf(src, false, true)).toEqual({ kind: 'lower', blocked: false, warn: true });
-    expect(brushModeOf(src, true, true)).toEqual({ kind: 'lower', blocked: true });
+    expect(brushModeOf(src, false, null, true)).toEqual({ kind: 'lower', blocked: false, warn: true });
+    expect(brushModeOf(src, true, null, true)).toEqual({ kind: 'lower', blocked: true });
     expect(brushModeOf(src, false)).toEqual({ kind: 'lower', blocked: false });
   });
 });

@@ -1,4 +1,6 @@
-import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile } from './sim';
+import {
+  createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile, createQueuedHeights,
+} from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import { groundY } from './render/worldView';
@@ -121,7 +123,10 @@ async function boot(): Promise<void> {
       else if (powerBar.hasActiveTool()) powerBar.clearAll();
     },
   };
+  // Drag-to-level reads heights after the still-queued edits, so fast drags and paused holds don't overshoot (#117).
+  const queuedHeights = createQueuedHeights();
   const input = attachInput(dom, picker, powerSource, emit, {
+    cornerHeights: (x, z) => queuedHeights.cornerHeights(world, x, z),
     onHover: (p, screen) => {
       lastPick = p;
       brush.setPick(p);
@@ -226,10 +231,13 @@ async function boot(): Promise<void> {
     fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
-    const op = effectiveTerrainOp(tMode, brush.inverted()); // the op a click would fire (Shift/Ctrl invert)
-    const editCheck = op !== null && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
-    const warning = op !== null && lastPick && editCheck?.ok ? editWarnings.evaluate(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
-    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, warning !== null);
+    // The op a click would fire: during a drag-to-level the levelling op (#117, 'level' = nothing fires there),
+    // else the armed tool inverted while Shift/Ctrl is held. Warn (never block) before it costs the player houses (#115).
+    const level = tMode !== null ? input.levelOp() : null;
+    const op = level === 'raise' || level === 'lower' ? level : effectiveTerrainOp(tMode, brush.inverted());
+    const editCheck = op !== null && level !== 'level' && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
+    const warning = op !== null && level !== 'level' && lastPick && editCheck?.ok ? editWarnings.evaluate(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
+    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level, warning !== null);
     brush.setMode(mode);
     brush.setWarnTiles(warning?.tiles ?? null);
     cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
