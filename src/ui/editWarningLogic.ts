@@ -82,8 +82,8 @@ export function createEditWarningCache(floods: FloodPredictor = (w, t, x, z, op)
       const k = `${tribe}|${x}|${z}|${op}|${world.ecology?.hydroVersion ?? -1}|${count}|${sig}`;
       if (k !== key) {
         key = k;
-        runs++;
-        flooded = count > 0 ? floods(world, tribe, x, z, op).slice() : [];
+        if (count > 0) { runs++; flooded = floods(world, tribe, x, z, op).slice(); }
+        else flooded = [];
       }
       editDestroysHouses(world, tribe, x, z, op, destroyed);
       const floodOnly = flooded.filter((id) => !destroyed.includes(id));

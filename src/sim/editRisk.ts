@@ -64,7 +64,9 @@ export function editFloodsHouses(
   protectedIds.length = 0;
   for (const house of world.houses) {
     if (house.tribe !== tribe) continue;
-    protectedTiles.push(Math.floor(house.z) * t.size + Math.floor(house.x));
+    const hx = Math.floor(house.x), hz = Math.floor(house.z);
+    if (hx < 0 || hz < 0 || hx >= t.size || hz >= t.size) continue; // same guard as editDestroysHouses
+    protectedTiles.push(hz * t.size + hx);
     protectedIds.push(house.id);
   }
   if (protectedTiles.length === 0) return out;

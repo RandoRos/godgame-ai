@@ -75,6 +75,15 @@ describe('createEditWarningCache', () => {
     return { fn: () => { n++; return result; }, calls: () => n };
   }
 
+  it('skips the flood predictor and its run count when the tribe has no houses', () => {
+    const w = mkWorld([]);
+    const p = counting([]);
+    const cache = createEditWarningCache(p.fn);
+    expect(cache.evaluate(w, 0, 3, 3, 'raise')).toBeNull();
+    expect(p.calls()).toBe(0);
+    expect(cache.floodRuns()).toBe(0);
+  });
+
   it('runs the flood predictor only when tile, op, hydrology or the house set changes', () => {
     const w = mkWorld([house(1, 10, 10), house(2, 20, 20)]);
     const p = counting([2]);
