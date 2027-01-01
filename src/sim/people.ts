@@ -506,6 +506,15 @@ function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boo
   return fireAt(world, tx, tz) === undefined;
 }
 
+/**
+ * Cheap subset of canSettle for chooseStep's neighbour bonus (#114): flat, outside yards, spaced from houses.
+ * Skips the swamp, river, bridge-approach and fire checks, which are rare and cost more per call.
+ */
+function siteFree(world: WorldState, ix: SimIndex, tx: number, tz: number): boolean {
+  if (Number.isNaN(flatHeight(world, ix, tx, tz))) return false; // also false out of bounds
+  return ix.yardCover[tz * ix.size + tx]! === 0 && !houseWithin(ix, tx, tz, MIN_HOUSE_SPACING - 1);
+}
+
 /** The fire or ruin on tile (tx, tz), if any (#77). Linear in fires, which are few. */
 export function fireAt(world: WorldState, tx: number, tz: number): Fire | undefined {
   const fires = world.fires;
@@ -1197,10 +1206,11 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
     if (isWaterBlocked(world, nx, nz)) continue;
     if (swampAtIx(world, ix, nx, nz)?.tribe === w.tribe) continue;
     if (stance === 'settle') {
-      if (!Number.isNaN(flatHeight(world, ix, nx, nz))) score += 2;
-      if (canSettle(world, ix, nx, nz)) score += 1;
-      // Bonus for flat neighbours of the target: drifts toward larger flat areas.
-      for (const [ex, ez] of DIRS) if (!Number.isNaN(flatHeight(world, ix, nx + ex, nz + ez))) score += 0.4;
+      // Flat land only attracts where a house could go (#114): a flat area with no free site left (yards, spacing,
+      // fires) scores like any other ground, so settlers drift off it toward free land instead of pacing on it.
+      if (canSettle(world, ix, nx, nz)) score += 3;
+      // Bonus for free flat sites next to the target: drifts toward larger free areas.
+      for (const [ex, ez] of DIRS) if (siteFree(world, ix, nx + ex, nz + ez)) score += 0.4;
       // Gentle attraction to fertile/moist soil near rivers.
       if (world.ecology) score += world.ecology.moisture[nz * ix.size + nx]! * 0.45;
     } else if (stance === 'attack') {
