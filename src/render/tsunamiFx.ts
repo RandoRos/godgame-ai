@@ -175,7 +175,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // At sea the sheet only shows where it stands clear of the ocean surface; on land even a film shows.
     // Ragged edges: break the tile-aligned outline of the flooded band with two scales of noise, and froth it.
     const brkE = foamNode.sample(P.xz.mul(0.13)).g.mul(0.6).add(foamNode.sample(P.xz.mul(0.47).add(0.3)).g.mul(0.4));
-    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(1.5)));
+    // A third, broad scale (~15 tiles) pushes the outline in and out by more than a tile, strongest at the edge
+    // itself so the band's core never gets holes.
+    const brkL = foamNode.sample(P.xz.mul(0.065).add(0.71)).g;
+    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(1.5)).add(brkL.sub(0.5).mul(float(1.0).sub(edge).mul(1.6))));
     // Shallow land water breaks into puddles as it drains (noise threshold on the depth).
     const pn = foamNode.sample(P.xz.mul(0.31).add(0.11)).g;
     const landVis = smoothstep(pn.mul(0.06).add(0.004), pn.mul(0.06).add(0.03), h);
@@ -205,7 +208,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const patLand = str.mul(0.55).add(lace2.mul(0.2)).add(bub.mul(0.12)).add(strN.sub(0.5).mul(0.7));
     const pat = clamp(mix(patLand, patSea, sea), 0.0, 1.0);
     const rim = float(1.0).sub(smoothstep(0.3, 0.75, edge.add(brkE.sub(0.5).mul(0.9)))).mul(land).mul(0.85);
-    const cov = clamp(max(max(foamA.mul(mix(float(1.8), float(1.0), sea)), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(uFoamAmt), 0.0, 1.0);
+    const cov = clamp(max(max(mix(min(foamA.mul(1.8), float(0.86)), foamA, sea), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(uFoamAmt), 0.0, 1.0);
     const foam = max(smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.14), pat), smoothstep(0.93, 1.0, cov)).mul(smoothstep(0.0, 0.08, cov))
       .mul(max(waterVis, wet.mul(0.9)));
     // Streaks of white water sliding down the wave face under the lip, and down cascades.
@@ -214,7 +217,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const faceFoam = crest.mul(smoothstep(0.58, 0.8, streak)).mul(0.45).mul(waterVis);
     const fallPat = foamNode.sample(vec2(dot(P.xz, tanF).mul(2.4), P.y.mul(0.42).add(t.mul(1.1)))).r;
     const fallFoam = fall.mul(smoothstep(0.15, 0.55, fallPat.add(0.25))).mul(waterVis).mul(uFoamAmt);
-    const foamAll = clamp(max(max(foam, faceFoam), fallFoam), 0.0, 1.0);
+    // Churned streaks always present in the land body, drawn out along the flow, thinning in shallow water.
+    const landStreak = land.mul(smoothstep(0.6, 0.82, str.mul(0.75).add(strN.mul(0.45)))).mul(smoothstep(0.02, 0.25, h))
+      .mul(0.75).mul(waterVis).mul(uFoamAmt);
+    const foamAll = clamp(max(max(max(foam, faceFoam), fallFoam), landStreak), 0.0, 1.0);
     // Foam shading: sunlit white, a cool blue-grey in its own thick folds (pattern lows) so it keeps texture.
     const fShade = mix(float(0.86), float(1.0), smoothstep(0.2, 0.8, pat));
     const foamCol = vec3(0.93, 0.97, 1.0).mul(sunIrr.mul(float(0.72).add(NdL.mul(0.4))).add(ambient)).mul(fShade);
@@ -334,7 +340,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   // Land sheet fade toward the grid's side edges (beach vertices of sea tiles get water all along the coast).
   const sideFade = new Float32Array(GRID_NV);
   for (let j = 0; j < GRID_NV; j++) {
-    const a = Math.min(1, Math.max(0, (GRID_HALF_W - Math.abs(j * GRID_DV - GRID_HALF_W)) / 1.5));
+    const a = Math.min(1, Math.max(0, (GRID_HALF_W - Math.abs(j * GRID_DV - GRID_HALF_W)) / 2.5));
     sideFade[j] = a * a * (3 - 2 * a);
   }
   const clock: WaveClock = {
@@ -383,7 +389,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         tsu[k * 4] = sample[2]!;
         tsu[k * 4 + 1] = sample[3]!;
         tsu[k * 4 + 2] = sample[0]!;
-        tsu[k * 4 + 3] = (sea ? f.taper[k]! : Math.min(1, Math.max(0, f.cover[k]! * 1.6 - 0.3)) * sideFade[j]!) * fl;
+        tsu[k * 4 + 3] = (sea ? f.taper[k]! : f.cover[k]! * sideFade[j]!) * fl;
         const sg = sample[5]!;
         flow[k * 4] = fr.dx * sg;
         flow[k * 4 + 1] = fr.dz * sg;
