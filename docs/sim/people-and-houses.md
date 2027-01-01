@@ -112,8 +112,8 @@ cooldown went away with capture in #77: a house that falls burns down, see
 ## How it connects
 
 - Reads [`PACING`](../../src/sim/pacing.ts#L6), the [spatial index](spatial-index.md), [`isWaterTile`](../../src/sim/terrain.ts#L68),
-  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L620)/[`isRiverTile`](../../src/sim/hydrology.ts#L631), the bridge helpers
-  ([`isWaterBlocked`](../../src/sim/hydrology.ts#L667), [`findBridgeSpan`](../../src/sim/hydrology.ts#L695), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L759), [`bridgeAxisAt`](../../src/sim/hydrology.ts#L641)),
+  [`fertilityMultiplier`](../../src/sim/hydrology.ts#L627)/[`isRiverTile`](../../src/sim/hydrology.ts#L638), the bridge helpers
+  ([`isWaterBlocked`](../../src/sim/hydrology.ts#L674), [`findBridgeSpan`](../../src/sim/hydrology.ts#L702), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L766), [`bridgeAxisAt`](../../src/sim/hydrology.ts#L648)),
   the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L52): wave draft, recall window), and
   [`timberMultiplier`](../../src/sim/ecology.ts#L182)/[`isRoadTile`](../../src/sim/ecology.ts#L172)/[`recordRoadStep`](../../src/sim/ecology.ts#L142).
 - Emits house and walker events ([events](events.md)) that render uses to rebuild houses and spawn effects.

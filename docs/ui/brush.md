@@ -30,22 +30,27 @@ To change the drag repeat rate, pass `intervalMs` in the `attachInput` options i
 
 ## Cursor feedback: `brushFeedback.ts`
 
-[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L218)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
+[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L229)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
 additive materials. It never touches sim state.
 
 - **None** (`{ kind: 'none' }`, the inspect cursor, or any armed order): nothing is drawn.
-- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L69) = 1.05 above its highest corner):
+- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L80) = 1.05 above its highest corner):
   draped outline, pillars, rim, level lines, wall curtains, top glow, and 3 arrows rising (raise) or sinking (lower, orange).
 - **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, flood blue; red-grey when unaffordable).
   Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L22), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L18), and 3 for flood.
 - `pulse()` flashes when an action is emitted (`main.ts` calls it in `emit`).
 - **Blocked** raise/lower (`blocked: true`): the column turns red-grey (`POOR`) with lower gains, and the arrows are hidden.
+- **Warning** raise/lower (`warn: true`, [#115](https://github.com/RandoRos/godgame-ai/issues/115)): the edit is allowed but would destroy or flood the player's houses. The
+  column turns amber (`WARN`) with a ~1.4 Hz pulse, and `setWarnTiles(tiles)` draws an outline, corner posts and a halo on each
+  house at risk (at most 32), built into the existing brush meshes so no draw calls are added. `blocked` wins over `warn`.
 - With `trackShift` (default true) holding Shift or Ctrl previews the opposite terrain tool, matching `decideInputMode`.
 
-[`brushModeOf`](../../src/ui/brushFeedback.ts#L44)`(powerSource, blocked = false)` maps the power bar state to a
-[`BrushMode`](../../src/ui/brushFeedback.ts#L15) (`none`, `raise`/`lower` with `blocked`, or `power`). Each frame `main.ts`
+[`brushModeOf`](../../src/ui/brushFeedback.ts#L48)`(powerSource, blocked = false, warn = false)` maps the power bar state to a
+[`BrushMode`](../../src/ui/brushFeedback.ts#L15) (`none`, `raise`/`lower` with `blocked` and `warn`, or `power`). Each frame `main.ts`
 uses `{ kind: 'none' }` while an order is armed, else `brushModeOf(powerBar, blocked)` with `blocked` from `canEditTile(world, 0, x, z, op)` for
-the hovered tile and the armed op, so only the edit you would make is checked.
+the hovered tile and the op a click would fire (the armed op, inverted while Shift/Ctrl is held, via `effectiveTerrainOp`), so only
+the edit you would make is checked. When it is allowed, `warn` and the marked houses come from the
+[house-loss warning](../sim/sculpt-cost-and-territory.md#house-loss-warning-115).
 
 ## Tile outline: `highlight.ts`
 
