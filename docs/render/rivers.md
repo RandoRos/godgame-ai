@@ -77,7 +77,7 @@ Tuning knobs are listed in [tuning](../tuning.md#water-look).
 | `river-wheels` | `InstancedMesh` of spinning watermill wheels. | 1 |
 | `river-rocks` | `InstancedMesh` of bank rocks (3 wet stones per instance, per-instance yaw, scale and squash, and a hashed tint: cool slate, warm stone or mossy grey). Excluded from the ocean reflection. | 1 |
 
-Every mesh stays within 7 vertex buffers ([`countVertexBuffers`](../../src/render/propsKit.ts#L137)); `tests/renderFreshwater.test.ts`
+Every mesh stays within 7 vertex buffers ([`countVertexBuffers`](../../src/render/propsKit.ts#L209)); `tests/renderFreshwater.test.ts`
 checks it on the fixture.
 
 ## Falls
