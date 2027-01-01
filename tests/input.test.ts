@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PlayerAction, PowerId } from '../src/sim/types';
-import { createInputController, type PointerLike, type RepeatTimers } from '../src/ui/brush';
+import {
+  createInputController, DRAG_DEADZONE_PX, HOLD_DELAY_MS, HOLD_REPEAT_MS, type PointerLike, type RepeatTimers,
+} from '../src/ui/brush';
 import {
   actionFor, canAfford, decideInputMode, matchHotkey, toggleSelection, toggleTerrainMode, type TerrainMode,
 } from '../src/ui/inputLogic';
@@ -85,17 +87,19 @@ function fakeTimers() {
 
 function setup(opts: {
   selected?: PowerId | null; affordable?: boolean; terrain?: TerrainMode; canEdit?: boolean | ((op: 'raise' | 'lower') => boolean);
+  /** Override the pick, e.g. to model the surface shifting under a still cursor. */
+  pick?: (p: ScreenPos) => PickResult;
 } = {}) {
   const t = fakeTimers();
   let now = 0;
   const emitted: PlayerAction[] = [];
   // Screen x maps straight to world x, so moving the pointer moves the target.
-  const pick = (p: ScreenPos): PickResult => ({
+  const pick = opts.pick ?? ((p: ScreenPos): PickResult => ({
     vertex: { x: p.clientX, z: p.clientY }, tile: { x: p.clientX, z: p.clientY }, point: { x: p.clientX, z: p.clientY },
-  });
+  }));
   const state = { selected: opts.selected ?? null, terrain: opts.terrain !== undefined ? opts.terrain : 'raise' as TerrainMode };
   const ctl = createInputController({
-    pick, emit: (a) => emitted.push(a), intervalMs: 100, now: () => now, timers: t.timers,
+    pick, emit: (a) => emitted.push(a), now: () => now, timers: t.timers,
     powers: {
       selected: () => state.selected,
       affordable: () => opts.affordable ?? true,
@@ -105,7 +109,9 @@ function setup(opts: {
   });
   const ev = (x: number, z: number, pointerId = 1, button = 0, shiftKey = false): PointerLike =>
     ({ clientX: x, clientY: z, pointerId, button, shiftKey, ctrlKey: false });
-  return { ctl, t, emitted, ev, state, advance: (ms: number) => { now += ms; } };
+  /** Advance the clock in 10 ms steps, firing the poll timer at each step like a real setInterval. */
+  const hold = (ms: number) => { for (let i = 0; i < ms; i += 10) { now += 10; t.fire(); } };
+  return { ctl, t, emitted, ev, state, hold, advance: (ms: number) => { now += ms; } };
 }
 
 describe('createInputController', () => {
@@ -143,16 +149,16 @@ describe('createInputController', () => {
     expect(s.t.live.size).toBe(0);
   });
 
-  it('repeat is throttled and re-picks at the last pointer position', () => {
+  it('hold repeats re-pick at the last pointer position', () => {
     const s = setup();
     s.ctl.down(s.ev(1, 1));
     expect(s.emitted).toEqual([{ kind: 'raise', tribe: 0, x: 1, z: 1 }]);
-    s.advance(50); s.t.fire();
-    expect(s.emitted).toHaveLength(1); // throttled
-    s.advance(10); s.ctl.move({ clientX: 5, clientY: 6 }); // still throttled, but position recorded
-    expect(s.emitted).toHaveLength(1);
-    s.advance(40); s.t.fire();
+    s.hold(HOLD_DELAY_MS - 10);
+    expect(s.emitted).toHaveLength(1); // still inside the hold delay
+    s.ctl.move({ clientX: 5, clientY: 6 }); // new tile: immediate edit
     expect(s.emitted[1]).toEqual({ kind: 'raise', tribe: 0, x: 5, z: 6 });
+    s.hold(HOLD_DELAY_MS);
+    expect(s.emitted[2]).toEqual({ kind: 'raise', tribe: 0, x: 5, z: 6 });
   });
 
   it('end, cancel and lostpointercapture-style end stop repeats', () => {
@@ -177,6 +183,122 @@ describe('createInputController', () => {
     const s = setup({ selected: 'swamp', affordable: false });
     s.ctl.down(s.ev(3, 4));
     expect(s.emitted).toEqual([]);
+  });
+
+  it('a quick click (shorter than the hold delay) edits exactly once (#116)', () => {
+    const s = setup();
+    s.ctl.down(s.ev(3, 3));
+    s.hold(180);
+    s.ctl.end(1);
+    s.hold(1000);
+    expect(s.emitted).toEqual([{ kind: 'raise', tribe: 0, x: 3, z: 3 }]);
+  });
+
+  it('holding edits once, waits HOLD_DELAY_MS, then repeats every HOLD_REPEAT_MS (#116)', () => {
+    const times: number[] = [];
+    const s = setup();
+    s.ctl.down(s.ev(3, 3));
+    times.push(0);
+    for (let clock = 10; clock <= 1000; clock += 10) {
+      const before = s.emitted.length;
+      s.hold(10);
+      if (s.emitted.length > before) times.push(clock);
+    }
+    expect(times).toEqual([0, 330, 530, 730, 930]);
+    expect(HOLD_DELAY_MS).toBe(330);
+    expect(HOLD_REPEAT_MS).toBe(200);
+  });
+
+  it('moving onto a new tile edits it at once and restarts the hold delay (#116)', () => {
+    const s = setup();
+    s.ctl.down(s.ev(10, 10));
+    s.hold(HOLD_DELAY_MS + 50); // one repeat on the first tile
+    expect(s.emitted).toHaveLength(2);
+    s.ctl.move({ clientX: 20, clientY: 10 });
+    expect(s.emitted).toHaveLength(3);
+    expect(s.emitted[2]).toMatchObject({ x: 20, z: 10 });
+    s.hold(HOLD_DELAY_MS - 10);
+    expect(s.emitted).toHaveLength(3); // the new tile waits the full delay again
+    s.hold(10);
+    expect(s.emitted).toHaveLength(4);
+  });
+
+  it('moving within the same tile edits nothing (#116)', () => {
+    // Tiles are 10 px wide in this fake pick.
+    const s = setup({ pick: (p) => ({ vertex: { x: 0, z: 0 }, tile: { x: Math.floor(p.clientX / 10), z: 0 }, point: { x: 0, z: 0 } }) });
+    s.ctl.down(s.ev(1, 0));
+    for (let x = 2; x < 10; x++) s.ctl.move({ clientX: x, clientY: 0 });
+    expect(s.emitted).toHaveLength(1);
+    s.ctl.move({ clientX: 12, clientY: 0 });
+    expect(s.emitted.map((a) => (a as { x: number }).x)).toEqual([0, 1]);
+  });
+
+  it('a repeat re-pick that lands on a neighbour does not fire an extra immediate edit (#116)', () => {
+    // The surface rises under a still cursor: after the first step the same screen position picks tile 6.
+    let shifted = false;
+    const s = setup({ pick: (p) => {
+      const x = shifted ? p.clientX + 1 : p.clientX;
+      return { vertex: { x, z: 0 }, tile: { x, z: 0 }, point: { x, z: 0 } };
+    } });
+    s.ctl.down(s.ev(5, 0));
+    shifted = true;
+    s.hold(HOLD_DELAY_MS);
+    expect(s.emitted.map((a) => (a as { x: number }).x)).toEqual([5, 6]);
+    s.hold(HOLD_REPEAT_MS - 10);
+    expect(s.emitted).toHaveLength(2); // the neighbour kept the repeat cadence, no immediate step
+    s.hold(10);
+    expect(s.emitted).toHaveLength(3);
+  });
+
+  it('pointer jitter inside the dead-zone does not count as a new tile (#116)', () => {
+    // Edge of a raised tile: a 1 px move flips the pick between tiles 5 and 6.
+    const s = setup({ pick: (p) => {
+      const x = p.clientX >= 100 ? 6 : 5;
+      return { vertex: { x, z: 0 }, tile: { x, z: 0 }, point: { x, z: 0 } };
+    } });
+    s.ctl.down(s.ev(99, 0));
+    s.ctl.move({ clientX: 100, clientY: 0 });
+    s.ctl.move({ clientX: 99, clientY: 0 });
+    s.ctl.move({ clientX: 100, clientY: 1 });
+    expect(s.emitted).toHaveLength(1);
+    s.ctl.move({ clientX: 99 + DRAG_DEADZONE_PX, clientY: 0 }); // a real move onto tile 6
+    expect(s.emitted.map((a) => (a as { x: number }).x)).toEqual([5, 6]);
+  });
+
+  it('refused edits do not use up timing (#116)', () => {
+    let allowed = false;
+    const s = setup({ canEdit: () => allowed });
+    s.ctl.down(s.ev(3, 3));
+    s.hold(500);
+    expect(s.emitted).toHaveLength(0);
+    allowed = true; // e.g. mana arrives
+    s.hold(10);
+    expect(s.emitted).toHaveLength(1); // the pending first step fires on the next poll
+    s.hold(HOLD_DELAY_MS - 10);
+    expect(s.emitted).toHaveLength(1);
+    s.hold(10);
+    expect(s.emitted).toHaveLength(2);
+    allowed = false;
+    s.hold(HOLD_REPEAT_MS * 2);
+    expect(s.emitted).toHaveLength(2);
+    allowed = true;
+    s.hold(10);
+    expect(s.emitted).toHaveLength(3); // refused repeat retried, not skipped
+  });
+
+  it('a second pointerdown cancels the old timer and restarts the hold delay (#116)', () => {
+    const s = setup();
+    s.ctl.down(s.ev(1, 1));
+    s.hold(100);
+    expect(s.emitted).toHaveLength(1);
+    s.ctl.down(s.ev(2, 2, 2)); // second pointerdown cancels the old timer and starts a fresh delay
+    expect(s.t.live.size).toBe(1);
+    expect(s.emitted).toHaveLength(2);
+    s.hold(HOLD_DELAY_MS - 10);
+    expect(s.emitted).toHaveLength(2);
+    s.hold(10);
+    expect(s.emitted).toHaveLength(3);
+    expect(s.emitted[2]).toMatchObject({ x: 2, z: 2 });
   });
 
   it('middle/right buttons are ignored', () => {
