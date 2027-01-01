@@ -135,7 +135,7 @@ export function createEffectsLayer(scene: THREE.Scene): EffectsLayer {
           const y = ground(e.x, e.z);
           if (e.cause === 'combat') {
             spawnBurst(e.x, y + 0.25, e.z, 12, 1.6, 2.2, 0.55, 1.0, 4.5, e.tribe === 0 ? C_BLUE : C_RED);
-          } else if (e.cause === 'drown') {
+          } else if (e.cause === 'drown' || e.cause === 'tsunami') {
             spawnBurst(e.x, Math.max(y, 0.2), e.z, 10, 1.4, 2.0, 0.5, 0.95, 5.0, C_WATER);
           } else {
             spawnBurst(e.x, y + 0.2, e.z, 10, 1.2, 1.8, 0.6, 1.1, 2.2, C_SWAMP);
@@ -178,9 +178,14 @@ export function createEffectsLayer(scene: THREE.Scene): EffectsLayer {
           } else if (e.power === 'swamp') {
             spawnRing(e.x, y, e.z, 0.3, 2.4, 0.7, C_SWAMP);
             spawnBurst(e.x, y + 0.2, e.z, 16, 1.8, 1.9, 0.8, 1.2, 2.0, C_SWAMP);
-          } else {
-            spawnRing(e.x, Math.max(y, 0.25), e.z, 0.6, 5.0, 0.9, C_WATER);
           }
+          break;
+        }
+        case 'tsunamiHit': {
+          // Placeholder landfall splash (#44) until the wave visual lands: a water ring and spray at the target.
+          const y = Math.max(ground(e.x, e.z), 0.25);
+          spawnRing(e.x, y, e.z, 0.6, 5.0, 0.9, C_WATER);
+          spawnBurst(e.x, y + 0.3, e.z, 24, 3.0, 3.2, 0.8, 1.4, 5.0, C_WATER);
           break;
         }
       }
