@@ -33,6 +33,8 @@ Hard rules:
 
 ## Art direction
 Targets: `docs/art/reference-target-3.jpg` is the current main target; `docs/art/README.md` lists every reference, including the detail sheets for terrain, riverbanks and buildings and the texture sheets for grass, rock, dirt, cobble and sand. Stylized-realistic premium fantasy god game, high detail, warm sunlight.
+- **Fidelity target (owner decision):** the four end-goal images `docs/art/reference-endgoal-{fortified,terraform,citadel-knight,burning-raid}.jpg`, at 60 FPS on High (see Verification scope). Their debug-panel FPS and HUD numbers are not targets.
+- Tribe identity must stay readable at the default zoom: units, banners and shields in clear blue and red.
 - Terrain keeps the Populous terraced look, but each height step reads as a cliff with layered rock and earth strata, topped by lush grass with a soft grass lip. Sandy beaches, rocks in the surf.
 - Water: clear turquoise shallows, deep teal-blue sea, white surf foam along coasts, soft clouds and haze.
 - Buildings: dense medieval villages (thatched and timber-framed cottages, stone houses, red or blue roofs by tribe, castles with banners), fences, fields, animals, trees.
@@ -87,7 +89,8 @@ Keep visual checks reproducible so before/after diffs are real:
   - Rivers, lakes, bridges, water: `preview.html?view=river&shot=wide&sunT=0&q=high` plus the relevant close-up (`shot=falls|lake|meander|delta`).
   - UI & HUD: `ui-preview.html` plus one fixed load of `/` at `1280×800`.
 - **Primary backend (WebGPU)**: always verify on native WebGPU (`WebGPURenderer`). For shader/MRT/post or renderer-init/fallback changes, also do one WebGL2 load (`navigator.gpu` hidden) and check for console errors — minor visual differences on WebGL2 are acceptable, and WebGL2 screenshots/perf are not needed on routine PRs.
-- **Perf delta**: for render PRs, include a 1-line before/after delta from `preview.html?perf=1&sunT=0` on WebGPU (`calls`, `triangles`, `cpuAvgMs`).
+- **Perf budget (owner decision): 60 FPS on High.** On the reference machine (Apple M3 Pro, WebGPU, 1280×800, `q=high`): frame ≤ 16.7 ms, GPU ≤ ~12 ms, CPU `cpuAvgMs` ≤ ~6 ms. The 28 FPS in the art targets' debug panels is not a target.
+- **Perf delta**: every render PR includes a before/after delta from `preview.html?perf=1&sunT=0` on WebGPU (`calls`, `triangles`, `cpuAvgMs`, GPU pass times), and from the end-goal-scale stress preset once #109 adds it. A PR that breaks the budget optimises first or moves the cost to a lower quality preset; it doesn't merge over budget.
 
 ## Roles and models
 Pick the cheapest tier that fits the task's ambiguity; escalate up one tier only when blocked, touching shaders or `src/sim/types.ts` contracts, or making open-ended architecture/design calls.
@@ -112,6 +115,13 @@ Pick the cheapest tier that fits the task's ambiguity; escalate up one tier only
 - Reviewer: reads the diff, edits nothing, returns a verdict with findings by severity and `file:line`.
 - Tester: edits only `tests/**`. Reports bugs with a minimal repro instead of fixing `src/`. Browser checks use `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`; screenshots go to `/tmp`.
 - Runner: runs commands and reports output. Doesn't change code.
+
+### Model and effort for graphics work (owner decision)
+- **Graphics epic #78 and its sub-issues always run on the Top tier at the highest effort**, including small look tweaks. Claude: `godgame-art-director` on `claude-opus-5.5`. Gemini: `Gemini Neon (High)`. Never a Mid or Fast model for this work.
+- **Reviews** of #78 PRs also run on the Top tier.
+- **Effort comes from the chat, not the agent.** Kiro agent configs (`~/.kiro/agents/*.json`) set `model` only; there is no effort field. Before dispatching #78 work, the orchestrator checks that the chat's **Effort** slider (under the model picker) is at the top level. If it isn't, ask the owner to raise it first.
+- **Don't downgrade the agent configs.** `godgame-art-director`, `godgame-builder` and `godgame-ui-designer` stay on `claude-opus-5.5`; change them only with the owner's approval.
+- If Kiro workflows get enabled later (`kiroAgent.workflows.enabled`), pin `effortLevel` to the highest level in the recipe for these steps.
 
 ## GitHub
 Repo: https://github.com/RandoRos/godgame-ai (public). Applies to every agent, including Gemini.
