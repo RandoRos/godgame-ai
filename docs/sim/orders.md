@@ -2,7 +2,7 @@
 
 **Purpose.** Since #53 the command bar offers four orders. They map onto the three sim stances
 ([`TribeStance`](../../src/sim/types.ts#L69)) plus the tribe banner. All walker movement for them is decided in
-[`stanceGoal`](../../src/sim/people.ts#L1082); fighting itself is automatic and independent of the order
+[`stanceGoal`](../../src/sim/people.ts#L1106); fighting itself is automatic and independent of the order
 ([combat](combat-stances-banners.md)).
 
 | UI order | Key | Queued actions (tribe 0) | Sim state afterwards |
@@ -32,13 +32,13 @@ same pair, so its walkers recall too.
 
 ## Settle (no banner): auto-engage and settling
 
-The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1082)):
+The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1106)):
 
 1. **Hold** when an enemy walker stands on or next to it, and fight.
 2. **Recall** (below), if the window is open. Recalling walkers head home with pull 3.2; they fight only an enemy next
    to them and don't raid.
 3. **Auto-engage.** The nearest enemy walker or enemy house within
-   [`settleAggroRadius`](../../src/sim/pacing.ts#L42) (3, Manhattan) that the walker can reach, in any territory: pull 2.8.
+   [`settleAggroRadius`](../../src/sim/pacing.ts#L59) (3, Manhattan) that the walker can reach, in any territory: pull 2.8.
    Next to an enemy house the walker holds and raids it.
 4. **Village alarm.** The nearest active alarm of its tribe within `alarmRadius` (8): pull 3.0
    ([combat](combat-stances-banners.md#settlers-fight-without-orders)).
@@ -53,31 +53,31 @@ raids burn a house only inside the victim's heartland; at a contested border the
 
 ## Recall
 
-[`isRecallingHome`](../../src/sim/people.ts#L916) is true when the tribe is in `settle` without a banner, the tick is before
-`recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L57)
+[`isRecallingHome`](../../src/sim/people.ts#L940) is true when the tribe is in `settle` without a banner, the tick is before
+`recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L74)
 (5, Manhattan) from every one of its houses. Such a walker:
 
 - marches toward the tribe's **home hub** with pull 3.2, at `marchMoveTicks`;
 - doesn't settle on the way.
 
-The home hub ([`homeHub`](../../src/sim/people.ts#L861)) is the highest-level house of the tribe, the nearest one on ties. Once a
+The home hub ([`homeHub`](../../src/sim/people.ts#L885)) is the highest-level house of the tribe, the nearest one on ties. Once a
 walker is within 5 tiles of any of its houses it settles normally. Auto-engage still comes first.
 
 ## Expand
 
 Expand is `settle` with a banner. Pioneers are tracked explicitly (fixed in #80,
-[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L931) decides who goes:
+[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L955) decides who goes:
 
 - walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L162)): released by a house as pioneers,
-  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L954);
-- every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L61) (3) walkers out.
+  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L978);
+- every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L78) (3) walkers out.
 
 A walker that gave up on the current banner (below) is never a pioneer.
 
 At the start of each `stepPeople`, `recruitPioneers` flags walkers already out (in array order, skipping those that gave
-up on this banner) until the tribe has [`expandMaxPioneers`](../../src/sim/pacing.ts#L63) (4) flagged pioneers.
+up on this banner) until the tribe has [`expandMaxPioneers`](../../src/sim/pacing.ts#L80) (4) flagged pioneers.
 
-A pioneer more than [`expandSettleRadius`](../../src/sim/pacing.ts#L59) (4, Manhattan) from the banner steps toward it with
+A pioneer more than [`expandSettleRadius`](../../src/sim/pacing.ts#L76) (4, Manhattan) from the banner steps toward it with
 pull 2.8 at `marchMoveTicks` and doesn't settle on the way. Within 4 tiles the pull drops to 1.1 and it settles normally, so
 the new village grows around the banner. Walkers that aren't pioneers keep settling at home. Settler combat comes first
 for pioneers too ([settlers fight without orders](combat-stances-banners.md#settlers-fight-without-orders)).
@@ -99,8 +99,8 @@ soon as the tribe leaves `settle` or the banner is removed.
 
 The anchor is the banner, or the home hub when there is none.
 
-1. `findNearbyEnemy` with radius [`defendAggroRadius`](../../src/sim/pacing.ts#L51) (8, Manhattan from the walker), counting
-   only enemies within [`defendLeashRadius`](../../src/sim/pacing.ts#L53) (10, Manhattan) of the anchor.
+1. `findNearbyEnemy` with radius [`defendAggroRadius`](../../src/sim/pacing.ts#L68) (8, Manhattan from the walker), counting
+   only enemies within [`defendLeashRadius`](../../src/sim/pacing.ts#L70) (10, Manhattan) of the anchor.
    Adjacent: hold. Within 8: intercept with pull 3.4.
 2. Otherwise march to the anchor with pull 3.2 and hold once within distance 1 of it.
 
@@ -108,7 +108,7 @@ Walkers merge with `gatherMergeChance` (0.55) and houses muster fighters ([peopl
 
 ## Attack
 
-1. The nearest enemy walker or house within [`attackAggroRadius`](../../src/sim/pacing.ts#L65) (3) (walkers first at equal
+1. The nearest enemy walker or house within [`attackAggroRadius`](../../src/sim/pacing.ts#L82) (3) (walkers first at equal
    distance). Adjacent: hold. Otherwise go for it with pull 3.4.
 2. With a banner more than 2 tiles away: march to the banner with pull 3.4.
 3. Near the banner: go for the nearest enemy anywhere with pull 3.2; with no enemy left, hold within 1 of the banner.

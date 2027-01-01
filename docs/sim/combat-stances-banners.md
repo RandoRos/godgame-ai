@@ -11,7 +11,7 @@ All of it lives in [`people.ts`](../../src/sim/people.ts); stance and banner cha
 
 ## Stances: where walkers go (`stanceGoal`)
 
-[`stanceGoal`](../../src/sim/people.ts#L1082) picks a target tile and a pull weight per walker. The full rules, including the
+[`stanceGoal`](../../src/sim/people.ts#L1106) picks a target tile and a pull weight per walker. The full rules, including the
 Recall window and Expand pioneers, are on the [orders](orders.md) page.
 
 | Stance | UI order | Goal, in priority order | Pull | Holds when |
@@ -50,12 +50,12 @@ The rival AI decides when a wave starts and ends ([AI](ai.md#attack-waves)).
 There is no diplomacy: the other tribe is always an enemy. The rules are the same for both tribes.
 
 - **Engage.** A settler (stance `settle`, Expand pioneers included) walks to the nearest enemy walker or enemy house
-  within [`settleAggroRadius`](../../src/sim/pacing.ts#L42) (3, Manhattan) that it can reach, in any territory and from the first minute.
+  within [`settleAggroRadius`](../../src/sim/pacing.ts#L59) (3, Manhattan) that it can reach, in any territory and from the first minute.
   Next to an enemy house it holds and raids it. Recalling walkers keep heading home; they only fight an enemy walker
   that is next to them, and don't raid.
 - **Village alarm.** When an enemy damages a house of tribe T or hits one of T's settlers, the spot becomes an alarm
-  ([`raiseAlarm`](../../src/sim/aiState.ts#L78)). For [`alarmTicks`](../../src/sim/pacing.ts#L49) (300 = 30 s, refreshed by each new hit within 2 tiles) T's settlers within
-  [`alarmRadius`](../../src/sim/pacing.ts#L47) (8, Manhattan) march to it; once close, the engage rule takes over. Alarms live in the AI memory
+  ([`raiseAlarm`](../../src/sim/aiState.ts#L78)). For [`alarmTicks`](../../src/sim/pacing.ts#L66) (300 = 30 s, refreshed by each new hit within 2 tiles) T's settlers within
+  [`alarmRadius`](../../src/sim/pacing.ts#L64) (8, Manhattan) march to it; once close, the engage rule takes over. Alarms live in the AI memory
   (at most 4 per tribe), like provocation and recall, so a cloned world starts without them.
 - **Provocation.** A fight or raid provokes the victim's tribe only inside its heartland
   ([`invadesTerritory`](../../src/sim/people.ts#L180)): the victim has a house within `territoryRadius` (4, Chebyshev) of
@@ -66,7 +66,7 @@ There is no diplomacy: the other tribe is always an enemy. The rules are the sam
 
 Each tribe-0 walker pairs with the first tribe-1 walker within Manhattan distance 1 that hasn't fought this tick. Any
 two opposing walkers that meet fight, whatever their orders. A hit on a settler raises its tribe's village alarm.
-Each side's power is [`combatPower`](../../src/sim/people.ts#L814)`(walkerCombatStrength(w), myHeight − enemyHeight)` (people plus
+Each side's power is [`combatPower`](../../src/sim/people.ts#L838)`(walkerCombatStrength(w), myHeight − enemyHeight)` (people plus
 the [veteran bonus](veterans-and-soldiers.md#veteran-bonus)), where the height bonus is
 `clamp(dh × highGroundBonus, −0.25, +0.5)` (so +1 level = +25%, +2 levels or more = +50%).
 The winner is drawn with `rng() × (powA + powB) < powA`. The loser takes one hit (`combatHit`): its veteran bonus drops
@@ -82,9 +82,9 @@ garrison's base is `(max(raidMinGarrison, population) + houseStrengthBonus) × (
 people plus the house's veteran bonus, +50% per level, so a castle defends at 3×), with the opposite height modifier.
 
 - Attacker wins: the house loses one person (`houseDamaged`). The last person only falls when
-  [`siegeBurns`](../../src/sim/people.ts#L1568) holds, and then the house **burns down** (#77): it never changes owner.
+  [`siegeBurns`](../../src/sim/people.ts#L1609) holds, and then the house **burns down** (#77): it never changes owner.
   - A **siege** is needed: attackers of the raider's tribe with total combat strength ≥
-    [`burnMinStrength`](../../src/sim/pacing.ts#L87) (9) standing orthogonally next to the house. Because 9 > `maxStrength` (8),
+    [`burnMinStrength`](../../src/sim/pacing.ts#L104) (9) standing orthogonally next to the house. Because 9 > `maxStrength` (8),
     which also caps people plus veteran bonus, a single walker never burns a house.
   - Under an **Attack** or **Defend** order a won siege always burns the house.
   - **Settlers** without orders (Expand pioneers too) burn it only when they invade the house tribe's heartland
@@ -97,15 +97,15 @@ people plus the house's veteran bonus, +50% per level, so a castle defends at 3�
 
 ## Burning houses (#77)
 
-[`igniteHouse`](../../src/sim/people.ts#L533) takes the house out of `world.houses` at once (no people, mana, territory, growth
+[`igniteHouse`](../../src/sim/people.ts#L557) takes the house out of `world.houses` at once (no people, mana, territory, growth
 or raids from then on) and adds a [`Fire`](../../src/sim/types.ts#L49) to `world.fires` (`houseIgnited`). Its people split:
-`floor(people × `[`fireFleeShare`](../../src/sim/pacing.ts#L99)`)` flee as one walker (`walkerSpawned`, reason `evict`) on the
+`floor(people × `[`fireFleeShare`](../../src/sim/pacing.ts#L116)`)` flee as one walker (`walkerSpawned`, reason `evict`) on the
 nearest free land within `HOUSE_EVICT_RADIUS`, the rest die. A siege burn finds one person left, who dies at the default 0.5.
 Because the house leaves `world.houses` at ignition, a tribe whose last house burns is eliminated at once if it has no
 walkers, as it was by a capture before.
 
 [`stepFires`](../../src/sim/fire.ts#L34) (once per tick in `tickWorld`, after people) runs each fire through
-[`fireStageTicks`](../../src/sim/pacing.ts#L94):
+[`fireStageTicks`](../../src/sim/pacing.ts#L111):
 
 | Stage | Ticks | Event on entry | Notes |
 |---|---|---|---|
@@ -114,13 +114,13 @@ walkers, as it was by a capture before.
 | 3 smoldering ruin | 1200 (2 min) | `houseBurning` (stage 3), `houseBurnedDown` | Charred ruin. |
 | cleared | | `ruinCleared` | The tile is free again. |
 
-- A fire or ruin blocks settling on its tile (`canSettle` via [`fireAt`](../../src/sim/people.ts#L519)). Its neighbours' land
+- A fire or ruin blocks settling on its tile (`canSettle` via [`fireAt`](../../src/sim/people.ts#L543)). Its neighbours' land
   levels ignore it.
 - A fire whose tile turns to water (flood, river) goes out at once (`ruinCleared`).
 
 ### Fire spread (off by default)
 
-With [`fireSpread`](../../src/sim/pacing.ts#L101) on, each burning fire (stage 1 or 2) that existed at the start of the tick
+With [`fireSpread`](../../src/sim/pacing.ts#L118) on, each burning fire (stage 1 or 2) that existed at the start of the tick
 ([`spreadFire`](../../src/sim/fire.ts#L117)) ignites:
 
 - each house of either tribe within `fireSpreadRadius` (Chebyshev, 2) with `fireSpreadHouseChance` (0.003) per tick

@@ -117,7 +117,7 @@ player's territory, so no rival edit may touch them.
 - [`riskyEdit`](../../src/sim/ai.ts#L395) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
   It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L119) and refuses the edit when a moved vertex is a corner of any
   house tile (either tribe), or when the edit reshapes a river or its banks while one of the rival's own houses lies
-  within [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L246) (4, Chebyshev).
+  within [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L263) (4, Chebyshev).
 - [`wouldFloodTiles`](../../src/sim/hydrology.ts#L513) is true (fixed in [#86](https://github.com/RandoRos/godgame-ai/issues/86)).
   Before queueing a selected edit, the AI runs a trial `routeWater` pass on a scratch copy of `terrain.heights`
   (capped at `AI_MAX_HYDRO_TRIALS` = 3 trials per step) and rejects any edit that would route freshwater (`flow > 0`)

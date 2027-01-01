@@ -18,9 +18,9 @@ Houses carry a sim-private `age` field ([`HouseState`](../../src/sim/people.ts#L
 
 | Field | Value |
 |---|---|
-| [`houseVeteranTicks`](../../src/sim/pacing.ts#L144) | 1200 ticks (2 min) per +1 |
-| [`houseMaxBonus`](../../src/sim/pacing.ts#L146) | `[0, 1, 2, 3, 4, 5]`: tent +1, hut +2, cottage +3, manor +4, castle +5 |
-| [`maxStrength`](../../src/sim/pacing.ts#L21) | 8 (exported as [`MAX_STRENGTH`](../../src/sim/people.ts#L21)) |
+| [`houseVeteranTicks`](../../src/sim/pacing.ts#L161) | 1200 ticks (2 min) per +1 |
+| [`houseMaxBonus`](../../src/sim/pacing.ts#L163) | `[0, 1, 2, 3, 4, 5]`: tent +1, hut +2, cottage +3, manor +4, castle +5 |
+| [`maxStrength`](../../src/sim/pacing.ts#L38) | 8 (exported as [`MAX_STRENGTH`](../../src/sim/people.ts#L21)) |
 
 The bonus is combat-only (fixed in #80, [#58](https://github.com/RandoRos/godgame-ai/issues/58)). A walker carries it in a
 sim-private `veteran` field next to its `strength` (people); it is not people, so `tribePopulation`, mana income and AI
@@ -66,7 +66,7 @@ the tooltip says.
 ## Burning still needs a siege
 
 The siege threshold went from 6 to 9 with the new cap (then `captureMinStrength`, now
-[`burnMinStrength`](../../src/sim/pacing.ts#L87) since houses burn instead of changing owner, #77), so it stays above
+[`burnMinStrength`](../../src/sim/pacing.ts#L104) since houses burn instead of changing owner, #77), so it stays above
 `maxStrength` (8) and a single walker can never take a house's last defender ([combat](combat-stances-banners.md#raids-stephouseraids-every-raidperiodticks--10)).
 
 Tests: `tests/pacing.test.ts` "houses train stronger settlers the longer they stand, up to tier & maxStrength caps (#40)" and

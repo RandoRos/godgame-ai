@@ -6,8 +6,8 @@ growing a castle.
 
 ## When it runs
 
-In [`stepPeople`](../../src/sim/people.ts#L1257), after raids and before the house update, on ticks where `tick > 0`,
-`tick % houseMergePeriodTicks === 0` ([`houseMergePeriodTicks`](../../src/sim/pacing.ts#L134) = 300, every 30 s) and there are
+In [`stepPeople`](../../src/sim/people.ts#L1284), after raids and before the house update, on ticks where `tick > 0`,
+`tick % houseMergePeriodTicks === 0` ([`houseMergePeriodTicks`](../../src/sim/pacing.ts#L151) = 300, every 30 s) and there are
 at least two houses. It applies to both tribes.
 
 ## Who absorbs whom
@@ -33,7 +33,7 @@ The **victim** is the lowest-ranked blocker that the hub outranks and that hasn'
 
 1. `transfer = max(1, population of the victim)`; `intoHub = min(capacity(hub level) − hub pop, transfer)`.
 2. The hub gains `intoHub` people, takes `max(hub age, victim age)`, and gets
-   [`houseMergeBuildBonus`](../../src/sim/pacing.ts#L136) (100) build progress.
+   [`houseMergeBuildBonus`](../../src/sim/pacing.ts#L153) (100) build progress.
 3. `floor(transfer − intoHub)` people that don't fit leave as one walker on the victim's tile, strength capped at
    `maxStrength` (8), with a `walkerSpawned` event (reason `evict`).
 4. The victim is removed (`houseDestroyed` event, so render plays the destroy effect) and its tile is freed in the
