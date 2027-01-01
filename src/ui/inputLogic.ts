@@ -79,3 +79,35 @@ export function matchHotkey(e: KeyState, powers: readonly { id: PowerId; key: st
   const p = powers.find((q) => q.key === e.key);
   return p ? { kind: 'select', id: p.id } : null;
 }
+
+/** Tile corner heights in `tileCornerHeights` order: (x,z), (x+1,z), (x,z+1), (x+1,z+1). */
+export type TileCorners = readonly number[];
+
+/**
+ * Drag-to-level target (#117) from the first tile of a drag: its height if flat, else its highest
+ * corner for raise and its lowest corner for lower (the effective op, after Shift/Ctrl inversion).
+ */
+export function levelTarget(corners: TileCorners, op: 'raise' | 'lower'): number {
+  return op === 'raise' ? Math.max(...corners) : Math.min(...corners);
+}
+
+/**
+ * One drag-to-level step (#117): raise if any corner is below `target`, else lower if any corner is
+ * above it, else null (the tile is level at the target).
+ */
+export function levelStepOp(corners: TileCorners, target: number): 'raise' | 'lower' | null {
+  if (corners.some((h) => h < target)) return 'raise';
+  if (corners.some((h) => h > target)) return 'lower';
+  return null;
+}
+
+/**
+ * Corners after one sim tile step (mirrors `raiseTile`/`lowerTile`): raise lifts the lowest corners
+ * by one, lower drops the highest. Ignores propagation and MAX/MIN_HEIGHT; used only to predict
+ * an edit that is still waiting in the action queue.
+ */
+export function predictTileStep(corners: TileCorners, op: 'raise' | 'lower'): number[] {
+  const pick = op === 'raise' ? Math.min(...corners) : Math.max(...corners);
+  const d = op === 'raise' ? 1 : -1;
+  return corners.map((h) => (h === pick ? h + d : h));
+}

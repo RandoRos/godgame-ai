@@ -1,4 +1,6 @@
-import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile } from './sim';
+import {
+  createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile, tileCornerHeights,
+} from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
 import { groundY } from './render/worldView';
@@ -121,6 +123,7 @@ async function boot(): Promise<void> {
     },
   };
   const input = attachInput(dom, picker, powerSource, emit, {
+    cornerHeights: (x, z) => tileCornerHeights(terrain, x, z),
     onHover: (p, screen) => {
       lastPick = p;
       brush.setPick(p);
