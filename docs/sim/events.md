@@ -39,7 +39,7 @@ Every event has `tick`.
 | `riversUpdated` | | hydrology (recompute after edits and powers; a finished settler bridge) | (render watches `ecology.hydroVersion` instead) |
 | `gameOver` | `winner` | world | (the overlay reads `world.winner` directly) |
 
-"Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L466),
+"Consumed by" lists the `switch` cases in [`WorldView.update`](../../src/render/worldView.ts#L475),
 [`createEffectsLayer`](../../src/render/effects.ts#L44) and [`createAlertFeed`](../../src/ui/alerts.ts#L56) at this commit.
 
 ## How it connects

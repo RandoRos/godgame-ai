@@ -3,11 +3,11 @@
 **Purpose.** A sea to the horizon with Gerstner waves, turquoise shallows, deep teal water, surf foam, and planar
 reflections. `water.ts` only re-exports `createOcean`, `applyOceanSettings` and `makeWaterNormalTexture`.
 
-## `createOcean(hf, waterY)` → [`Ocean`](../../src/render/ocean.ts#L42)
+## `createOcean(hf, waterY)` → [`Ocean`](../../src/render/ocean.ts#L59)
 
-[`createOcean`](../../src/render/ocean.ts#L117) builds a TSL `MeshBasicNodeMaterial` (lighting is done in the shader) on a camera-following
-radial grid. Grid spacing starts at [`GRID_S0`](../../src/render/ocean.ts#L71) = 0.22 units and grows by `GRID_A` and `GRID_B` per unit out to
-[`GRID_R`](../../src/render/ocean.ts#L74) = 3200.
+[`createOcean`](../../src/render/ocean.ts#L134) builds a TSL `MeshBasicNodeMaterial` (lighting is done in the shader) on a camera-following
+radial grid. Grid spacing starts at [`GRID_S0`](../../src/render/ocean.ts#L88) = 0.22 units and grows by `GRID_A` and `GRID_B` per unit out to
+[`GRID_R`](../../src/render/ocean.ts#L91) = 3200.
 
 Shader features (from the file header and code): 12 Gerstner components with per-vertex and per-pixel LOD, analytic normals,
 Jacobian whitecaps, shore-parallel breakers from a signed distance-to-shore field, three scrolling detail normal layers,
@@ -51,7 +51,7 @@ sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with no ri
 | [`makeSpectrum`](../../src/render/oceanWaves.ts#L24) | `maxLen = 15`, `minLen = 0.7` | Wavelengths spaced geometrically; steepness 0.034 per component; total horizontal steepness kept below 1. |
 | `G` (oceanWaves.ts) | `9.8 × 0.32` | Game-scale gravity (one unit is a tile). |
 | `windAngle` (ocean.ts) | 0.62 rad | Wind direction for the spectrum. |
-| [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L67) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX, river mist and river bank rocks (`river-rocks`, since #32) are not reflected. |
+| [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L84) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX, river mist and river bank rocks (`river-rocks`, since #32) are not reflected. |
 | Water colours | `uShallowCol` / `uDeepCol` / `uSubsurfaceCol` + adaptive `uAbsorb` from [`seaWaterPalette`](../../src/render/look.ts#L248) | Default `#14ada8`: shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB converted to linear) by depth 0.45..3.2; live-overridable via `applyLook`. |
 
 ## Textures (`oceanTextures.ts`)

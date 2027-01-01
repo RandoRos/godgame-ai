@@ -5,6 +5,7 @@ import type { SimEvent, WorldState } from '../sim/types';
 import { createHeightField, HF_RES } from './heightField';
 import type { TerrainSurfaceMaterial, TerrainUniforms } from './terrainLook';
 import { createOcean } from './water';
+import { createWaterViewport } from './waterViewport';
 import { createSkyEnvironment } from './envSky';
 import { createSunRig } from './envLight';
 import { createPostPipeline } from './postPipeline';
@@ -76,8 +77,8 @@ export interface WorldView {
   loadTextures(onProgress?: (fraction: number) => void): Promise<void>;
 }
 
-/** Ocean fields of RenderSettings; forwarded to the ocean's own applySettings when it has one. */
-const OCEAN_KEYS = ['reflections', 'reflectionScale', 'waveHeight', 'waveChoppiness', 'waterClarity', 'foam'] as const;
+/** Ocean/water fields of RenderSettings; forwarded to ocean, freshwater and terrain seabed mode. */
+const OCEAN_KEYS = ['reflections', 'reflectionScale', 'waveHeight', 'waveChoppiness', 'waterClarity', 'foam', 'ao', 'clouds'] as const;
 
 const MAX_HOUSES = 2048;
 const MAX_WALKERS = 4096;
@@ -197,12 +198,14 @@ export function createWorldView(container: HTMLElement): WorldView {
   }
   scene.add(terrainMesh);
 
-  // Ocean to the horizon, with planar reflections in 'high'.
-  const ocean = createOcean(hfUniforms, WATER_Y);
+  // [landscape] Low drifting clouds over the sea; shared by post shadows & water sky reflections.
+  const clouds = createCloudLayer();
+  // Shared opaque-scene colour & depth snapshots for refractive ocean + freshwater (1 copy per pass).
+  const waterViewport = createWaterViewport();
+  // Ocean to the horizon, with planar reflections in 'high' and shared screen-space refraction.
+  const ocean = createOcean(hfUniforms, WATER_Y, { viewport: waterViewport, clouds: clouds.uniforms });
   const waterUniforms = ocean.uniforms;
   scene.add(ocean.mesh);
-  // [landscape] Low drifting clouds over the sea; the post pass draws their shadows.
-  const clouds = createCloudLayer();
   scene.add(clouds.mesh);
 
   function hashHeights(h: Float32Array): number {
@@ -247,7 +250,13 @@ export function createWorldView(container: HTMLElement): WorldView {
   const entities = createEntityLayer(scene, MAX_HOUSES, MAX_WALKERS, skirtMat);
   const vegetation = createVegetationLayer(scene, skirtMat);
   ocean.reflectionCull.push('skirts-');
-  const rivers = createRiverLayer(scene, { hf: hfUniforms, light: waterUniforms, estuary: waterUniforms.uFreshMask }); // freshwater shares sea lighting and the height field
+  const rivers = createRiverLayer(scene, {
+    hf: hfUniforms,
+    light: waterUniforms,
+    estuary: waterUniforms.uFreshMask,
+    viewport: waterViewport,
+    clouds: clouds.uniforms,
+  }); // freshwater shares sea lighting, height field, opaque viewport snapshots & drifting clouds
   const warned = { swamps: false };
   function warnCap(kind: keyof typeof warned, count: number, cap: number): void {
     if (count <= cap || warned[kind]) return;
@@ -629,14 +638,30 @@ export function createWorldView(container: HTMLElement): WorldView {
     applySettings(PRESETS[q]);
   }
 
-  /** Hands the ocean fields to the ocean. [ocean] The rebuilt ocean exposes applySettings. */
+  /** Hands water settings to ocean, freshwater, and terrain seabed mode. */
   function applyOceanSettings(s: RenderSettings): void {
-    const o = ocean as unknown as { applySettings?: (s: Partial<RenderSettings>) => void; setReflections?: (on: boolean) => void };
-    const part: Partial<RenderSettings> = {};
-    for (const k of OCEAN_KEYS) (part as Record<string, unknown>)[k] = s[k];
-    if (o.applySettings) o.applySettings(part);
-    else o.setReflections?.(s.reflections);
-    rivers.applySettings(s);
+    // Low preset disables both AO and planar reflections -> fast uHeightTex fallback (zero framebuffer copy).
+    const refraction = s.ao || s.reflections;
+    const dispersion = refraction && s.reflectionScale >= 0.9;
+    ocean.applySettings({
+      reflections: s.reflections,
+      reflectionScale: s.reflectionScale,
+      waveHeight: s.waveHeight,
+      waveChoppiness: s.waveChoppiness,
+      waterClarity: s.waterClarity,
+      foam: s.foam,
+      refraction,
+      dispersion,
+      clouds: s.clouds,
+    });
+    rivers.applySettings({
+      waterClarity: s.waterClarity,
+      foam: s.foam,
+      refraction,
+      dispersion,
+      clouds: s.clouds,
+    });
+    terrainSurfaceMat?.setWaterRefraction(refraction);
   }
 
   function applySettings(patch: Partial<RenderSettings>): void {
@@ -786,6 +811,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     env.dispose();
     rig.dispose();
     ocean.dispose();
+    waterViewport.dispose();
     clouds.dispose(); // [landscape]
     scene.remove(swampMesh);
     swampMesh.geometry.dispose();
