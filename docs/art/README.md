@@ -33,3 +33,19 @@ These sheets are the source for terrain surface textures. The panels are not sea
 |---|---|
 | `reference-grass-textures.jpg` | 01 lush meadow grass (base turf), 02 wild clover and herb meadow, 03 short terraced turf (high ground), 04 mossy forest grass (shade and undergrowth). |
 | `reference-terrain-textures.jpg` | 01 stratified cliff rock (triplanar walls), 02 worn dirt footpath, 03 village cobblestone (plazas), 04 coastal sand and pebbles (shores and riverbeds). |
+
+## Seamless material textures
+
+Single seamless tiles in `textures/` for building weathering ([#105](https://github.com/RandoRos/godgame-ai/issues/105)) and tree canopies ([#104](https://github.com/RandoRos/godgame-ai/issues/104)). Each is a 2048×2048 flat-lit, orthographic albedo with no text or border. They still need the texture prep script (seam blend, grading, 512² WebP plus an offline detail map) before the game can use them.
+
+| File | Material | Notes |
+|---|---|---|
+| `textures/tex-thatch.jpg` | Thatch roof straw, vertical strands in horizontal courses | The dark weathered patches repeat visibly when tiled; break it up with per-building offset and macro variation. |
+| `textures/tex-stone-masonry.jpg` | Grey limestone ashlar with recessed mortar | Castles, towers, plinths and chimneys. |
+| `textures/tex-plaster.jpg` | Cream lime plaster (wattle and daub infill) with hairline cracks and chips | Very bright (mean 239/255), so grade it down. The chipped spots repeat when tiled. |
+| `textures/tex-timber.jpg` | Weathered oak planks, vertical grain | House framing, doors, fences and wooden stairs. |
+| `textures/tex-roof-shingles.jpg` | Silver-grey split-wood shingles in staggered rows | Natural-roof option ([#102](https://github.com/RandoRos/godgame-ai/issues/102)). |
+| `textures/tex-roof-slate.jpg` | Blue-grey slate in staggered rows | Natural-roof option ([#102](https://github.com/RandoRos/godgame-ai/issues/102)). |
+| `textures/tex-leaves-broadleaf.jpg` | Top-down broadleaf canopy with leaf clusters | Crowns line up diagonally when tiled; vary offset and rotation per tree. |
+| `textures/tex-leaves-conifer.jpg` | Top-down spruce and pine needle sprays | Conifer canopies. |
+| `textures/tex-leaf-tufts.jpg` | 4×4 grid of leaf sprigs on pure black, one per 512² cell with at least 72 px margin | Canopy-edge cards: key the black to alpha as for the fire sprites. The 16 sprigs are nearly identical, so vary rotation, scale and tint per card. |
