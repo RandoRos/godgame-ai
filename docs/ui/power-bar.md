@@ -16,7 +16,7 @@ and the mana orb.
 
 No tool is selected at start: the bar starts in the neutral [inspect cursor](inspect-tooltip.md) (`terrainMode()` is `null`).
 Clicking Raise or Lower (or pressing `1`/`2`) arms it; doing it again returns to the inspect cursor
-([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L67)). `Esc` deselects both a power and a terrain tool. Selecting a power clears
+([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L68)). `Esc` deselects both a power and a terrain tool. Selecting a power clears
 the terrain tool (firing `onMode(null)`), and selecting a terrain tool clears the power.
 
 With `terrain.cost` set (`main.ts` passes `SCULPT_COST`), Raise and Lower show a mana-drop cost pill, turn grey (`gg-poor`)
@@ -42,7 +42,7 @@ terrain tool is armed), `clearAll()` (deselect both), `element`, `dispose()`.
 Options ([`PowerBarOptions`](../../src/ui/powerBar.ts#L36)): `powers` ([`PowerDef`](../../src/ui/powerBar.ts#L9): `id, label, cost, key, description?`),
 `onSelect`, `terrain` (`raiseKey`, `lowerKey`, `cost`, `onMode`), `locked` ([`LockedPowerDef`](../../src/ui/powerBar.ts#L19)), `showMana` (default true).
 
-Keys: the terrain keys toggle tools; [`matchHotkey`](../../src/ui/inputLogic.ts#L76) handles power keys and `Escape` (deselect everything).
+Keys: the terrain keys toggle tools; [`matchHotkey`](../../src/ui/inputLogic.ts#L77) handles power keys and `Escape` (deselect everything).
 Keys are ignored while typing in an input. The mana orb ring shows progress toward the cheapest unaffordable power
 ([`manaRing`](../../src/ui/hudLogic.ts#L22)).
 

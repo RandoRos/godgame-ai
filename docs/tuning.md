@@ -10,8 +10,8 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect | Caveats |
 |---|---|---|---|---|
-| Length of one tick | [`TICK_MS`](../src/main.ts#L15) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
-| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L16) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
+| Length of one tick | [`TICK_MS`](../src/main.ts#L17) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
+| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L18) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
 | Speed slider range | [`SPEED_MIN`](../src/ui/debugPanelLogic.ts#L3), [`SPEED_MAX`](../src/ui/debugPanelLogic.ts#L4), [`SPEED_SNAPS`](../src/ui/debugPanelLogic.ts#L5) | 0.1×..20× | Debug panel speed control. | `tests/debugPanel.test.ts`. The chosen speed is stored in `gg.debugPanel`. |
 | All gameplay timings | [`PACING`](../src/sim/pacing.ts#L6) | see [pacing](sim/pacing.md) | Walker speed, build and growth times, mana, AI timing. | `tests/pacing.test.ts` checks: first house < 60 s; no house above cottage after 10 min idle; castle in 4..15 min; Swamp affordable in 3..8 min, Earthquake ≥ 1.5 min later, no Flood in 10 min. |
 | Walker step time | [`walkerMoveTicks`](../src/sim/pacing.ts#L11), [`marchMoveTicks`](../src/sim/pacing.ts#L13) | 15 (1.5 s), 10 (1 s) | Ticks per tile while settling / under orders. ×0.75 on roads (min 4). | `tests/pacing.test.ts` "walkers move at most one tile per walkerMoveTicks". |
@@ -117,13 +117,13 @@ See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 | Flow → width | [`riverWidth`](../src/sim/hydrology.ts#L76) | `0.6 + 0.5 × (flow − 1)`, 0.6..4 tiles | Channel width renderers draw; also sets the wet footprint. |
 | Lake springs | [`LAKE_SPRING_DISCHARGE`](../src/sim/hydrology.ts#L61) | 1.5 | Outflow stream of each off-river lake. |
 | Wetted banks | [`RIVER_BANK_TOLERANCE`](../src/sim/hydrology.ts#L63) | 0.5 levels | How far up sloped banks a wide river reaches. Higher = wider wet strips, less land. |
-| Great rivers per island | [`GREAT_RIVER_COUNT`](../src/sim/terrain.ts#L303) | 2 | 0 disables valleys. Maps under [`GREAT_RIVER_MIN_SIZE`](../src/sim/terrain.ts#L301) (48) get none. |
-| Valley depth | [`RIVER_VALLEY_DEPTH`](../src/sim/terrain.ts#L322) | 1 level | Deeper = more dramatic valleys and fewer flat tiles (2 cost about another 10% of flat land and stalled villages in tests). |
-| Valley floor width | [`RIVER_FLOOR_HALF_WIDTH`](../src/sim/terrain.ts#L318) | 2.2 tiles | Flat, buildable floodplain each side of the channel. |
-| Bank steepness | [`RIVER_BANK_RUN`](../src/sim/terrain.ts#L320) | 1.2 tiles per level | Higher = gentler, wider banks. |
-| Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L324), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L326) | 2.6, 13 tiles | Sideways swing and bend spacing. |
-| Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L328), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L330) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
-| Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L332), [`RIVER_LAKE`](../src/sim/terrain.ts#L334), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L336)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L337) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
+| Great rivers per island | [`GREAT_RIVER_COUNT`](../src/sim/terrain.ts#L317) | 2 | 0 disables valleys. Maps under [`GREAT_RIVER_MIN_SIZE`](../src/sim/terrain.ts#L315) (48) get none. |
+| Valley depth | [`RIVER_VALLEY_DEPTH`](../src/sim/terrain.ts#L336) | 1 level | Deeper = more dramatic valleys and fewer flat tiles (2 cost about another 10% of flat land and stalled villages in tests). |
+| Valley floor width | [`RIVER_FLOOR_HALF_WIDTH`](../src/sim/terrain.ts#L332) | 2.2 tiles | Flat, buildable floodplain each side of the channel. |
+| Bank steepness | [`RIVER_BANK_RUN`](../src/sim/terrain.ts#L334) | 1.2 tiles per level | Higher = gentler, wider banks. |
+| Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L338), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L340) | 2.6, 13 tiles | Sideways swing and bend spacing. |
+| Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L342), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L344) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
+| Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L346), [`RIVER_LAKE`](../src/sim/terrain.ts#L348), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L350)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L351) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
 | Start sites | [`START_MIN_FLAT`](../src/sim/world.ts#L29), [`START_SITE_RADIUS`](../src/sim/world.ts#L24) | 35 flat tiles within 4 | Higher = roomier starts but fewer candidates. The fixed-seed pacing tests are sensitive to it (30, 38, 40, 42 and 45 each failed one of them). |
 
 Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
@@ -206,18 +206,18 @@ None of the bindings are exported constants; they are literals in the files belo
 |---|---|---|
 | `W A S D` / arrows | Pan camera | [`KEYS`](../src/ui/camera.ts#L55) in camera.ts |
 | Middle/right drag, wheel | Rotate, zoom | camera.ts |
-| Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L26) |
-| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L242) |
+| Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L27) |
+| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L311) |
 | `1` / `2` | Toggle Raise / Lower tool | `main.ts` power bar config |
 | `3` / `4` / `5` | Swamp / Earthquake / Flood | `main.ts` power bar config |
-| `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L76), commandBar.ts |
+| `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L77), commandBar.ts |
 | `Q` / `F` / `E` / `R` / `X` | Recall / Expand / Defend / Attack / Cancel | `onKey` in [`createCommandBar`](../src/ui/commandBar.ts#L75) |
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L233) |
 | `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L181) |
 
-Raise/lower hold: [`createInputController`](../src/ui/brush.ts#L115) steps at once, waits [`HOLD_DELAY_MS`](../src/ui/brush.ts#L59) (330 ms), then repeats every [`HOLD_REPEAT_MS`](../src/ui/brush.ts#L61) (200 ms) ([#116](https://github.com/RandoRos/godgame-ai/issues/116)).
+Raise/lower hold: [`createInputController`](../src/ui/brush.ts#L146) steps at once, waits [`HOLD_DELAY_MS`](../src/ui/brush.ts#L60) (330 ms), then repeats every [`HOLD_REPEAT_MS`](../src/ui/brush.ts#L62) (200 ms) ([#116](https://github.com/RandoRos/godgame-ai/issues/116)).
 
 ## localStorage keys
 

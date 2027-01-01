@@ -179,37 +179,89 @@ export function tileEditFootprint(
   return out;
 }
 
+/** Re-establish |h(a)-h(b)| <= 1 for 8-neighbours of a (size+1)² height grid, starting from one changed vertex. */
+function propagateFrom(heights: Float32Array, n: number, sx: number, sz: number): void {
+  const stack: number[] = [sz * n + sx];
+  while (stack.length > 0) {
+    const i = stack.pop()!;
+    const h = heights[i]!;
+    const x = i % n;
+    const z = (i - x) / n;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const nx = x + dx;
+        const nz = z + dz;
+        if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
+        const j = nz * n + nx;
+        const hj = heights[j]!;
+        if (hj > h + 1) heights[j] = h + 1;
+        else if (hj < h - 1) heights[j] = h - 1;
+        else continue;
+        stack.push(j);
+      }
+    }
+  }
+}
+
+/**
+ * A `Terrain` backed by an existing height grid ((size+1)² vertices, row-major) with the same raise/lower
+ * step-rule propagation and height limits as `createTerrain`. Edits write into `heights`. No generation and
+ * no river/lake features: used for scratch copies such as `projectQueuedHeights`.
+ */
+export function terrainOverHeights(size: number, heights: Float32Array): Terrain {
+  const n = size + 1;
+  if (heights.length !== n * n) throw new Error(`terrainOverHeights: expected ${n * n} heights, got ${heights.length}`);
+  const clampi = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+  const idx = (x: number, z: number) => z * n + x;
+  const terrain: Terrain = {
+    size,
+    heights,
+    heightAt(x, z) {
+      const cx_ = clampi(Math.round(x), 0, size);
+      const cz_ = clampi(Math.round(z), 0, size);
+      return heights[idx(cx_, cz_)];
+    },
+    raise(x, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      const vx = Math.round(x);
+      const vz = Math.round(z);
+      if (vx < 0 || vz < 0 || vx > size || vz > size) return;
+      const i = idx(vx, vz);
+      if (heights[i] >= MAX_HEIGHT) return;
+      heights[i] += 1;
+      propagateFrom(heights, n, vx, vz);
+    },
+    lower(x, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      const vx = Math.round(x);
+      const vz = Math.round(z);
+      if (vx < 0 || vz < 0 || vx > size || vz > size) return;
+      const i = idx(vx, vz);
+      if (heights[i] <= MIN_HEIGHT) return;
+      heights[i] -= 1;
+      propagateFrom(heights, n, vx, vz);
+    },
+    isFlat(x, z) {
+      if (x < 0 || z < 0 || x >= size || z >= size) return false;
+      if (Number.isInteger(x) && Number.isInteger(z)) { // hot path: direct reads, no temporary array
+        const i = z * n + x;
+        const a = heights[i];
+        return a > WATER_LEVEL && heights[i + 1] === a && heights[i + n] === a && heights[i + n + 1] === a;
+      }
+      const [a, b, c, d] = tileCornerHeights(terrain, x, z);
+      return a === b && b === c && c === d && a > WATER_LEVEL;
+    },
+  };
+  return terrain;
+}
+
 export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
   const n = size + 1;
   const heights = new Float32Array(n * n);
 
   const clampi = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
   const idx = (x: number, z: number) => z * n + x;
-
-  /** Re-establish |h(a)-h(b)| <= 1 for 8-neighbors, starting from one changed vertex. */
-  function propagate(sx: number, sz: number): void {
-    const stack: number[] = [idx(sx, sz)];
-    while (stack.length > 0) {
-      const i = stack.pop()!;
-      const h = heights[i];
-      const x = i % n;
-      const z = (i - x) / n;
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (dx === 0 && dz === 0) continue;
-          const nx = x + dx;
-          const nz = z + dz;
-          if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
-          const j = idx(nx, nz);
-          const hj = heights[j];
-          if (hj > h + 1) heights[j] = h + 1;
-          else if (hj < h - 1) heights[j] = h - 1;
-          else continue;
-          stack.push(j);
-        }
-      }
-    }
-  }
 
   // Initial island: noise shaped by a radial falloff, quantized to levels.
   const rng = mulberry32(seed);
@@ -236,7 +288,7 @@ export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
       heights[idx(x, z)] = Math.min(heights[idx(x, z)], WATER_LEVEL - 2);
     }
   }
-  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) propagate(x, z);
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) propagateFrom(heights, n, x, z);
 
   // Great river valleys, deltas and lakes. Only lowers vertices, and propagates after each lowered vertex, so the
   // step rule keeps holding (lowering one vertex of a valid grid can only push neighbours down).
@@ -247,49 +299,11 @@ export function createTerrain(size: number = GRID_SIZE, seed = 1): Terrain {
       const t = Math.max(MIN_HEIGHT, target);
       if (heights[i]! <= t) return;
       heights[i] = t;
-      propagate(vx, vz);
+      propagateFrom(heights, n, vx, vz);
     });
   }
 
-  const terrain: Terrain = {
-    size,
-    heights,
-    heightAt(x, z) {
-      const cx_ = clampi(Math.round(x), 0, size);
-      const cz_ = clampi(Math.round(z), 0, size);
-      return heights[idx(cx_, cz_)];
-    },
-    raise(x, z) {
-      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-      const vx = Math.round(x);
-      const vz = Math.round(z);
-      if (vx < 0 || vz < 0 || vx > size || vz > size) return;
-      const i = idx(vx, vz);
-      if (heights[i] >= MAX_HEIGHT) return;
-      heights[i] += 1;
-      propagate(vx, vz);
-    },
-    lower(x, z) {
-      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-      const vx = Math.round(x);
-      const vz = Math.round(z);
-      if (vx < 0 || vz < 0 || vx > size || vz > size) return;
-      const i = idx(vx, vz);
-      if (heights[i] <= MIN_HEIGHT) return;
-      heights[i] -= 1;
-      propagate(vx, vz);
-    },
-    isFlat(x, z) {
-      if (x < 0 || z < 0 || x >= size || z >= size) return false;
-      if (Number.isInteger(x) && Number.isInteger(z)) { // hot path: direct reads, no temporary array
-        const i = z * n + x;
-        const a = heights[i];
-        return a > WATER_LEVEL && heights[i + 1] === a && heights[i + n] === a && heights[i + n + 1] === a;
-      }
-      const [a, b, c, d] = tileCornerHeights(terrain, x, z);
-      return a === b && b === c && c === d && a > WATER_LEVEL;
-    },
-  };
+  const terrain = terrainOverHeights(size, heights);
   featureMap.set(terrain, features);
   return terrain;
 }

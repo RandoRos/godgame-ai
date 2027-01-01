@@ -76,7 +76,7 @@ One edit costs 1 mana however many neighbouring corners the step rule moves alon
 
 ## UI
 
-`main.ts` passes `canEdit: (x, z, op) => canEditTile(world, 0, x, z, op).ok` in the [`PowerSource`](../../src/ui/brush.ts#L35)
+`main.ts` passes `canEdit: (x, z, op) => canEditTile(world, 0, x, z, op).ok` in the [`PowerSource`](../../src/ui/brush.ts#L36)
 (`canEdit(x, z, op)`, where `op` is the armed `'raise'` or `'lower'`), and computes `canEditTile(world, 0, x, z, op)` for
 the hovered tile every frame while Raise or Lower is armed:
 
