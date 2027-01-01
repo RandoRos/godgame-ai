@@ -27,7 +27,7 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 
 | Symbol | Signature / value | Notes |
 |---|---|---|
-| [`stepPeople`](../../src/sim/people.ts#L1247) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
+| [`stepPeople`](../../src/sim/people.ts#L1257) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
 | [`houseLevelFor`](../../src/sim/people.ts#L356) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
 | [`housePopulation`](../../src/sim/people.ts#L59) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
 | [`houseCapacity`](../../src/sim/people.ts#L80) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
@@ -39,7 +39,7 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 | [`houseStrengthBonus`](../../src/sim/people.ts#L52) | `(house) => number` | [Veteran](veterans-and-soldiers.md) strength bonus. |
 | [`isRaider`](../../src/sim/people.ts#L124), [`isSoldier`](../../src/sim/people.ts#L129), [`isPioneer`](../../src/sim/people.ts#L162) | `(walker) => boolean` | Sim-private walker flags: drafted into a partial wave, released by a castle, sent to an Expand banner. |
 | [`removeInvalidHouses`](../../src/sim/people.ts#L284) | `(world) => number[]` | Destroys houses on tiles that are no longer flat or that carry river or lake water; returns their ids. |
-| [`combatPower`](../../src/sim/people.ts#L805) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
+| [`combatPower`](../../src/sim/people.ts#L814) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
 | [`swampAt`](../../src/sim/people.ts#L257) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
 | [`MAX_STRENGTH`](../../src/sim/people.ts#L21) | 8 | `PACING.maxStrength`. |
 | [`damageHouse`](../../src/sim/people.ts#L67) | `(house, lost, levels) => number` | Disaster damage (#99): up to `lost` people die (at least one stays) and the house drops `levels` levels (not below tent; build progress and decay reset). Returns the people killed; the caller emits events. Used by [`applyDisasterCasualties`](powers.md#earthquake-casualties). |
@@ -83,8 +83,10 @@ cooldown went away with capture in #77: a house that falls burns down, see
      First it may spend the turn [building a bridge](bridges-and-pathfinding.md#construction-trybuildbridge). Else it steps to
      one of four orthogonal neighbours, chosen by `chooseStep`: never sea, a house, a [blocked water](bridges-and-pathfinding.md#which-water-blocks)
      tile, or the walker's own swamp; enemy swamps are not avoided. Each candidate gets `rng() × noise` (1.5 when settling with
-     pull < 2, 0.45 otherwise) plus, when settling, +2 for a flat tile, +1 for a building site, +0.4 per flat neighbour, and
-     `moisture × 0.45`; under `attack`, +0.25 for higher ground; +0.35 for a road tile; then either the pull toward the
+     pull < 2, 0.45 otherwise) plus, when settling, +3 for a building site (`canSettle`), +0.4 per neighbour that is a free
+     site (`siteFree`: flat, outside claimed yards, no house within Chebyshev 1), and `moisture × 0.45`. Flat land with no free
+     site left scores like any other ground, so settlers drift off full plateaus and villages toward free land instead of pacing
+     on them ([#114](https://github.com/RandoRos/godgame-ai/issues/114)); under `attack`, +0.25 for higher ground; +0.35 for a road tile; then either the pull toward the
      [stance goal](orders.md) or, without a goal, +0.45 for a bridge tile. The step is recorded as foot traffic ([ecology](ecology.md)).
 2. **Merge.** Same-tribe walkers on one tile combine with chance `mergeChance` (`gatherMergeChance` under `gather`)
    if the sum stays ≤ 8 (`walkerMerged`). A survivor that absorbs a soldier becomes a soldier.

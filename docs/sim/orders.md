@@ -2,7 +2,7 @@
 
 **Purpose.** Since #53 the command bar offers four orders. They map onto the three sim stances
 ([`TribeStance`](../../src/sim/types.ts#L69)) plus the tribe banner. All walker movement for them is decided in
-[`stanceGoal`](../../src/sim/people.ts#L1073); fighting itself is automatic and independent of the order
+[`stanceGoal`](../../src/sim/people.ts#L1082); fighting itself is automatic and independent of the order
 ([combat](combat-stances-banners.md)).
 
 | UI order | Key | Queued actions (tribe 0) | Sim state afterwards |
@@ -32,7 +32,7 @@ same pair, so its walkers recall too.
 
 ## Settle (no banner): auto-engage and settling
 
-The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1073)):
+The default stance. Each walker, in this order ([`stanceGoal`](../../src/sim/people.ts#L1082)):
 
 1. **Hold** when an enemy walker stands on or next to it, and fight.
 2. **Recall** (below), if the window is open. Recalling walkers head home with pull 3.2; they fight only an enemy next
@@ -53,23 +53,23 @@ raids burn a house only inside the victim's heartland; at a contested border the
 
 ## Recall
 
-[`isRecallingHome`](../../src/sim/people.ts#L907) is true when the tribe is in `settle` without a banner, the tick is before
+[`isRecallingHome`](../../src/sim/people.ts#L916) is true when the tribe is in `settle` without a banner, the tick is before
 `recallUntil`, the tribe owns a house, and the walker is more than [`recallHomeRadius`](../../src/sim/pacing.ts#L57)
 (5, Manhattan) from every one of its houses. Such a walker:
 
 - marches toward the tribe's **home hub** with pull 3.2, at `marchMoveTicks`;
 - doesn't settle on the way.
 
-The home hub ([`homeHub`](../../src/sim/people.ts#L852)) is the highest-level house of the tribe, the nearest one on ties. Once a
+The home hub ([`homeHub`](../../src/sim/people.ts#L861)) is the highest-level house of the tribe, the nearest one on ties. Once a
 walker is within 5 tiles of any of its houses it settles normally. Auto-engage still comes first.
 
 ## Expand
 
 Expand is `settle` with a banner. Pioneers are tracked explicitly (fixed in #80,
-[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L922) decides who goes:
+[#63](https://github.com/RandoRos/godgame-ai/issues/63)). [`isExpandPioneer`](../../src/sim/people.ts#L931) decides who goes:
 
 - walkers with the `pioneer` flag (read with [`isPioneer`](../../src/sim/people.ts#L162)): released by a house as pioneers,
-  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L945);
+  or drafted by [`recruitPioneers`](../../src/sim/people.ts#L954);
 - every walker while the tribe has at most [`expandMinPioneers`](../../src/sim/pacing.ts#L61) (3) walkers out.
 
 A walker that gave up on the current banner (below) is never a pioneer.

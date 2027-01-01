@@ -75,7 +75,7 @@ A span can include shallow ford tiles, as long as one of its tiles blocks.
 
 ### Construction (`tryBuildBridge`)
 
-[`tryBuildBridge`](../../src/sim/people.ts#L636) runs for each walker on its move turn, before `chooseStep`. If it returns true
+[`tryBuildBridge`](../../src/sim/people.ts#L645) runs for each walker on its move turn, before `chooseStep`. If it returns true
 the walker spends the turn working and doesn't move.
 
 1. The walker must stand on a dry, non-sea tile, and its [stance goal](orders.md) must not be "hold" (pull < 0).
@@ -98,7 +98,7 @@ A change in hydrology resets progress only where it matters (fixed in #80,
 the terrain heights. When `ecology.hydroVersion` changes, each bank tile with work is compared against the snapshot
 within `bridgeMaxSpan + 1` (4) tiles (`bridgeSiteChanged`); only tiles whose river, bridges or terrain changed there lose
 their counter, then the snapshot is refreshed. A sculpt or power elsewhere on the map keeps the progress.
-[`bridgeProgress`](../../src/sim/people.ts#L624)`(world, tx, tz)` reads the progress of a bank tile in `0..1`
+[`bridgeProgress`](../../src/sim/people.ts#L633)`(world, tx, tz)` reads the progress of a bank tile in `0..1`
 (`work / bridgeBuildEffort`; 0 without ecology or work).
 
 ### Validation
@@ -117,7 +117,7 @@ their counter, then the snapshot is refreshed. A sculpt or power elsewhere on th
 
 ## Flow-field pathfinding (`tribeFlowDist`)
 
-[`tribeFlowDist`](../../src/sim/people.ts#L738)`(world, ix, tribe, stance, gx, gz)` returns an `Int16Array` of 4-neighbour
+[`tribeFlowDist`](../../src/sim/people.ts#L747)`(world, ix, tribe, stance, gx, gz)` returns an `Int16Array` of 4-neighbour
 step distances to the goal (−1 = unreachable).
 
 - **Sources.** The goal tile `(gx, gz)`. Under `attack` without a banner it is multi-source instead: every enemy house
