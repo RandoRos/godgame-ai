@@ -1,5 +1,5 @@
 import {
-  createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile, tileCornerHeights,
+  createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile, createQueuedHeights,
 } from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
@@ -122,8 +122,10 @@ async function boot(): Promise<void> {
       else if (powerBar.hasActiveTool()) powerBar.clearAll();
     },
   };
+  // Drag-to-level reads heights after the still-queued edits, so fast drags and paused holds don't overshoot (#117).
+  const queuedHeights = createQueuedHeights();
   const input = attachInput(dom, picker, powerSource, emit, {
-    cornerHeights: (x, z) => tileCornerHeights(terrain, x, z),
+    cornerHeights: (x, z) => queuedHeights.cornerHeights(world, x, z),
     onHover: (p, screen) => {
       lastPick = p;
       brush.setPick(p);
@@ -227,8 +229,11 @@ async function boot(): Promise<void> {
     fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
-    const editCheck = tMode !== null && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, tMode) : null;
-    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false);
+    // During a drag-to-level the op that fires can differ from the armed tool ('level' = nothing fires).
+    const level = tMode !== null ? input.levelOp() : null;
+    const op = level === 'raise' || level === 'lower' ? level : tMode;
+    const editCheck = op !== null && level !== 'level' && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
+    const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level);
     brush.setMode(mode);
     cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
     brush.update(dt / 1000);

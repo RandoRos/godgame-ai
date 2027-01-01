@@ -102,15 +102,3 @@ export function levelStepOp(corners: TileCorners, target: number): 'raise' | 'lo
   if (corners.some((h) => h > target)) return 'lower';
   return null;
 }
-
-/**
- * Corners after one sim tile step (mirrors `raiseTile`/`lowerTile`): raise lifts the lowest corners
- * by one, lower drops the highest, and nothing moves at MAX_HEIGHT/MIN_HEIGHT. Ignores propagation;
- * used only to predict an edit that is still waiting in the action queue.
- */
-export function predictTileStep(corners: TileCorners, op: 'raise' | 'lower'): number[] {
-  const pick = op === 'raise' ? Math.min(...corners) : Math.max(...corners);
-  if (op === 'raise' ? pick >= MAX_HEIGHT : pick <= MIN_HEIGHT) return [...corners];
-  const d = op === 'raise' ? 1 : -1;
-  return corners.map((h) => (h === pick ? h + d : h));
-}

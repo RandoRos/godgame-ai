@@ -8,14 +8,21 @@ import {
 import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
 import type { PowerId } from '../sim/types';
 import type { PickResult } from './picking';
-import type { PowerSource } from './brush';
+import type { LevelOp, PowerSource } from './brush';
 import { overlayMRT } from '../render/sceneNormals';
+
+/**
+ * Terrain-tool display flags. `exact`: this is the op that will fire, so the Shift/Ctrl preview must not invert it
+ * (drag-to-level, #117). `idle`: the tile is already level at the drag target, so nothing fires there: a dimmed gold
+ * column without arrows.
+ */
+export interface TerrainBrushFlags { blocked?: boolean; exact?: boolean; idle?: boolean }
 
 /** What the cursor feedback shows. */
 export type BrushMode =
   | { kind: 'none' }
-  | { kind: 'raise'; blocked?: boolean }
-  | { kind: 'lower'; blocked?: boolean }
+  | ({ kind: 'raise' } & TerrainBrushFlags)
+  | ({ kind: 'lower' } & TerrainBrushFlags)
   | { kind: 'power'; power: PowerId; affordable?: boolean };
 
 export interface BrushFeedbackOptions {
@@ -40,12 +47,17 @@ export interface BrushFeedback {
   dispose(): void;
 }
 
-/** Brush mode for the current power-bar state. */
-export function brushModeOf(src: PowerSource | null, blocked = false): BrushMode {
+/**
+ * Brush mode for the current power-bar state. During a drag-to-level, pass the input handle's `levelOp()` as
+ * `level`: a raise/lower is shown as that exact op (no Shift preview), 'level' as the idle column.
+ */
+export function brushModeOf(src: PowerSource | null, blocked = false, level: LevelOp | null = null): BrushMode {
   const p = src?.selected() ?? null;
   if (p) return { kind: 'power', power: p, affordable: src?.affordable?.(p) ?? true };
   const t = src?.terrainMode?.() ?? null;
   if (!t) return { kind: 'none' };
+  if (level === 'level') return { kind: t, exact: true, idle: true };
+  if (level !== null) return { kind: level, blocked, exact: true };
   return { kind: t, blocked };
 }
 
@@ -363,8 +375,8 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   }
 
   function effective(): BrushMode {
-    if (mode.kind === 'power' || mode.kind === 'none' || !shift) return mode;
-    return { kind: mode.kind === 'raise' ? 'lower' : 'raise', blocked: mode.blocked };
+    if (mode.kind === 'power' || mode.kind === 'none' || !shift || mode.exact) return mode;
+    return { kind: mode.kind === 'raise' ? 'lower' : 'raise', blocked: mode.blocked, idle: mode.idle };
   }
 
   function rebuild(): void {
@@ -439,22 +451,24 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       addGlow(x0, z0, x1, z1, 1, LIFT * 0.8);
       addGlow(x0 - 0.6, z0 - 0.6, x1 + 0.6, z1 + 0.6, 0, LIFT * 0.4);
       const blocked = m.blocked === true;
-      const col = blocked ? POOR : lower ? LOWER : COLUMN;
+      const idle = !blocked && m.idle === true;
+      const col = blocked ? POOR : idle || !lower ? COLUMN : LOWER;
       ribbonB.uniforms.uColor.value.copy(col);
       curtainB.uniforms.uColor.value.copy(col).multiplyScalar(blocked ? 0.45 : 0.7);
       glowB.uniforms.uColor.value.copy(col).multiplyScalar(blocked ? 0.6 : 0.85);
       glowB.uniforms.uSquare!.value = 1;
       curtainB.uniforms.uDir!.value = lower ? -1 : 1;
       // Below 1 so the beam cores stay gold instead of clipping to white under AgX.
-      ribbonB.uniforms.uGain.value = (blocked ? 0.65 : 0.8) * pulse;
-      glowB.uniforms.uGain.value = (blocked ? 0.8 : 1.3) * pulse;
-      curtainB.uniforms.uGain.value = (blocked ? 0.55 : 1) * pulse;
+      const dim = idle ? 0.55 : 1;
+      ribbonB.uniforms.uGain.value = (blocked ? 0.65 : 0.8) * dim * pulse;
+      glowB.uniforms.uGain.value = (blocked ? 0.8 : 1.3) * dim * pulse;
+      curtainB.uniforms.uGain.value = (blocked ? 0.55 : 1) * dim * pulse;
       curtain.visible = true;
-      // Arrows rise through the column (raise) or sink into the tile (lower); hidden when blocked.
+      // Arrows rise through the column (raise) or sink into the tile (lower); hidden when blocked or idle.
       const cx = x0 + 0.5;
       const cz = z0 + 0.5;
       arrows.forEach((s, i) => {
-        if (blocked) { s.visible = false; return; }
+        if (blocked || idle) { s.visible = false; return; }
         const [ox, oz, ph] = ARROW_SLOTS[i]!;
         const ax = cx + ox;
         const az = cz + oz;

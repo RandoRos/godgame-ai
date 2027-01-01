@@ -1,6 +1,6 @@
 import type { PlayerAction, PowerId } from '../sim/types';
 import {
-  actionFor, actionsFor, decideInputMode, levelStepOp, levelTarget, predictTileStep,
+  actionFor, actionsFor, decideInputMode, levelStepOp, levelTarget,
   type ButtonState, type InputMode, type OrderTargetMode, type TerrainMode, type TileCorners,
 } from './inputLogic';
 import type { PickResult, Picker, ScreenPos, Tile } from './picking';
@@ -80,7 +80,9 @@ export interface InputControllerDeps {
   holdDelayMs?: number;
   /**
    * Read-only corner heights of tile (x, z), in `tileCornerHeights` order. Enables drag-to-level (#117);
-   * without it every tile in a drag gets the armed op.
+   * without it every tile in a drag gets the armed op. Edits are queued and apply on a later sim tick, so this
+   * should return the heights after the queued edits (`createQueuedHeights().cornerHeights` in the sim), or
+   * a fast drag or a paused hold overshoots the target.
    */
   cornerHeights?: (x: number, z: number) => TileCorners;
   now?: () => number;
@@ -97,15 +99,26 @@ export interface InputController {
   /** Ends any gesture unconditionally (blur, dispose). */
   cancel(): void;
   isActive(): boolean;
+  /**
+   * During a drag-to-level (after the target is captured): the op the next step on the last picked tile
+   * would fire, or 'level' when that tile already sits at the target. Null otherwise (no gesture, first tile
+   * of the drag, or no `cornerHeights`), when the armed op applies. Does not consult `canEdit`.
+   */
+  levelOp(): LevelOp | null;
 }
+
+/** What the next drag-to-level step on the hovered tile does: an edit, or nothing because it is already level. */
+export type LevelOp = 'raise' | 'lower' | 'level';
 
 const defaultTimers: RepeatTimers = {
   set: (fn, ms) => setInterval(fn, ms),
   clear: (h) => clearInterval(h as ReturnType<typeof setInterval>),
 };
 
+/** Outcome of one edit attempt: emitted, skipped because the tile is level at the target, or refused by canEdit. */
+type EditResult = 'fired' | 'level' | 'refused';
+
 const sameTile = (a: Tile | null, b: Tile): boolean => a !== null && a.x === b.x && a.z === b.z;
-const sameCorners = (a: TileCorners, b: TileCorners): boolean => a.length === b.length && a.every((h, i) => h === b[i]);
 
 /**
  * DOM-free pointer state machine. Powers and orders fire once per click.
@@ -126,8 +139,9 @@ const sameCorners = (a: TileCorners, b: TileCorners): boolean => a.length === b.
  * corners all equal it, so a sweep terraces a slope without spikes or pits. canEdit is asked about the
  * op that actually fires. A step can disturb corners of tiles already passed (they are shared and the
  * sim propagates the step rule); that is accepted, and re-entering a tile corrects it.
- * Actions are queued and apply on the next sim tick, so if the first tile's corners still match the
- * snapshot taken before its last step, the capture uses the predicted post-step corners instead.
+ * Actions are queued and apply on a later sim tick, so `cornerHeights` must include queued edits (see
+ * InputControllerDeps.cornerHeights); the controller itself keeps no prediction. A tile that is already level
+ * waits `intervalMs` before it is checked again (it only changes when a queued edit lands or the drag moves).
  */
 export function createInputController(deps: InputControllerDeps): InputController {
   const repeatMs = deps.intervalMs ?? HOLD_REPEAT_MS;
@@ -144,50 +158,47 @@ export function createInputController(deps: InputControllerDeps): InputControlle
   /** Time the next step on the held tile is due, and whether the tile has had its first step yet. */
   let dueAt = 0;
   let stepped = false;
-  /** Drag-to-level state: the first tile, its corners just before its last step, and the captured target. */
+  /** Drag-to-level state: the first tile and the captured target. */
   let firstTile: Tile | null = null;
-  let firstPre: { corners: TileCorners; op: 'raise' | 'lower' } | null = null;
   let targetH: number | null = null;
+  /** Tile of the last pick (what onHover last reported), for levelOp. */
+  let hoverTile: Tile | null = null;
 
   const pickAt = (p: ScreenPos): PickResult | null => {
     const r = deps.pick(p);
+    hoverTile = r?.tile ?? null;
     deps.onHover?.(r, p);
     return r;
   };
   /** The terrain op for tile (x, z): the armed op, or a step toward targetH once captured (null = level). */
   const opFor = (x: number, z: number, armed: 'raise' | 'lower'): 'raise' | 'lower' | null =>
     targetH !== null && deps.cornerHeights ? levelStepOp(deps.cornerHeights(x, z), targetH) : armed;
-  /**
-   * Emits the edit on r's tile unless canEdit refuses it or the tile is already level at targetH.
-   * Returns whether it fired.
-   */
-  const tryEdit = (r: PickResult): boolean => {
-    if (!active) return false;
+  /** Emits the edit on r's tile unless the tile is already level at targetH or canEdit refuses it. */
+  const tryEdit = (r: PickResult): EditResult => {
+    if (!active) return 'refused';
     const armed = active.mode.kind;
-    if (armed !== 'raise' && armed !== 'lower') return false;
+    if (armed !== 'raise' && armed !== 'lower') return 'refused';
     const { x, z } = r.tile;
     const op = opFor(x, z, armed);
-    if (op === null) return false;
-    if (deps.powers?.canEdit && !deps.powers.canEdit(x, z, op)) return false;
-    if (targetH === null && deps.cornerHeights && sameTile(firstTile, r.tile)) {
-      firstPre = { corners: [...deps.cornerHeights(x, z)], op };
-    }
+    if (op === null) return 'level';
+    if (deps.powers?.canEdit && !deps.powers.canEdit(x, z, op)) return 'refused';
     deps.emit(actionFor({ kind: op }, r));
-    return true;
+    return 'fired';
   };
   /** Capture targetH from the first tile as the drag leaves it (#117). */
   const captureTarget = (): void => {
     if (targetH !== null || !firstTile || !deps.cornerHeights || !active) return;
     const armed = active.mode.kind;
     if (armed !== 'raise' && armed !== 'lower') return;
-    let corners = deps.cornerHeights(firstTile.x, firstTile.z);
-    // Its last step may still be waiting in the action queue: use the corners it will produce.
-    if (firstPre && sameCorners(corners, firstPre.corners)) corners = predictTileStep(firstPre.corners, firstPre.op);
-    targetH = levelTarget(corners, armed);
+    targetH = levelTarget(deps.cornerHeights(firstTile.x, firstTile.z), armed);
   };
-  /** Advance the schedule after an attempt at time t. Refused attempts leave it due now. */
-  const schedule = (fired: boolean, t: number): void => {
-    if (!fired) { dueAt = t; return; }
+  /**
+   * Advance the schedule after an attempt at time t. Refused attempts leave it due now (retry next poll);
+   * an already-level tile is re-checked after repeatMs, without counting as a step.
+   */
+  const schedule = (res: EditResult, t: number): void => {
+    if (res === 'refused') { dueAt = t; return; }
+    if (res === 'level') { dueAt = t + repeatMs; return; }
     if (!stepped) { stepped = true; dueAt = t + holdDelayMs; return; }
     dueAt += repeatMs;
     if (dueAt <= t) dueAt = t + repeatMs; // stalled timer: don't burst to catch up
@@ -217,7 +228,6 @@ export function createInputController(deps: InputControllerDeps): InputControlle
     anchor = null;
     stepped = false;
     firstTile = null;
-    firstPre = null;
     targetH = null;
     if (timer !== null) { timers.clear(timer); timer = null; }
   };
@@ -268,6 +278,10 @@ export function createInputController(deps: InputControllerDeps): InputControlle
     },
     cancel,
     isActive: () => active !== null,
+    levelOp() {
+      if (!active || targetH === null || !hoverTile || !deps.cornerHeights) return null;
+      return levelStepOp(deps.cornerHeights(hoverTile.x, hoverTile.z), targetH) ?? 'level';
+    },
   };
 }
 
@@ -283,6 +297,11 @@ export interface InputOptions {
 
 export interface BrushHandle { dispose(): void }
 
+export interface InputHandle extends BrushHandle {
+  /** The controller's drag-to-level op for the hovered tile; see `InputController.levelOp`. Cheap. */
+  levelOp(): LevelOp | null;
+}
+
 /**
  * Wire pointer input on `dom` to player actions for tribe 0.
  * Left drag applies the power bar's terrain mode (raise by default), Shift/Ctrl+left the opposite;
@@ -295,7 +314,7 @@ export function attachInput(
   powers: PowerSource | null,
   emit: (a: PlayerAction) => void,
   opts: InputOptions = {},
-): BrushHandle {
+): InputHandle {
   const ctl = createInputController({
     pick: (p) => picker.pick(p),
     emit,
@@ -339,6 +358,7 @@ export function attachInput(
   window.addEventListener('blur', onBlur);
 
   return {
+    levelOp: () => ctl.levelOp(),
     dispose(): void {
       ctl.cancel();
       dom.removeEventListener('pointerdown', onDown);

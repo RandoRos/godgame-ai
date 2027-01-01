@@ -21,6 +21,8 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L93), which keeps 
 | [`queueAction`](../../src/sim/actions.ts#L102) | `(world, action) => void` | Appends to `world.actions`. |
 | [`applyQueuedActions`](../../src/sim/actions.ts#L209) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
 | [`applyAction`](../../src/sim/actions.ts#L200) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
+| [`projectQueuedHeights`](../../src/sim/actions.ts#L245) | `(world, out?) => Float32Array` | Heights after the queued `raise`/`lower` apply, without changing `world` ([below](#projecting-the-queue)). |
+| [`createQueuedHeights`](../../src/sim/actions.ts#L286) | `() => QueuedHeights` | Cached reader over it for the UI: `heights(world)`, `cornerHeights(world, x, z)`. |
 | [`canEditTile`](../../src/sim/actions.ts#L88) | `(world, tribe, x, z, op?) => TileEditCheck` | Bounds, territory (including corners moved by propagation) and mana check shared with the UI ([sculpt cost](sculpt-cost-and-territory.md)). |
 | [`isEnemyTerritory`](../../src/sim/actions.ts#L28) | `(world, tribe, tx, tz) => boolean` | Tiles near enemy houses that can't be edited. |
 | [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L55) | `(world, tribe, x, z, op) => boolean` | The edit would move a vertex whose surrounding tiles are all enemy territory ([propagation](sculpt-cost-and-territory.md#propagation-and-territory)). |
@@ -44,6 +46,25 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L93), which keeps 
 - **Stances** emit `stanceChanged` only when the stance changes, but the recall window is set or cleared on every accepted
   `setStance`. A change to `attack` marks the other tribe as provoked. Invalid tribe or stance values are rejected.
 - **Banners** emit `bannerPlaced` on every accepted placement, and `bannerCleared` only if a banner existed.
+
+## Projecting the queue
+
+The UI queues edits faster than ticks apply them (drag-to-level, [#117](https://github.com/RandoRos/godgame-ai/issues/117)).
+`projectQueuedHeights(world, out?)` replays the queued `raise`/`lower` actions FIFO on a scratch terrain
+([`terrainOverHeights`](../../src/sim/terrain.ts#L212)), with the real `raiseTile`/`lowerTile`, so step-rule propagation and
+`MIN_HEIGHT..MAX_HEIGHT` match. Before each edit it runs `canEditTile` against the scratch state: bounds, territory (including
+propagated corners), and a running mana count per tribe that drops by `SCULPT_COST` for each edit that changes a corner, as in
+`applyActionInternal`. Edits the sim will refuse are therefore not projected. `world` is never modified.
+
+- **Fast path:** with no queued `raise`/`lower` it returns `world.terrain.heights` itself, no copy.
+- **Not mirrored:** queued powers (their terrain changes and their mana spend, which could make a later sculpt unaffordable),
+  and anything `tickWorld` does after the queue (people, fires, AI). Treat the result as the terrain at the start of the next tick.
+- [`createQueuedHeights`](../../src/sim/actions.ts#L286)`()` keeps one scratch buffer and caches the projection until the terrain,
+  the actions array or its length, `world.tick`, or either mana value changes. Writing `terrain.heights` directly between ticks
+  (not allowed) would not be detected.
+
+Tests: `tests/queuedHeights.test.ts` (including equality with `applyQueuedActions` on played-in worlds over 5 seeds) and
+`tests/dragLevel.test.ts`.
 
 ## How it connects
 
