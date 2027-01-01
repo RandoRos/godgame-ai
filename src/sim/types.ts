@@ -148,12 +148,39 @@ export type SimEvent =
   | { kind: 'houseCaptured'; tick: number; id: number; fromTribe: TribeId; toTribe: TribeId; x: number; z: number; level: number }
   | { kind: 'walkerSpawned'; tick: number; id: number; tribe: TribeId; x: number; z: number; strength: number; reason: 'release' | 'evict' }
   | { kind: 'walkerMerged'; tick: number; survivorId: number; absorbedId: number; tribe: TribeId; x: number; z: number; strength: number }
-  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' | 'combat' }
+  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' | 'combat' | 'quake' }
   | { kind: 'combatHit'; tick: number; attackerId: number; defenderId: number; attackerTribe: TribeId; x: number; z: number; damage: number; highGround: boolean }
   | { kind: 'swampCreated'; tick: number; tribe: TribeId; x: number; z: number }
   | { kind: 'swampConsumed'; tick: number; tribe: TribeId; x: number; z: number; reason: 'triggered' | 'flooded' }
+  /** A disaster (Earthquake) killed people at (x, z): `killed[tribe]` = people lost (walker strength + house population). */
+  | { kind: 'disasterCasualties'; tick: number; cause: 'quake'; x: number; z: number; killed: [number, number] }
   | { kind: 'riversUpdated'; tick: number }
   | { kind: 'gameOver'; tick: number; winner: TribeId };
+
+/** A tile a terrain power left non-flat, with the height it was flat at before (integer tile coords). */
+export interface RepairTile {
+  x: number;
+  z: number;
+  /** Height the tile was flat at before the damage. */
+  h: number;
+  /** True when one of the job's tribe's houses stood on the tile. */
+  plot: boolean;
+  /** The AI skips the tile before this tick (its last repair edit failed the river trial); undefined = any time. */
+  retryAt?: number;
+  /** Repair edits queued on the tile so far (undefined = 0); the AI gives up on it after a few. */
+  tries?: number;
+}
+
+/**
+ * Damage a terrain power did to a tribe's land (#98), for the rival AI to restore. Plain data, so it survives
+ * clones and snapshots. House plots come first in `tiles`. The job ends when all its tiles are flat or at `until`.
+ */
+export interface RepairJob {
+  tribe: TribeId;
+  /** The job is dropped at this tick even if tiles remain. */
+  until: number;
+  tiles: RepairTile[];
+}
 
 export interface WorldState {
   tick: number;
@@ -180,4 +207,8 @@ export interface WorldState {
    * Optional for hand-built test worlds; treat undefined as false.
    */
   bothTribesActive?: boolean;
+  /** Open terrain repair jobs, oldest first (see `RepairJob`). Optional for hand-built worlds; undefined = none. */
+  repairs?: RepairJob[];
+  /** Per tribe, the tick from which each power can be cast again (`PACING.powerCooldownTicks`). Missing = ready. */
+  powerReadyAt?: [Partial<Record<PowerId, number>>, Partial<Record<PowerId, number>>];
 }

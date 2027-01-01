@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barFractions, manaRing } from '../src/ui/hudLogic';
+import { barFractions, cooldownView, manaRing } from '../src/ui/hudLogic';
 import { heightColor, mapToWorld, mapTransform, terrainPixels, worldToMap } from '../src/ui/minimapLogic';
 import { rayToGround } from '../src/ui/cameraMath';
 import { decideInputMode } from '../src/ui/inputLogic';
@@ -110,5 +110,15 @@ describe('terrain mode', () => {
     });
     ctl.down({ clientX: 0, clientY: 0, button: 0, shiftKey: false, ctrlKey: false, pointerId: 1 });
     expect(out).toEqual([{ kind: 'lower', tribe: 0, x: 1, z: 2 }]);
+  });
+});
+
+describe('cooldownView', () => {
+  it('maps ticks left to a sweep fraction and game seconds', () => {
+    expect(cooldownView(600, 600)).toEqual({ fraction: 1, label: '1:00' });
+    expect(cooldownView(300, 600)).toEqual({ fraction: 0.5, label: '30' });
+    expect(cooldownView(1, 600).label).toBe('1');
+    expect(cooldownView(0, 600)).toEqual({ fraction: 0, label: '0' });
+    expect(cooldownView(-5, 0)).toEqual({ fraction: 0, label: '0' });
   });
 });

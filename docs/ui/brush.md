@@ -37,7 +37,7 @@ additive materials. It never touches sim state.
 - **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L69) = 1.05 above its highest corner):
   draped outline, pillars, rim, level lines, wall curtains, top glow, and 3 arrows rising (raise) or sinking (lower, orange).
 - **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, flood blue; red-grey when unaffordable).
-  Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L19), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L15), and 3 for flood.
+  Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L22), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L18), and 3 for flood.
 - `pulse()` flashes when an action is emitted (`main.ts` calls it in `emit`).
 - **Blocked** raise/lower (`blocked: true`): the column turns red-grey (`POOR`) with lower gains, and the arrows are hidden.
 - With `trackShift` (default true) holding Shift or Ctrl previews the opposite terrain tool, matching `decideInputMode`.

@@ -14,6 +14,7 @@ below the list:
   all added in `people.ts`.
 - `actions`: the FIFO of player/AI intents, drained at the start of `tickWorld`.
 - `ecology`: hydrology and ecology arrays, including the settler `bridges`.
+- `repairs`: open terrain [repair jobs](../sim/ai.md#repair-jobs) (#98), plain data, so the rival keeps repairing after a clone.
 
 State kept in per-world (or per-ecology) `WeakMap`s instead, and therefore lost by a clone or a JSON round trip: the id counter,
 the AI memory (provocation, wave timing and draft, recall window; `aiState.ts`), bridge construction progress and the per-tribe

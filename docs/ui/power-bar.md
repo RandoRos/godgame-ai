@@ -23,18 +23,24 @@ With `terrain.cost` set (`main.ts` passes `SCULPT_COST`), Raise and Lower show a
 while mana is below the cost, and their tooltip says "1 mana · not enough". The sim still decides per tile
 ([sculpt cost](../sim/sculpt-cost-and-territory.md)).
 
+**Cooldown.** After a cast, a power with a cooldown (`PACING.powerCooldownTicks`; Earthquake 1 game minute) shows a dark
+sweep over its icon that shrinks clockwise, with the game seconds left (`1:00`, `59`, …; [`cooldownView`](../../src/ui/hudLogic.ts#L34)).
+`update(world)` reads [`powerCooldownLeft`](../../src/sim/powers.ts#L31) each frame and only touches the DOM when the value
+changes. While it recharges, `affordable(id)` is false, so the brush ring turns grey and clicks don't cast; the tooltip
+adds "Recharging · N". The sim enforces the cooldown in `canCast` for both tribes.
+
 Arming a terrain tool disarms any armed Expand/Defend/Attack order (`onMode` → `disarmOrder` in `main.ts`, only for a non-null mode);
 arming an order calls `clearAll()`.
 
 ## API
 
-[`createPowerBar`](../../src/ui/powerBar.ts#L141)`(container, opts)` returns a [`PowerBar`](../../src/ui/powerBar.ts#L45):
+[`createPowerBar`](../../src/ui/powerBar.ts#L149)`(container, opts)` returns a [`PowerBar`](../../src/ui/powerBar.ts#L47):
 `update(world)` (affordability and mana orb from tribe 0 mana, once per frame), `selected()`, `select(id | null)`,
 `affordable(id)`, `terrainMode()`, `setTerrainMode(mode | null)`, `affordableTerrain()`, `hasActiveTool()` (a power or a
 terrain tool is armed), `clearAll()` (deselect both), `element`, `dispose()`.
 
-Options ([`PowerBarOptions`](../../src/ui/powerBar.ts#L34)): `powers` ([`PowerDef`](../../src/ui/powerBar.ts#L7): `id, label, cost, key, description?`),
-`onSelect`, `terrain` (`raiseKey`, `lowerKey`, `cost`, `onMode`), `locked` ([`LockedPowerDef`](../../src/ui/powerBar.ts#L17)), `showMana` (default true).
+Options ([`PowerBarOptions`](../../src/ui/powerBar.ts#L36)): `powers` ([`PowerDef`](../../src/ui/powerBar.ts#L9): `id, label, cost, key, description?`),
+`onSelect`, `terrain` (`raiseKey`, `lowerKey`, `cost`, `onMode`), `locked` ([`LockedPowerDef`](../../src/ui/powerBar.ts#L19)), `showMana` (default true).
 
 Keys: the terrain keys toggle tools; [`matchHotkey`](../../src/ui/inputLogic.ts#L76) handles power keys and `Escape` (deselect everything).
 Keys are ignored while typing in an input. The mana orb ring shows progress toward the cheapest unaffordable power

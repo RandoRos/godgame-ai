@@ -11,7 +11,7 @@ All of it lives in [`people.ts`](../../src/sim/people.ts); stance and banner cha
 
 ## Stances: where walkers go (`stanceGoal`)
 
-[`stanceGoal`](../../src/sim/people.ts#L1012) picks a target tile and a pull weight per walker. The full rules, including the
+[`stanceGoal`](../../src/sim/people.ts#L1030) picks a target tile and a pull weight per walker. The full rules, including the
 Recall window and Expand pioneers, are on the [orders](orders.md) page.
 
 | Stance | UI order | Goal, in priority order | Pull | Holds when |
@@ -41,7 +41,7 @@ walker follows the order. The rival's share is 0.35, so it sends partial waves:
 - Only raiders act on `attack`. The tribe's other walkers act as if the stance were `settle` (ignoring the attack
   banner as a rally point): they keep founding tents.
 - Raider is sim-private walker state (an extra field on the Walker object, like house `pop`), read with
-  [`isRaider`](../../src/sim/people.ts#L110). Flags clear when the tribe leaves `attack`.
+  [`isRaider`](../../src/sim/people.ts#L126). Flags clear when the tribe leaves `attack`.
 
 The rival AI decides when a wave starts and ends ([AI](ai.md#attack-waves)).
 
@@ -54,11 +54,11 @@ There is no diplomacy: the other tribe is always an enemy. The rules are the sam
   Next to an enemy house it holds and raids it. Recalling walkers keep heading home; they only fight an enemy walker
   that is next to them, and don't raid.
 - **Village alarm.** When an enemy damages a house of tribe T or hits one of T's settlers, the spot becomes an alarm
-  ([`raiseAlarm`](../../src/sim/aiState.ts#L76)). For [`alarmTicks`](../../src/sim/pacing.ts#L49) (300 = 30 s, refreshed by each new hit within 2 tiles) T's settlers within
+  ([`raiseAlarm`](../../src/sim/aiState.ts#L78)). For [`alarmTicks`](../../src/sim/pacing.ts#L49) (300 = 30 s, refreshed by each new hit within 2 tiles) T's settlers within
   [`alarmRadius`](../../src/sim/pacing.ts#L47) (8, Manhattan) march to it; once close, the engage rule takes over. Alarms live in the AI memory
   (at most 4 per tribe), like provocation and recall, so a cloned world starts without them.
 - **Provocation.** A fight or raid provokes the victim's tribe only inside its heartland
-  ([`invadesTerritory`](../../src/sim/people.ts#L166)): the victim has a house within `territoryRadius` (4, Chebyshev) of
+  ([`invadesTerritory`](../../src/sim/people.ts#L182)): the victim has a house within `territoryRadius` (4, Chebyshev) of
   the spot and the aggressor has none. Defending at home, contested borders (both tribes have a house within 4) and
   neutral land don't provoke. For a walker fight the spot is the aggressor's tile; for a raid it is the house.
 
@@ -66,7 +66,7 @@ There is no diplomacy: the other tribe is always an enemy. The rules are the sam
 
 Each tribe-0 walker pairs with the first tribe-1 walker within Manhattan distance 1 that hasn't fought this tick. Any
 two opposing walkers that meet fight, whatever their orders. A hit on a settler raises its tribe's village alarm.
-Each side's power is [`combatPower`](../../src/sim/people.ts#L744)`(walkerCombatStrength(w), myHeight − enemyHeight)` (people plus
+Each side's power is [`combatPower`](../../src/sim/people.ts#L762)`(walkerCombatStrength(w), myHeight − enemyHeight)` (people plus
 the [veteran bonus](veterans-and-soldiers.md#veteran-bonus)), where the height bonus is
 `clamp(dh × highGroundBonus, −0.25, +0.5)` (so +1 level = +25%, +2 levels or more = +50%).
 The winner is drawn with `rng() × (powA + powB) < powA`. The loser takes one hit (`combatHit`): its veteran bonus drops
