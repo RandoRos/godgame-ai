@@ -15,7 +15,7 @@ import { SETTINGS_STORAGE_KEY } from '../ui/settingsPanelLogic';
 import { AUDIO_STORAGE_KEY, DEFAULT_AUDIO, HALF_DISTANCE } from '../ui/audioLogic';
 import { LOOK_STORAGE_KEY } from '../ui/lookPanelLogic';
 import { DEFAULT_LOOK, type LookKey } from '../render/look';
-import { LOOK_REBAKE_INTERVAL, REBAKE_MIN_INTERVAL } from '../render/envRebake';
+import { LOOK_REBAKE_MAX_WAIT, LOOK_REBAKE_SETTLE, REBAKE_ANGLE, REBAKE_MIN_INTERVAL } from '../render/envRebake';
 import { constNumber, docCommentAbove, findDecl, lineOfMatch, matchNumber, trailingComment } from './source';
 
 export interface Tunable {
@@ -182,7 +182,9 @@ function lookRows(): Tunable[] {
     lk('hemiRange', 'extra hemisphere intensity with sun height', sky),
     lk('skyGain', '×', sky),
     r('REBAKE_MIN_INTERVAL', 'src/render/envRebake.ts', REBAKE_MIN_INTERVAL, 's', sky),
-    r('LOOK_REBAKE_INTERVAL', 'src/render/envRebake.ts', LOOK_REBAKE_INTERVAL, 's', sky),
+    r('REBAKE_ANGLE', 'src/render/envRebake.ts', REBAKE_ANGLE, 'rad', sky),
+    r('LOOK_REBAKE_SETTLE', 'src/render/envRebake.ts', LOOK_REBAKE_SETTLE, 's', sky),
+    r('LOOK_REBAKE_MAX_WAIT', 'src/render/envRebake.ts', LOOK_REBAKE_MAX_WAIT, 's', sky),
   ];
 }
 

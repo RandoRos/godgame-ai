@@ -763,6 +763,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       terrain: terrainR.lodStats(),
       vegetation: vegetation.stats(),
       entities: entities.stats(),
+      envBakes: env.bakeCount(),
       post: passes,
       shadowMapSize: sun.shadow.mapSize.x,
       shadows: rig.shadowStats(),

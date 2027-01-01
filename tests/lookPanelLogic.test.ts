@@ -5,7 +5,8 @@ import {
   LOOK_RANGES, normalizeLookValue, shadowRadiusFor,
 } from '../src/render/look';
 import {
-  LOOK_REBAKE_INTERVAL, REBAKE_ANGLE, REBAKE_MIN_INTERVAL, shouldRebake,
+  LOOK_REBAKE_MAX_WAIT, LOOK_REBAKE_SETTLE, REBAKE_ANGLE, REBAKE_MIN_INTERVAL,
+  createRebakeState, markBaked, markLookChanged, shouldRebake, type RebakeState,
 } from '../src/render/envRebake';
 import {
   LOOK_GROUPS, LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, formatLookNumber, diffLook, formatLookPasteStatus,
@@ -355,35 +356,54 @@ describe('sun, ambient, sky and fog Look values (#84)', () => {
 });
 
 describe('env re-bake throttle (#84)', () => {
-  const base = { first: false, bakedAt: 10, sunAngle: 0, lookDirty: false };
+  const at = (over: Partial<RebakeState>): RebakeState => ({ ...createRebakeState(), first: false, bakedAt: 10, ...over });
 
   it('keeps the pre-#84 sun rule: first bake, then angle > 2 degrees and > 0.5 s', () => {
     expect(REBAKE_ANGLE).toBeCloseTo(Math.PI / 90, 12);
     expect(REBAKE_MIN_INTERVAL).toBe(0.5);
-    expect(shouldRebake({ ...base, first: true }, 10)).toBe(true);
-    expect(shouldRebake(base, 20)).toBe(false);
-    expect(shouldRebake({ ...base, sunAngle: REBAKE_ANGLE * 2 }, 10.4)).toBe(false);
-    expect(shouldRebake({ ...base, sunAngle: REBAKE_ANGLE * 2 }, 10.6)).toBe(true);
-    expect(shouldRebake({ ...base, sunAngle: REBAKE_ANGLE * 0.5 }, 30)).toBe(false);
+    expect(shouldRebake(createRebakeState(), 0)).toBe(true);
+    expect(shouldRebake(at({}), 20)).toBe(false);
+    expect(shouldRebake(at({ sunAngle: REBAKE_ANGLE * 2 }), 10.4)).toBe(false);
+    expect(shouldRebake(at({ sunAngle: REBAKE_ANGLE * 2 }), 10.6)).toBe(true);
+    expect(shouldRebake(at({ sunAngle: REBAKE_ANGLE * 0.5 }), 30)).toBe(false);
   });
 
-  it('coalesces a slider drag into at most one bake per LOOK_REBAKE_INTERVAL, with a trailing bake', () => {
-    // Simulate a 2 s drag at 60 fps with the slider moving every frame, then release.
-    const s = { first: false, bakedAt: 0, sunAngle: 0, lookDirty: false };
+  it('bakes a single Look change once it has settled', () => {
+    const s = at({});
+    markLookChanged(s, 20);
+    expect(shouldRebake(s, 20 + LOOK_REBAKE_SETTLE / 2)).toBe(false);
+    expect(shouldRebake(s, 20 + LOOK_REBAKE_SETTLE + 0.001)).toBe(true);
+    markBaked(s, 20.2);
+    expect(shouldRebake(s, 25)).toBe(false);
+  });
+
+  it('coalesces a continuous drag into one bake per LOOK_REBAKE_MAX_WAIT, plus a trailing bake', () => {
+    // A 3 s drag at 60 fps with the slider moving every frame, then release.
+    const s = at({});
     const bakes: number[] = [];
-    for (let f = 0; f <= 180; f++) {
+    let lastChange = 0;
+    for (let f = 0; f <= 300; f++) {
       const t = 5 + f / 60;
-      if (t <= 7) s.lookDirty = true; // setLook() called this frame
-      if (shouldRebake(s, t)) {
-        bakes.push(t);
-        s.bakedAt = t;
-        s.lookDirty = false;
-      }
+      if (f <= 180) { markLookChanged(s, t); lastChange = t; }
+      if (shouldRebake(s, t)) { bakes.push(t); markBaked(s, t); }
     }
-    for (let i = 1; i < bakes.length; i++) expect(bakes[i]! - bakes[i - 1]!).toBeGreaterThanOrEqual(LOOK_REBAKE_INTERVAL - 1e-9);
-    expect(bakes.length).toBeLessThanOrEqual(Math.ceil(2 / LOOK_REBAKE_INTERVAL) + 2);
-    // The last change (t = 7) is baked afterwards.
-    expect(bakes[bakes.length - 1]!).toBeGreaterThanOrEqual(7);
+    for (let i = 1; i < bakes.length; i++) expect(bakes[i]! - bakes[i - 1]!).toBeGreaterThanOrEqual(LOOK_REBAKE_SETTLE - 1e-9);
+    const during = bakes.filter((t) => t <= 8);
+    expect(during.length).toBeLessThanOrEqual(Math.ceil(3 / LOOK_REBAKE_MAX_WAIT));
+    expect(during.length).toBeGreaterThanOrEqual(Math.floor(3 / LOOK_REBAKE_MAX_WAIT) - 1);
+    // The final value is baked once the slider rests: within the settle time plus one frame.
+    const last = bakes[bakes.length - 1]!;
+    expect(last).toBeGreaterThan(lastChange);
+    expect(last).toBeLessThanOrEqual(lastChange + LOOK_REBAKE_SETTLE + 1 / 60 + 1e-9);
     expect(s.lookDirty).toBe(false);
+  });
+
+  it('a sun bake also clears a pending Look change', () => {
+    const s = at({ sunAngle: REBAKE_ANGLE * 3 });
+    markLookChanged(s, 10.55);
+    expect(shouldRebake(s, 10.6)).toBe(true);
+    markBaked(s, 10.6);
+    s.sunAngle = 0;
+    expect(shouldRebake(s, 11)).toBe(false);
   });
 });

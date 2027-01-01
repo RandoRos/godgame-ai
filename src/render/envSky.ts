@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { PMREMGenerator } from 'three/webgpu';
-import type { WebGPURenderer, UniformNode } from 'three/webgpu';
+import type { CubeRenderTarget, WebGPURenderer, UniformNode } from 'three/webgpu';
 import { SkyMesh } from 'three/examples/jsm/objects/SkyMesh.js';
 import { DEFAULT_LOOK, tintFromHex, type LookSettings } from './look';
-import { shouldRebake, type RebakeState } from './envRebake';
+import { createRebakeState, markBaked, markLookChanged, shouldRebake } from './envRebake';
 import {
   Fn, uniform, vec3, vec4, float, dot, mix, smoothstep, normalize, positionWorld, cameraPosition,
 } from 'three/tsl';
@@ -114,13 +114,15 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
   envScene.add(env.mesh);
 
   const pmrem = new PMREMGenerator(renderer);
-  let envRT: THREE.RenderTarget | null = null;
+  let envRT: CubeRenderTarget | null = null;
 
   const horizon = new THREE.Color(0.62, 0.7, 0.78);
   const zenith = new THREE.Color(0.15, 0.3, 0.6);
   const sunDir = new THREE.Vector3(0, 1, 0);
   const bakedDir = new THREE.Vector3(0, -2, 0);
-  const rebake: RebakeState = { first: true, bakedAt: 0, sunAngle: 0, lookDirty: false };
+  const rebake = createRebakeState();
+  /** Clock of the last `update()`, so `setLook()` can timestamp changes on the same clock. */
+  let lastTime = 0;
   let bakes = 0;
   const tmpC = new THREE.Color();
 
@@ -141,9 +143,10 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
     updateAtmosphereColors();
     const prevTarget = renderer.getRenderTarget();
     try {
-      envRT?.dispose();
-      envRT = pmrem.fromScene(envScene, 0, 0.1, 100, { size: ENV_SIZE });
-      scene.environment = envRT.texture;
+      // Re-bake into the same target: a new environment texture would give every lit material a new
+      // environment node and pipeline (a ~130 ms hitch per bake on an M3 Pro).
+      envRT = pmrem.fromScene(envScene, 0, 0.1, 100, { size: ENV_SIZE, renderTarget: envRT });
+      if (scene.environment !== envRT.texture) scene.environment = envRT.texture;
     } finally {
       renderer.setRenderTarget(prevTarget);
     }
@@ -159,12 +162,12 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
       sky.sunPosition.value.copy(sunDir);
       env.mesh.sunPosition.value.copy(sunDir);
       sky.position.setFromMatrixPosition(camera.matrixWorld);
+      lastTime = timeSec;
       rebake.first = bakedDir.y < -1;
       rebake.sunAngle = rebake.first ? 0 : bakedDir.angleTo(sunDir);
       if (shouldRebake(rebake, timeSec)) {
         bakedDir.copy(sunDir);
-        rebake.bakedAt = timeSec;
-        rebake.lookDirty = false;
+        markBaked(rebake, timeSec);
         bake();
       }
     },
@@ -176,11 +179,11 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
       const t = tintFromHex(l.fogTint);
       fogTint.setRGB(t[0], t[1], t[2]);
       skyGain = l.skyGain;
-      main.uSkyGain.value = skyGain;
+      main.uSkyGain.value = skyGain;  // uniforms: no shader rebuild
       env.uSkyGain.value = skyGain;
       // The visible sky dome, fog, water and clouds follow at once; only the IBL bake waits.
       updateAtmosphereColors();
-      rebake.lookDirty = true;
+      markLookChanged(rebake, lastTime);
     },
     bakeCount() {
       return bakes;
