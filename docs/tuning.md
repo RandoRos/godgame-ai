@@ -163,11 +163,11 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 
 | What | Where | Current |
 |---|---|---|
-| Sun direction | settings `sunAzimuth`, `sunElevation` | 2.0 rad, 0.73 rad (≈ 42°) |
+| Sun direction | settings `sunAzimuth`, `sunElevation` | 2.0 rad, 0.66 rad (≈ 38°) |
 | Sun strength / colour | Look `sunIntensity`, `sunColorLow`, `sunColorMid`, `sunColorHigh` ([`DEFAULT_LOOK`](../src/render/look.ts#L99)) | 3.5; `#ff9a52` → `#ffd3a0` → `#fff1d6` |
 | Shadow softness | Look `shadowSoftness` | 2.0 (PCF radius on High; ×0.75 Medium, ×0.5 Low) |
 | Ambient (hemisphere) | Look `hemiSkyColor`, `hemiGroundColor`, `hemiBase`, `hemiRange` | `#88b2e0` / `#6b5a3a`; 0.12 + 0.13 × elevation |
-| Exposure, saturation | settings `exposure`, `saturation` | 1.1, 1.1 |
+| Exposure, saturation | settings `exposure`, `saturation` | 1.0, 1.1 |
 | Sky colours | Look `skyGain`, `skyHorizonDay`, `skyHorizonDusk`, `skyZenithDay`, `skyZenithDusk` | 0.22; `#9ec4e6` / `#c98862`, `#1d5ca8` / `#203864` |
 | Fog colour | follows the sky horizon; Look `fogTint` | `#ffffff` (no tint) |
 | IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L110) | 0.75 |

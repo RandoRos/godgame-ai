@@ -3,6 +3,8 @@ import { createWorldView, groundY } from './worldView';
 import { createPerfProbe } from './perfHarness';
 import { PRESETS } from './settings';
 import { createRiverFixture } from './freshwaterFixture';
+import type { RiverFixture } from './freshwaterFixture';
+import { forestCanopy, packVillages, pickFires } from './previewLayout';
 import type { QualityPreset } from './settings';
 import { WATER_LEVEL } from '../sim/types';
 import type { Fire, FireStage, Terrain, TribeId, WorldState } from '../sim/types';
@@ -10,8 +12,8 @@ import type { Fire, FireStage, Terrain, TribeId, WorldState } from '../sim/types
 const SIZE = 64;
 const N = SIZE + 1;
 
-/** One preview settlement: tile (x, z), tribe and house tier. */
-export interface PreviewHouse { x: number; z: number; tribe: TribeId; level: number }
+/** One preview settlement: tile (x, z), tribe, house tier and the index of its village (walkers stay in it). */
+export interface PreviewHouse { x: number; z: number; tribe: TribeId; level: number; village: number }
 
 /**
  * Village template (tile offsets from the village origin): a castle on a raised terrace, two manors,
@@ -28,28 +30,69 @@ const TERRACE = [0, 0, 7, 7];
 /** Preview fire stage lengths in ticks (10 per second), for cycle=1; the sim's live in PACING.fireStageTicks. */
 const PREVIEW_FIRE_TICKS = [0, 40, 100, 80] as const;
 
-/** Village origins: blue north-west, red south-east; perf mode adds two more. */
-function villageOrigins(perf: boolean): [number, number, TribeId][] {
+/**
+ * End-goal stress preset (#109, `scale=endgoal`): per village, houses of each tier (index level - 1) packed onto
+ * the river fixture's terraces, 105 per village. ENDGOAL_FIRES of them burn, so 180 stand.
+ */
+export const ENDGOAL_TIERS = [55, 28, 14, 6, 2] as const;
+export const ENDGOAL_FIRES = 30;
+export const ENDGOAL_WALKERS = 250;
+
+/**
+ * Village origins (north-west corner of the village's 20x19 plateau; `view=village|red` frames origin + 10):
+ * blue north-west, red south-east; perf mode adds two more. The end-goal preset packs one village per tribe
+ * around origin + 10 on the river fixture, blue north of the river and red south of it.
+ */
+function villageOrigins(perf: boolean, endgoal = false): [number, number, TribeId][] {
+  if (endgoal) return [[20, 5, 0], [20, 41, 1]];
   const v: [number, number, TribeId][] = [[5, 6, 0], [39, 39, 1]];
   if (perf) v.push([5, 39, 0], [39, 6, 1]);
   return v;
 }
 
-function buildHouses(perf: boolean): PreviewHouse[] {
+/** River fixture tiles houses and forest keep off: water and its 8 neighbours. */
+export function wetTile(f: RiverFixture): (x: number, z: number) => boolean {
+  const { flow, waterSurface } = f.ecology;
+  const s = f.terrain.size;
+  return (x, z) => {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, nz = z + dz;
+        if (nx < 0 || nz < 0 || nx >= s || nz >= s) continue;
+        const i = nz * s + nx;
+        if (flow[i]! > 0 || Number.isFinite(waterSurface?.[i] ?? NaN)) return true;
+      }
+    }
+    return false;
+  };
+}
+
+/** Preview houses: the VILLAGE template per origin, or with `endgoal` (needs the river fixture) packed villages. */
+export function buildHouses(perf: boolean, endgoal?: RiverFixture | null): PreviewHouse[] {
+  if (endgoal) {
+    const villages = villageOrigins(perf, true).map(([ox, oz, tribe]) => ({ cx: ox + 10, cz: oz + 10, tribe, tiers: ENDGOAL_TIERS }));
+    return packVillages(endgoal.terrain, wetTile(endgoal), villages);
+  }
   const out: PreviewHouse[] = [];
-  for (const [ox, oz, tribe] of villageOrigins(perf)) {
+  villageOrigins(perf).forEach(([ox, oz, tribe], village) => {
     for (const [x, z, level] of VILLAGE) {
       // Mirror the red village so its castle faces the island centre.
       const mx = tribe === 1 ? PLATEAU[2] - 1 - x : x;
       const mz = tribe === 1 ? PLATEAU[3] - 1 - z : z;
-      out.push({ x: ox + mx, z: oz + mz, tribe, level });
+      out.push({ x: ox + mx, z: oz + mz, tribe, level, village });
     }
-  }
+  });
   return out;
 }
 
-const PERF = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('perf') === '1';
-export const PREVIEW_HOUSES: PreviewHouse[] = buildHouses(PERF);
+const QS = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+/** scale=endgoal: the end-goal stress preset (implies perf=1). */
+const ENDGOAL = QS.get('scale') === 'endgoal';
+const PERF = QS.get('perf') === '1' || ENDGOAL;
+/** The end-goal preset's world: the river fixture (rivers, falls, lake, delta) with villages and a forest. */
+const ENDGOAL_FIXTURE: RiverFixture | null = ENDGOAL ? createRiverFixture() : null;
+export const PREVIEW_HOUSES: PreviewHouse[] = buildHouses(PERF, ENDGOAL_FIXTURE);
+if (ENDGOAL_FIXTURE) ENDGOAL_FIXTURE.ecology.forest = forestCanopy(ENDGOAL_FIXTURE.terrain.size, PREVIEW_HOUSES, wetTile(ENDGOAL_FIXTURE));
 
 /** Island with a central mountain, a bay and flattened house pads; obeys the sim's 1-level step rule. */
 class FakeTerrain implements Terrain {
@@ -123,6 +166,9 @@ class FakeTerrain implements Terrain {
  * Query params: angle, dist, height (camera y), x, z, lookY (camera target), sunT (freeze the sun at time t),
  * tier=1..5 (frame the blue house of that tier up close), red=1 (use the red one), view=village|red (high
  * three-quarter view of a whole village), view=river (freshwater fixture; shot=wide|falls|lake|meander|delta), walkers=N, perf=1 (four villages, 60 houses, 240 walkers, sun frozen unless sunT is given).
+ * scale=endgoal (#109, implies perf=1): end-goal stress preset on the river fixture (rivers, falls, lake, delta):
+ * two packed villages of 105 plots each (ENDGOAL_TIERS, all five tiers), ENDGOAL_FIRES of them burning at stages
+ * 1-3, 180 standing houses, 250 walkers, a dense forest on the free land; shot= frames it like view=river.
  * view=fire (#77): the house of `tier` (default 3; red=1 for the rival's) burns at stage=1|2|3 (ignition, engulfed,
  * ruin; default 2), p=0..1 progress through the stage (default 0.5), cycle=1 plays ignition -> engulfed -> ruin in a
  * loop (PREVIEW_FIRE_TICKS), fires=all sets every house of the framed village on fire at mixed stages (perf check).
@@ -136,8 +182,8 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   const view = createWorldView(container);
   const qs = new URLSearchParams(location.search);
   // view=river: hand-authored freshwater test world (great river, falls, lake, pond, delta), no villages.
-  const riverView = qs.get('view') === 'river';
-  const fixture = riverView ? createRiverFixture() : null;
+  const riverView = qs.get('view') === 'river' && !ENDGOAL;
+  const fixture = ENDGOAL_FIXTURE ?? (riverView ? createRiverFixture() : null);
   const terrain: Terrain = fixture ? fixture.terrain : new FakeTerrain();
   const world: WorldState = {
     tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [],
@@ -145,17 +191,35 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   };
   if (fixture) world.ecology = fixture.ecology;
   if (!riverView) PREVIEW_HOUSES.forEach((s, i) => world.houses.push({ id: i * 4, tribe: s.tribe, x: s.x + 0.5, z: s.z + 0.5, level: s.level }));
-  // Walkers commute between pairs of houses of their own village (?walkers=N, default 80; perf=1 gives 240).
-  const walkerN = riverView ? 0 : qs.has('walkers') ? Number(qs.get('walkers')) : PERF ? 240 : 80;
+  // Walkers commute between pairs of houses of their own village (?walkers=N, default 80; perf=1 gives 240,
+  // scale=endgoal 250).
+  const walkerN = riverView ? 0 : qs.has('walkers') ? Number(qs.get('walkers')) : ENDGOAL ? ENDGOAL_WALKERS : PERF ? 240 : 80;
   const routes: [PreviewHouse, PreviewHouse][] = [];
-  for (let i = 0; i < walkerN; i++) {
-    const a = PREVIEW_HOUSES[i % PREVIEW_HOUSES.length];
-    const v = Math.floor((i % PREVIEW_HOUSES.length) / VILLAGE.length);
-    const b = PREVIEW_HOUSES[v * VILLAGE.length + ((i * 7 + 3) % VILLAGE.length)];
+  const byVillage: PreviewHouse[][] = [];
+  for (const h of PREVIEW_HOUSES) (byVillage[h.village] ??= []).push(h);
+  for (let i = 0; i < walkerN && PREVIEW_HOUSES.length; i++) {
+    const a = PREVIEW_HOUSES[i % PREVIEW_HOUSES.length]!;
+    const g = byVillage[a.village]!;
+    const b = g[(i * 7 + 3) % g.length]!;
     routes.push([a, b]);
     world.walkers.push({ id: 100 + i, tribe: a.tribe, x: a.x + 0.5, z: a.z + 0.5, strength: 1 + (i % 5) });
   }
-  if (!riverView) for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: 27 + dx, z: 54 + dz, tribe: 1 });
+  // A 3x3 swamp patch (south-west on the island, on free lowland east of the red village in the end-goal preset).
+  const [swx, swz] = ENDGOAL ? [48, 49] : [27, 54];
+  if (!riverView) for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: swx + dx, z: swz + dz, tribe: 1 });
+  // scale=endgoal: ENDGOAL_FIRES houses spread over both villages burn at stages 1, 2, 3 (halfway through each).
+  if (ENDGOAL && qs.get('view') !== 'fire') {
+    const burn = new Set<number>();
+    const fires: Fire[] = [];
+    for (const { index, stage } of pickFires(world.houses.length, ENDGOAL_FIRES)) {
+      const h = world.houses[index]!;
+      const len = PREVIEW_FIRE_TICKS[stage];
+      burn.add(index);
+      fires.push({ id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level, stage, stageTicks: len, ticksLeft: Math.max(1, Math.round(len / 2)) });
+    }
+    world.houses = world.houses.filter((_, i) => !burn.has(i));
+    world.fires = fires;
+  }
   // view=fire: turn the framed house (or with fires=all every house of its village) into fires.
   const fireView = qs.get('view') === 'fire';
   const fireCycle = fireView && qs.get('cycle') === '1';
@@ -197,7 +261,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   const fy = focus ? groundY(terrain, focus.x + 0.5, focus.z + 0.5) : 7;
   // view=village|red: the reference's high three-quarter view over the blue (or red) village.
   const viewName = q.get('view');
-  const vo = viewName === 'red' ? villageOrigins(PERF)[1] : viewName === 'village' ? villageOrigins(PERF)[0] : undefined;
+  const vo = viewName === 'red' ? villageOrigins(PERF, ENDGOAL)[1] : viewName === 'village' ? villageOrigins(PERF, ENDGOAL)[0] : undefined;
   const vy = vo ? groundY(terrain, vo[0] + 10, vo[1] + 10) : 0;
   // Fire shots pull back and look higher so the smoke column fits.
   const tierDist = fireView ? [0, 4.2, 4.6, 5.4, 6.6, 8.2] : [0, 2.2, 2.6, 3.4, 4.6, 6.2];
@@ -210,13 +274,15 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     meander: [1.75, 11, 10.5, 39, 36, 2.6],
     delta: [1.95, 11, 9, 54, 33, 0.8],
   };
-  const shot = riverView ? RIVER_SHOTS[q.get('shot') ?? 'wide'] ?? RIVER_SHOTS.wide! : undefined;
+  const shot = riverView || (ENDGOAL && q.has('shot')) ? RIVER_SHOTS[q.get('shot') ?? 'wide'] ?? RIVER_SHOTS.wide! : undefined;
   const cam = shot
     ? { angle: num('angle', shot[0]), dist: num('dist', shot[1]), height: num('height', shot[2]), x: num('x', shot[3]), z: num('z', shot[4]), lookY: num('lookY', shot[5]) }
     : vo
     ? { angle: q.has('angle') ? Number(q.get('angle')) : vo[2] ? -1.9 : 1.25, dist: num('dist', 13), height: num('height', vy + 13), x: num('x', vo[0] + 10), z: num('z', vo[1] + 9.5), lookY: num('lookY', vy) }
     : {
-      angle: q.has('angle') ? Number(q.get('angle')) : focus ? 0.5 : undefined,
+      // scale=endgoal holds the camera still (angle 0.8, from the south-east over both villages and the falls) so
+      // runs are repeatable; angle=orbit orbits like perf=1.
+      angle: q.get('angle') === 'orbit' ? undefined : q.has('angle') ? Number(q.get('angle')) : focus ? 0.5 : ENDGOAL ? 0.8 : undefined,
       dist: num('dist', focus ? tierDist[tier] : 56),
       height: num('height', focus ? fy + tierDist[tier] * 0.8 : 30),
       x: num('x', focus ? focus.x + 0.5 : 32),
