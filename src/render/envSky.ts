@@ -95,6 +95,7 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
   const horizonDay = new THREE.Color(DEFAULT_LOOK.skyHorizonDay);
   const zenithDusk = new THREE.Color(DEFAULT_LOOK.skyZenithDusk);
   const zenithDay = new THREE.Color(DEFAULT_LOOK.skyZenithDay);
+  const tmpLook = new THREE.Color();
   const fogTint = new THREE.Color(1, 1, 1);
   let skyGain = DEFAULT_LOOK.skyGain;
 
@@ -172,6 +173,9 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
       }
     },
     setLook(l) {
+      // Only sky gain and the horizon colours reach envScene (the IBL bake); zenith and fog tint don't (review on #112).
+      const bakeDirty = l.skyGain !== skyGain || !horizonDusk.equals(tmpLook.set(l.skyHorizonDusk))
+        || !horizonDay.equals(tmpLook.set(l.skyHorizonDay));
       horizonDusk.set(l.skyHorizonDusk);
       horizonDay.set(l.skyHorizonDay);
       zenithDusk.set(l.skyZenithDusk);
@@ -183,7 +187,7 @@ export function createSkyEnvironment(renderer: WebGPURenderer, scene: THREE.Scen
       env.uSkyGain.value = skyGain;
       // The visible sky dome, fog, water and clouds follow at once; only the IBL bake waits.
       updateAtmosphereColors();
-      markLookChanged(rebake, lastTime);
+      if (bakeDirty) markLookChanged(rebake, lastTime);
     },
     bakeCount() {
       return bakes;
