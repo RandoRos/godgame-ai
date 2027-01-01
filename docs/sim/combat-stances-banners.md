@@ -82,7 +82,7 @@ garrison's base is `(max(raidMinGarrison, population) + houseStrengthBonus) × (
 people plus the house's veteran bonus, +50% per level, so a castle defends at 3×), with the opposite height modifier.
 
 - Attacker wins: the house loses one person (`houseDamaged`). The last person only falls when
-  [`siegeBurns`](../../src/sim/people.ts#L1609) holds, and then the house **burns down** (#77): it never changes owner.
+  [`siegeBurns`](../../src/sim/people.ts#L1611) holds, and then the house **burns down** (#77): it never changes owner.
   - A **siege** is needed: attackers of the raider's tribe with total combat strength ≥
     [`burnMinStrength`](../../src/sim/pacing.ts#L104) (9) standing orthogonally next to the house. Because 9 > `maxStrength` (8),
     which also caps people plus veteran bonus, a single walker never burns a house.

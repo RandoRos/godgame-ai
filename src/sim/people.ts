@@ -1343,10 +1343,12 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     if (seeking && canSettle(world, ix, tx, tz)) {
       // On a building site: settle with settleChance scaled by the level the land supports (#114), less so while the
       // tribe is young. A walker waits on a site with the full chance and walks on from a cramped one when the roll fails.
+      // Expand pioneers at their banner (seeking implies within expandSettleRadius) aren't choosy: the player asked
+      // for a village there.
       const owned = tribeHouses[w.tribe]!;
       const young = owned < PACING.settleChoosyHouses ? 1 - owned / PACING.settleChoosyHouses : 0;
       const base = PACING.settleSiteChance[siteLevel(world, ix, tx, tz)]!;
-      const siteChance = base + (1 - base) * young;
+      const siteChance = expBanner !== null && isExpandPioneer(world, w) ? 1 : base + (1 - base) * young;
       if (rng() < PACING.settleChance * siteChance) {
         tribeHouses[w.tribe]!++;
         siteGen++; // the new house changes the land support around it

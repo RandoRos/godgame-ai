@@ -79,7 +79,8 @@ cooldown went away with capture in #77: a house that falls burns down, see
      `settleSiteChance[L]` for the level `L` the site's land supports (`levelFor`): 1 for hut land or better, 0.002 for land
      that only holds a tent. While the tribe has fewer than `settleChoosyHouses` (8) houses, `siteChance` rises linearly
      toward 1 (`base + (1 − base) × (1 − houses / settleChoosyHouses)`), so a young village settles rough land at once
-     ([#114](https://github.com/RandoRos/godgame-ai/issues/114)). When the roll fails the walker waits on the site if
+     ([#114](https://github.com/RandoRos/godgame-ai/issues/114)). Expand pioneers within `expandSettleRadius` of their
+     banner always use 1: the player asked for a village there. When the roll fails the walker waits on the site if
      `siteChance` is 1, and otherwise moves on as below, so an established tribe fills land with room to grow first and
      takes cramped sites only slowly. A valid site (`canSettle`) is flat, has no swamp, is not a river tile, is not directly
      in front of a bridge end, is outside every claimed yard, and has no house within Chebyshev distance 1.

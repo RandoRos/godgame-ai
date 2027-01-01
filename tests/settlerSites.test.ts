@@ -73,7 +73,6 @@ describe('settlers prefer room to grow (#114)', () => {
       if (foundings(sitesWorld(false, true), seed, LIMIT).length > 0) established++;
       if (foundings(sitesWorld(false, false), seed, LIMIT).length > 0) young++;
     }
-    console.log(`[settlerSites] cramped land only: established ${established}/20, young ${young}/20 found a house`);
     expect(established).toBeLessThanOrEqual(2);
     expect(young).toBeGreaterThanOrEqual(15);
   });
@@ -85,5 +84,17 @@ describe('settlers prefer room to grow (#114)', () => {
       return JSON.stringify({ h: w.houses, w: w.walkers });
     };
     expect(run()).toBe(run());
+  });
+
+  it('Expand pioneers of an established tribe found on cramped land at their banner without waiting', () => {
+    let founded = 0;
+    for (const seed of SEEDS) {
+      const w = sitesWorld(false, true);
+      w.banners[0] = { x: CRAMPED[0], z: CRAMPED[1] };
+      (w.walkers[0] as { pioneer?: boolean }).pioneer = true;
+      const built = foundings(w, seed, LIMIT);
+      if (built.some(([x, z]) => x === CRAMPED[0] && z === CRAMPED[1])) founded++;
+    }
+    expect(founded).toBeGreaterThanOrEqual(18);
   });
 });
