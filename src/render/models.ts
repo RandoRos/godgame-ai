@@ -6,6 +6,8 @@ import {
 import type { MatId } from './propsKit';
 import { createPropsLayer } from './props';
 import { ChunkedInstances } from './instanceChunks';
+import { ContactSkirts, createContactShadowMaterial, houseSkirtFootprint, PROP_SKIRTS, WALKER_SKIRT } from './contactShadows';
+import type { ContactShadowMaterial, SkirtFootprint, SkirtPropKind, SkirtShape } from './contactShadows';
 import { makeCharredMaterial } from './fireLook';
 
 export { MAT, Kit, TRIBE_COLORS } from './propsKit';
@@ -729,6 +731,8 @@ export interface EntityLayer {
   readonly version: number;
   /** Per tier (index level - 1): top height and footprint half-extent of the tribe-0 house model, world units. */
   readonly tierBounds: readonly { topY: number; radius: number }[];
+  /** Contact-shadow skirt footprints per tribe and tier ([tribe][level - 1]), in the house's local frame. */
+  readonly skirtFootprints: readonly (readonly SkirtFootprint[])[];
   stats(): Record<string, [number, number, number]>;
   dispose(): void;
 }
@@ -751,7 +755,16 @@ const WALKER_MAX_DISTANCE = 160;
 /** Houses switch to simplified far silhouettes beyond this distance (world units). */
 const HOUSE_LOD_DISTANCE = 40;
 
-export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalkers: number): EntityLayer {
+/** Walker contact blobs are not drawn beyond this (world units); a blob is a few pixels there. */
+const WALKER_SKIRT_DISTANCE = 90;
+/** Skirt strength multiplier per fire stage 1..3 (stage 3 ruins are lower, so they ground less). */
+const FIRE_SKIRT_MUL = [1, 1, 1.1, 0.8];
+
+/**
+ * `skirtMaterial`: shared contact-shadow material (worldView passes one that drapes over the height field); without
+ * it the layer makes its own, which lies flat at each object's base height.
+ */
+export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalkers: number, skirtMaterial?: ContactShadowMaterial): EntityLayer {
   const houseMat = makeEntityMaterial('instanced');
   const walkerMat = makeEntityMaterial('walker');
   // houseLayers[tribe][level - 1]; static (re-filled only when houses or terrain change).
@@ -803,6 +816,23 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     material: walkerMat, chunk: 16, castShadow: false, dynamic: true, color: false, extras: { aWalk: 4 },
   }));
   const props = createPropsLayer(scene, houseMat, houseMat);
+  // Contact-shadow skirts (#103): one static layer for houses, ruins and yard props (rebuilt with them), and one
+  // dynamic layer of round blobs under walkers. 32-tile chunks keep the extra draws to a handful.
+  const ownSkirtMat = skirtMaterial ? null : createContactShadowMaterial();
+  const skirtMat = skirtMaterial ?? ownSkirtMat!;
+  const skirtFootprints = houseGeos.map((geos) => geos.map((g, i) => {
+    if (!g.boundingBox) g.computeBoundingBox();
+    const b = g.boundingBox!;
+    return houseSkirtFootprint(i + 1, { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z });
+  }));
+  const staticSkirts = new ContactSkirts(scene, { name: 'skirts-houses', material: skirtMat, segments: 6, chunk: 32 });
+  const walkerSkirts = new ContactSkirts(scene, {
+    name: 'skirts-walkers', material: skirtMat, segments: 1, chunk: 32, maxDistance: WALKER_SKIRT_DISTANCE, dynamic: true,
+  });
+  const walkerShape: SkirtShape = [WALKER_SKIRT[1], 1, 0.8, 0];
+  const propShapes = {} as Record<SkirtPropKind, SkirtShape>;
+  for (const [k, v] of Object.entries(PROP_SKIRTS) as [SkirtPropKind, (typeof PROP_SKIRTS)[SkirtPropKind]][]) propShapes[k] = [v[2], v[3], v[4], v[5]];
+  let skirtsDirty = true;
   const allHouseLayers = [...houseLayers[0], ...houseLayers[1], ...allFireLayers];
   const allLayers = [...allHouseLayers, ...walkerLayers];
 
@@ -821,10 +851,12 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   let version = 0;
   const warned = { houses: false, walkers: false };
 
-  function putWalker(x: number, y: number, z: number, yaw: number, sc: number, tribe: 0 | 1, phase: number, amount: number, variant: number): void {
+  function putWalker(x: number, y: number, z: number, yaw: number, sc: number, tribe: 0 | 1, phase: number, amount: number, variant: number, groundAt: number, skirt = true): void {
     const v = variant % WV;
     if (perVariant[v] >= maxWalkers) return;
     perVariant[v]++;
+    const r = WALKER_SKIRT[0] * sc;
+    if (skirt) walkerSkirts.add(x, groundAt, z, 0, r, r, walkerShape);
     p.set(x, y, z);
     q.setFromAxisAngle(up, yaw);
     s.set(sc, sc, sc);
@@ -858,6 +890,8 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     if (world.terrain.size !== size) {
       size = world.terrain.size;
       for (const l of allLayers) l.setMapSize(size);
+      staticSkirts.setMapSize(size);
+      walkerSkirts.setMapSize(size);
       houseKey = -1;
     }
     if (world.houses.length > maxHouses && !warned.houses) {
@@ -903,7 +937,12 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       version++;
     }
 
-    if (props.update(world, time, ground, layoutDirty)) version++;
+    const propsRebuilt = props.update(world, time, ground, layoutDirty);
+    if (propsRebuilt) version++;
+    if (rebuildHouses || propsRebuilt || skirtsDirty) {
+      skirtsDirty = false;
+      rebuildStaticSkirts(world, hc, ground);
+    }
 
     if (world.walkers.length > maxWalkers && !warned.walkers) {
       warned.walkers = true;
@@ -911,6 +950,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     }
     perVariant.fill(0);
     for (const l of walkerLayers) l.begin();
+    walkerSkirts.begin();
     // Constant-velocity interpolation paced by each walker's sim step cadence (#39),
     // routing Level 5 Castle soldiers to variant 2 (#41).
     const wc = Math.min(world.walkers.length, maxWalkers);
@@ -930,7 +970,8 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       const sc = 1.0 + Math.min(0.24, Math.max(0, w.strength) * 0.025);
       const bobY = Math.abs(Math.sin(v.phase)) * 0.012 * v.bob;
       const variant = w.soldier ? 2 : (w.id & 1);
-      let wy = ground(v.x, v.z);
+      const gy = ground(v.x, v.z);
+      let wy = gy;
       const eco = world.ecology;
       if (eco?.bridges) {
         const btx = Math.floor(v.x), btz = Math.floor(v.z);
@@ -946,7 +987,8 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
           }
         }
       }
-      putWalker(v.x, wy + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant);
+      // On a bridge deck there is no ground to darken: the skirt would drape onto the bank or bed below (review on #113).
+      putWalker(v.x, wy + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant, wy, wy <= gy + 1e-3);
     }
     if (vis.size > wc) for (const [id, v] of vis) if (v.seen !== frame) vis.delete(id);
 
@@ -969,16 +1011,45 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       const yaw = moving ? Math.atan2(tx - fx, tz - fz) : Math.atan2(c.lookX - x, c.lookZ - z);
       const phase = moving ? (f * len) * 36 : 0;
       const bobY = moving ? Math.abs(Math.sin(phase)) * 0.012 : 0;
-      putWalker(x, ground(x, z) + bobY, z, yaw, 1, c.tribe, phase, moving ? 1 : 0, c.variant & 1);
+      const cy = ground(x, z);
+      putWalker(x, cy + bobY, z, yaw, 1, c.tribe, phase, moving ? 1 : 0, c.variant & 1, cy);
     }
 
     for (const l of walkerLayers) l.end();
+    walkerSkirts.end();
+  }
+
+  /** Skirts under houses (every tier), burning shells, ruins and yard props; follows every house/prop rebuild. */
+  function rebuildStaticSkirts(world: EntityWorld, hc: number, ground: (x: number, z: number) => number): void {
+    staticSkirts.begin();
+    for (let i = 0; i < hc; i++) {
+      const h = world.houses[i];
+      const li = Math.min(4, Math.max(0, Math.round(h.level) - 1));
+      staticSkirts.addFootprint(h.x, houseBaseY(h.x, h.z, ground), h.z, houseYaw(h.id), skirtFootprints[h.tribe === 1 ? 1 : 0][li]);
+    }
+    for (const f of world.fires ?? []) {
+      if (f.level < 1) continue;
+      const li = Math.min(4, Math.max(0, Math.round(f.level) - 1));
+      const mul = FIRE_SKIRT_MUL[Math.min(3, Math.max(1, f.stage))];
+      staticSkirts.addFootprint(f.x, houseBaseY(f.x, f.z, ground), f.z, houseYaw(f.id), skirtFootprints[f.tribe === 1 ? 1 : 0][li], mul);
+    }
+    if (props.enabled) {
+      for (const pr of props.placements) {
+        const k = pr.kind as SkirtPropKind;
+        const def = PROP_SKIRTS[k];
+        if (!def) continue; // fields are flat
+        staticSkirts.add(pr.x, ground(pr.x, pr.z), pr.z, pr.rot, def[0], def[1], propShapes[k]);
+      }
+    }
+    staticSkirts.end();
   }
 
   function updateView(cam: THREE.Vector3): boolean {
     let changed = false;
     for (const l of allLayers) if (l.updateView(cam)) changed = true;
     if (props.updateView(cam)) changed = true;
+    staticSkirts.updateView(cam);
+    walkerSkirts.updateView(cam);
     return changed;
   }
 
@@ -991,11 +1062,16 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     houseLayers.forEach((ls, t) => ls.forEach((l, i) => (out[`house${i + 1}-${t}`] = l.stats())));
     fireLayers.forEach((st, k) => st.forEach((ls, t) => ls.forEach((l, i) => (out[`house${k ? 'Ruin' : 'Burning'}${i + 1}-${t}`] = l.stats()))));
     walkerLayers.forEach((l, v) => (out[`walker${v}`] = l.stats()));
+    out.skirtsStatic = staticSkirts.stats();
+    out.skirtsWalkers = walkerSkirts.stats();
     return out;
   }
 
   function dispose(): void {
     props.dispose();
+    staticSkirts.dispose();
+    walkerSkirts.dispose();
+    ownSkirtMat?.dispose();
     for (const l of allLayers) l.dispose();
     for (const g of [...houseGeos[0], ...houseGeos[1], ...houseLodGeos[0], ...houseLodGeos[1], ...walkerGeos.flat()]) g.dispose();
     houseMat.dispose();
@@ -1005,8 +1081,12 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
 
   return {
     update, updateView, setForceLod, stats, dispose,
-    setProps: (on) => props.setEnabled(on),
+    setProps: (on) => {
+      if (on !== props.enabled) skirtsDirty = true;
+      props.setEnabled(on);
+    },
     get version() { return version; },
     tierBounds,
+    skirtFootprints,
   };
 }

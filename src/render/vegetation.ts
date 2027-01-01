@@ -14,6 +14,8 @@ import type { SettlementLayout } from './props';
 import { ChunkedInstances } from './instanceChunks';
 import { instanceOrigin } from './propsKit';
 import { geometricNormalMRT } from './sceneNormals';
+import { ContactSkirts, SkirtCells, createContactShadowMaterial, PLANT_SKIRTS, PLANT_SKIRT_SOFT } from './contactShadows';
+import type { ContactShadowMaterial, SkirtPlantKind, SkirtShape } from './contactShadows';
 
 /**
  * Instanced vegetation: conifers (higher up), oaks and birches (lower), bushes, rocks and grass tufts.
@@ -646,8 +648,14 @@ const VEG_CHUNK = 16;
 const VEG_BUDGET_MS = 1;
 /** Min interval (ms) between change scans (whole-map signature diff, ~0.3 ms at 64x64). */
 const VEG_SCAN_INTERVAL_MS = 100;
+/** Tree and bush contact skirts are not drawn beyond this (world units). */
+const VEG_SKIRT_DISTANCE = 140;
 
-export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
+/**
+ * `skirtMaterial`: shared contact-shadow material (worldView's drapes over the height field); without it the layer
+ * makes its own, lying flat at each plant's base.
+ */
+export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: ContactShadowMaterial): VegetationLayer {
   const time = uniform(0);
   const treeMat = windMaterial(time, 0.03, 0.004, {});
   const tuftMat = windMaterial(time, 0.022, 0.003, { side: THREE.DoubleSide });
@@ -682,6 +690,25 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     });
   }
 
+  // Contact-shadow skirts (#103) under trees and bushes: records are cached per 16-tile re-scatter chunk and the
+  // skirt layer (32-tile chunks, a quarter of the draws) is rebuilt for the chunks a re-scatter touched.
+  const ownSkirtMat = skirtMaterial ? null : createContactShadowMaterial();
+  const skirts = new ContactSkirts(scene, {
+    name: 'skirts-trees', material: skirtMaterial ?? ownSkirtMat!, segments: 2, chunk: 32, maxDistance: VEG_SKIRT_DISTANCE,
+  });
+  const skirtCells = new SkirtCells(VEG_CHUNK);
+  /** Canopy (xz) radius per skirted kind at scale 1, from the near geometry's bounds. */
+  const canopyR = {} as Record<SkirtPlantKind, number>;
+  const plantShape = {} as Record<SkirtPlantKind, SkirtShape>;
+  for (const k of Object.keys(PLANT_SKIRTS) as SkirtPlantKind[]) {
+    const g = geos[k];
+    if (!g.boundingBox) g.computeBoundingBox();
+    const b = g.boundingBox!;
+    canopyR[k] = Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z) * PLANT_SKIRTS[k][0];
+    plantShape[k] = [PLANT_SKIRTS[k][1], 1, PLANT_SKIRT_SOFT, 0];
+  }
+  let skirtOnly: Set<number> | undefined;
+
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const pv = new THREE.Vector3();
@@ -708,12 +735,16 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     const warm = hash3(x, z, 4) - 0.5;
     tint.setRGB(b * (1 + warm * 0.12), b, b * (1 - warm * 0.12));
     layers[kind].push(m4.elements, tint, undefined, scale * 1.1);
+    const r = canopyR[kind as SkirtPlantKind];
+    if (r !== undefined) skirtCells.add(x, y, z, rot, r * sv.x, r * sv.z, plantShape[kind as SkirtPlantKind], skirtOnly);
   }
 
   /** Scatters `region` (or the whole map) into the layers. With `chunk`, only that chunk is replaced. */
   function scatterInto(world: WorldState, layout: SettlementLayout, chunk?: number): void {
     const only = chunk === undefined ? undefined : [chunk];
     for (const k of kinds) layers[k].begin(only);
+    skirtCells.clear(chunk);
+    skirtOnly = chunk === undefined ? undefined : new Set(only);
     const h = world.terrain.heights;
     let region: TileRect | undefined;
     if (chunk !== undefined) {
@@ -735,6 +766,8 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
       }
     }, region, layout);
     for (const k of kinds) layers[k].end();
+    skirtCells.flush(skirts, only);
+    skirtOnly = undefined;
     version++;
   }
 
@@ -758,6 +791,8 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
     if (world.terrain.size !== size) {
       size = world.terrain.size;
       for (const k of kinds) layers[k].setMapSize(size);
+      skirts.setMapSize(size);
+      skirtCells.setMapSize(size);
     }
     layout = layoutSettlements(world);
     sig = vegetationTileSignatures(world, layout, sig ?? undefined);
@@ -853,6 +888,7 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
       camAt.copy(cam);
       let changed = false;
       for (const k of kinds) if (layers[k].updateView(cam)) changed = true;
+      skirts.updateView(cam);
       return changed;
     },
     setForceLod(forceLo) {
@@ -873,6 +909,7 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
       const out: Record<string, [number, number, number]> = {};
       for (const k of kinds) out[k] = layers[k].stats();
       // [full rebuilds, chunk re-scatters, chunks pending]
+      out.skirts = skirts.stats();
       out.rescatter = [fullRebuilds, rebuiltChunks, pending.size];
       // [scans, mean update ms, worst update ms] and [updates, updates over 1.2 ms, ms per chunk]
       out.rescatterCpu = [scans, Math.round((updMs / Math.max(1, updN)) * 1000) / 1000, Math.round(updMax * 100) / 100];
@@ -885,6 +922,8 @@ export function createVegetationLayer(scene: THREE.Scene): VegetationLayer {
         geos[k].dispose();
         loGeos[k]?.dispose();
       }
+      skirts.dispose();
+      ownSkirtMat?.dispose();
       treeMat.dispose();
       tuftMat.dispose();
       rockMat.dispose();

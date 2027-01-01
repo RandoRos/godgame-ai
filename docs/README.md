@@ -29,7 +29,7 @@ There is also an interactive page, [`docs.html`](../docs.html), that imports the
      [terrain](render/terrain.md), [ocean](render/ocean.md), [rivers](render/rivers.md),
      [sky, light, clouds, shadows](render/sky-light-shadows.md), [post pipeline](render/post-pipeline.md),
      [models and props](render/models-and-props.md), [vegetation](render/vegetation.md),
-     [instance chunks](render/instance-chunks.md), [effects](render/effects.md),
+     [instance chunks](render/instance-chunks.md), [contact skirts](render/contact-shadows.md), [effects](render/effects.md),
      [perf harness and preview](render/perf-harness.md), [settings and presets](render/settings.md).
      Summary page: [architecture/rendering.md](architecture/rendering.md).
      Migration history: [architecture/webgpu-migration.md](architecture/webgpu-migration.md).
@@ -149,10 +149,10 @@ and does not start the game. Sections (each has a `#hash` URL):
 
 | Section | What it does | Code |
 |---|---|---|
-| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L275), [`renderTunables`](../src/docs/tunables.ts#L14) |
+| `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L278), [`renderTunables`](../src/docs/tunables.ts#L14) |
 | `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L76) |
 | `#presets` | `RenderSettings` across low/medium/high/ultra with differences highlighted, settings-panel ranges and hints, and your stored `gg.renderSettings` if present. | [`renderPresets`](../src/docs/presets.ts#L10) |
-| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L192) |
+| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L193) |
 | `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L48) |
 
 To extend it: add rows in `src/docs/data.ts` (exported values are imported, private ones use `constNumber`/`matchNumber`),

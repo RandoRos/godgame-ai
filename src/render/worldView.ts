@@ -17,6 +17,7 @@ import { createTerrainTextures, TERRAIN_LAYERS } from './texturesTerrain';
 import { loadPhotoLayers, NO_PHOTO, PHOTO_LAYERS, type PhotoLayers } from './terrainPhoto';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
+import { createContactShadowMaterial } from './contactShadows';
 import { createEffectsLayer } from './effects';
 import { createFireLayer, type FireSoundSource } from './fireFx';
 import { createRiverLayer } from './rivers';
@@ -237,11 +238,15 @@ export function createWorldView(container: HTMLElement): WorldView {
     heightField.update(heights, size);
     hfUniforms.uHeightTex.value = heightField.texture;
     hfUniforms.uHf.value.set(HF_RES, heightField.width);
+    skirtMat.setHeightField(heightField.texture, heightField.width, HF_RES);
   }
 
   // Entities [render-builder wiring]: one instanced mesh per house tier + animated walkers (models.ts).
-  const entities = createEntityLayer(scene, MAX_HOUSES, MAX_WALKERS);
-  const vegetation = createVegetationLayer(scene);
+  // Contact-shadow skirts (#103): one shared decal material for houses, props, trees and walkers.
+  const skirtMat = createContactShadowMaterial();
+  const entities = createEntityLayer(scene, MAX_HOUSES, MAX_WALKERS, skirtMat);
+  const vegetation = createVegetationLayer(scene, skirtMat);
+  ocean.reflectionCull.push('skirts-');
   const rivers = createRiverLayer(scene, { hf: hfUniforms, light: waterUniforms, estuary: waterUniforms.uFreshMask }); // freshwater shares sea lighting and the height field
   const warned = { swamps: false };
   function warnCap(kind: keyof typeof warned, count: number, cap: number): void {
@@ -654,6 +659,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     if (changed('props')) {
       entities.setProps(s.props);
     }
+    if (changed('contactSkirts')) skirtMat.setStrength(s.contactSkirts);
     if (changed('fogDensity')) (scene.fog as THREE.FogExp2).density = FOG_DENSITY * s.fogDensity;
     if (changed('exposure')) renderer.toneMappingExposure = s.exposure;
     if (changed('environmentIntensity')) scene.environmentIntensity = s.environmentIntensity;
@@ -799,6 +805,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     // [render-builder wiring]
     entities.dispose();
     vegetation.dispose();
+    skirtMat.dispose();
     terrainR.dispose();
     terrainTextures.dispose();
     heightField.dispose();
@@ -816,6 +823,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   vegetation.setDensity(settings.vegetationDensity);
   vegetation.setGrass(settings.grass);
   entities.setProps(settings.props);
+  skirtMat.setStrength(settings.contactSkirts);
   applyOceanSettings(settings);
 
   const ready = Promise.all([renderer.init(), photoLoad]).then(() => {

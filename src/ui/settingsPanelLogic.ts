@@ -56,6 +56,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   { key: 'aoRadius', label: 'AO radius', group: 'Effects', kind: 'range', min: 0.5, max: 4, step: 0.05, unit: 'num', dep: 'ao', hint: 'How far occlusion reaches, in world units.' },
   { key: 'aoSamples', label: 'AO samples', group: 'Effects', kind: 'choice', options: [8, 12, 16], labels: ['8', '12', '16'], dep: 'ao', hint: 'More samples are smoother and cost more GPU time.' },
   { key: 'contactShadows', label: 'Contact shadows', group: 'Effects', kind: 'toggle', hint: 'Short screen-space sun raymarch grounding villagers, fences and grass.' },
+  { key: 'contactSkirts', label: 'Ground shadows (baked)', group: 'Effects', kind: 'range', min: 0, max: 1.5, step: 0.01, unit: 'x', hint: 'Soft dark skirts under houses, props, trees and villagers. Works on every preset; 0 is off.' },
   { key: 'bloom', label: 'Bloom', group: 'Effects', kind: 'toggle' },
   { key: 'bloomStrength', label: 'Bloom strength', group: 'Effects', kind: 'range', min: 0, max: 1.5, step: 0.01, unit: 'num', dep: 'bloom' },
   { key: 'bloomThreshold', label: 'Bloom threshold', group: 'Effects', kind: 'range', min: 0, max: 3, step: 0.01, unit: 'num', dep: 'bloom', hint: 'Only pixels brighter than this glow.' },

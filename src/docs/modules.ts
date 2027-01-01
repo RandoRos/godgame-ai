@@ -51,6 +51,7 @@ const INFO: Record<string, [string, string?]> = {
   'src/render/props.ts': ['Settlement layout and per-kind instanced props, animals, sails.', 'docs/render/models-and-props.md'],
   'src/render/propsKit.ts': ['Kit part merger, surface ids, palette, entity TSL material.', 'docs/render/models-and-props.md'],
   'src/render/vegetation.ts': ['Deterministic tree/bush/rock/grass scatter with wind sway; per-chunk incremental re-scatter.', 'docs/render/vegetation.md'],
+  'src/render/contactShadows.ts': ['Baked contact-shadow skirts: draped, instanced ground decals under houses, props, trees and walkers (#103).', 'docs/render/contact-shadows.md'],
   'src/render/instanceChunks.ts': ['ChunkedInstances: per-chunk InstancedMesh with LOD and culling.', 'docs/render/instance-chunks.md'],
   'src/render/effects.ts': ['Pooled particles and rings driven by sim events.', 'docs/render/effects.md'],
   'src/render/fireFx.ts': ['Fire VFX from world.fires: flipbook flames, smoke, sparks, ash, scorch, ground glow (#77).', 'docs/render/effects.md'],
