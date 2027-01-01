@@ -24,7 +24,7 @@ import { createRiverLayer } from './rivers';
 import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
 import type { RenderSettings } from './settings';
-import { DEFAULT_LOOK, normalizeHex, type LookKey, type LookSettings } from './look';
+import { DEFAULT_LOOK, normalizeLookValue, type LookKey, type LookSettings } from './look';
 
 /** Ground height on the rendered terrain surface; implementation lives in terrainMesh.ts. */
 export { groundY } from './terrainMesh';
@@ -89,6 +89,15 @@ const MAX_SWAMPS = 4096;
  */
 const WATER_Y = WATER_LEVEL + 0.2;
 
+/** Which subsystem consumes each Look key (#83, #84). */
+const LOOK_TARGET: Readonly<Record<LookKey, 'post' | 'sea' | 'river' | 'sun' | 'sky'>> = {
+  shadowTintColor: 'post', highlightTintColor: 'post', godRayColor: 'post',
+  seaWaterColor: 'sea', riverWaterColor: 'river',
+  sunIntensity: 'sun', sunColorLow: 'sun', sunColorMid: 'sun', sunColorHigh: 'sun', shadowSoftness: 'sun',
+  hemiSkyColor: 'sun', hemiGroundColor: 'sun', hemiBase: 'sun', hemiRange: 'sun',
+  skyGain: 'sky', skyHorizonDay: 'sky', skyHorizonDusk: 'sky', skyZenithDay: 'sky', skyZenithDusk: 'sky', fogTint: 'sky',
+};
+
 /** Exp2 aerial perspective: ~2% at the island, gone by the horizon. Colour follows the sky. */
 const FOG_DENSITY = 0.0024; // [landscape] a touch more aerial haze
 /** Terrain LOD target: max geometric error in drawing-buffer pixels. */
@@ -116,6 +125,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   let disposed = false;
 
   const scene = new THREE.Scene();
+  // Placeholder until the first sky bake: envSky sets fog = horizon colour x Look `fogTint` (#84).
   scene.fog = new THREE.FogExp2(new THREE.Color(0.62, 0.7, 0.78), FOG_DENSITY);
   scene.environmentIntensity = DEFAULT_SETTINGS.environmentIntensity;
 
@@ -666,19 +676,26 @@ export function createWorldView(container: HTMLElement): WorldView {
     let postDirty = false;
     let seaDirty = false;
     let riverDirty = false;
+    let sunDirty = false;
+    let skyDirty = false;
     for (const k of Object.keys(DEFAULT_LOOK) as LookKey[]) {
       const raw = patch[k];
       if (raw === undefined) continue;
-      const next = normalizeHex(raw, look[k]);
+      const next = normalizeLookValue(k, raw, look[k]);
       if (next === look[k]) continue;
-      look[k] = next;
-      if (k === 'seaWaterColor') seaDirty = true;
-      else if (k === 'riverWaterColor') riverDirty = true;
+      (look as Record<LookKey, string | number>)[k] = next;
+      const group = LOOK_TARGET[k];
+      if (group === 'sea') seaDirty = true;
+      else if (group === 'river') riverDirty = true;
+      else if (group === 'sun') sunDirty = true;
+      else if (group === 'sky') skyDirty = true;
       else postDirty = true;
     }
     if (postDirty) post?.applyLook(look);
     if (seaDirty) ocean.applyLook(look);
     if (riverDirty) rivers.applyLook(look);
+    if (sunDirty) rig.setLook(look);
+    if (skyDirty) env.setLook(look);
   }
 
   function getLook(): LookSettings {
@@ -752,6 +769,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       terrain: terrainR.lodStats(),
       vegetation: vegetation.stats(),
       entities: entities.stats(),
+      envBakes: env.bakeCount(),
       post: passes,
       shadowMapSize: sun.shadow.mapSize.x,
       shadows: rig.shadowStats(),

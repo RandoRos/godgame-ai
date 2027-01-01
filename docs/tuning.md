@@ -148,7 +148,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 |---|---|---|
 | Runtime knobs | settings `waveHeight`, `waveChoppiness`, `waterClarity`, `foam`, `reflections`, `reflectionScale` | 1, 1, 0.7, 1, on, 0.5 |
 | Wave spectrum | [`makeSpectrum`](../src/render/oceanWaves.ts#L24), [`WAVE_COUNT`](../src/render/oceanWaves.ts#L4) | 12 waves, wavelengths 15..0.7 |
-| Water colours | [`DEFAULT_LOOK`](../src/render/look.ts#L25) / [`seaWaterPalette`](../src/render/look.ts#L158) (`ocean.ts` `uShallowCol`/`uDeepCol`/`uSubsurfaceCol` + adaptive `uAbsorb`) | `#14ada8`: shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` sRGB |
+| Water colours | [`DEFAULT_LOOK`](../src/render/look.ts#L99) / [`seaWaterPalette`](../src/render/look.ts#L248) (`ocean.ts` `uShallowCol`/`uDeepCol`/`uSubsurfaceCol` + adaptive `uAbsorb`) | `#14ada8`: shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` sRGB |
 | What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L67) | small props, grass, walkers, VFX, river mist and bank rocks excluded |
 | Water height | [`WATER_Y`](../src/render/worldView.ts#L90) | `WATER_LEVEL + 0.2` |
 | Freshwater colours | [`DEFAULT_LOOK`](../src/render/look.ts#L25) / [`riverWaterPalette`](../src/render/look.ts#L189) (`freshwater.ts` `uShallowCol`/`uMidCol`/`uDeepCol`) | `#0d8070`: `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
@@ -163,11 +163,14 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 
 | What | Where | Current |
 |---|---|---|
-| Sun direction | settings `sunAzimuth`, `sunElevation` | 2.0 rad, 0.73 rad (≈ 42°) |
-| Sun strength / colour | [`SUN_INTENSITY`](../src/render/envLight.ts#L42), [`SUN_LOW`](../src/render/envLight.ts#L39), [`SUN_MID`](../src/render/envLight.ts#L40), [`SUN_HIGH`](../src/render/envLight.ts#L41) | 3.2; `#ff9a52` → `#ffd3a0` → `#fff1de` |
-| Exposure, saturation | settings `exposure`, `saturation` | 1.1, 1.1 |
-| Sky colours | [`SKY_GAIN`](../src/render/envSky.ts#L29), `HORIZON_*`, `ZENITH_*` in envSky.ts | 0.22 |
-| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L102) | 0.75 |
+| Sun direction | settings `sunAzimuth`, `sunElevation` | 2.0 rad, 0.66 rad (≈ 38°) |
+| Sun strength / colour | Look `sunIntensity`, `sunColorLow`, `sunColorMid`, `sunColorHigh` ([`DEFAULT_LOOK`](../src/render/look.ts#L99)) | 3.5; `#ff9a52` → `#ffd3a0` → `#fff1d6` |
+| Shadow softness | Look `shadowSoftness` | 2.0 (PCF radius on High; ×0.75 Medium, ×0.5 Low) |
+| Ambient (hemisphere) | Look `hemiSkyColor`, `hemiGroundColor`, `hemiBase`, `hemiRange` | `#88b2e0` / `#6b5a3a`; 0.12 + 0.13 × elevation |
+| Exposure, saturation | settings `exposure`, `saturation` | 1.0, 1.1 |
+| Sky colours | Look `skyGain`, `skyHorizonDay`, `skyHorizonDusk`, `skyZenithDay`, `skyZenithDusk` | 0.22; `#9ec4e6` / `#c98862`, `#1d5ca8` / `#203864` |
+| Fog colour | follows the sky horizon; Look `fogTint` | `#ffffff` (no tint) |
+| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L110) | 0.75 |
 | Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L85), `makeCsm` | 3 cascades, 512/1024/2048 px |
 | Shadow cache margin | [`CASCADE_MARGIN`](../src/render/envLight.ts#L54) | 0.15 | Extra cascade half-width. Wider = camera can move further before a forced re-render, but fewer texels per world unit. |
 | Shadow cache sun threshold | [`SHADOW_SUN_EPS`](../src/render/envLight.ts#L56) | 0.002 rad | Sun turn that marks cascades stale. Raise it if a slowly moving sun re-renders too often. |
@@ -211,8 +214,8 @@ None of the bindings are exported constants; they are literals in the files belo
 | `Q` / `F` / `E` / `R` / `X` | Recall / Expand / Defend / Attack / Cancel | `onKey` in [`createCommandBar`](../src/ui/commandBar.ts#L75) |
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
-| `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L231) |
-| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L135) |
+| `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L233) |
+| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L181) |
 
 Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` default 90 ms.
 
@@ -221,7 +224,7 @@ Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` defa
 | Key | Written by | Content | Reset |
 |---|---|---|---|
 | `gg.renderSettings` | settings panel ([`SETTINGS_STORAGE_KEY`](../src/ui/settingsPanelLogic.ts#L8)) | Full `RenderSettings` JSON | Delete the key, or `ui-preview.html?fresh=1`. |
-| `gg.lookSettings` | dev Look panel ([`LOOK_STORAGE_KEY`](../src/ui/lookPanelLogic.ts#L5)) | Dev-only `LookSettings` JSON (`#83`, ignored in production unless `?look`) | Click **Reset** in Look, delete the key, or `ui-preview.html?fresh=1`. |
+| `gg.lookSettings` | dev Look panel ([`LOOK_STORAGE_KEY`](../src/ui/lookPanelLogic.ts#L8)) | Dev-only `LookSettings` JSON (`#83`, ignored in production unless `?look`) | Click **Reset** in Look, delete the key, or `ui-preview.html?fresh=1`. |
 | `gg.debugPanel` | debug panel ([`STORAGE_KEY`](../src/ui/debugPanel.ts#L43) in debugPanel.ts) | `{ "open": bool, "speed": number }` | Delete the key. `ui-preview.html?open=1` writes `{open: true, speed: 1}`. |
 | `gg.settingsPanelOpen` | settings panel ([`OPEN_KEY`](../src/ui/settingsPanel.ts#L61) in settingsPanel.ts) | `'1'` or `'0'` | Delete the key. |
 

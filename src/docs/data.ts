@@ -13,6 +13,9 @@ import {
 } from '../ui/debugPanelLogic';
 import { SETTINGS_STORAGE_KEY } from '../ui/settingsPanelLogic';
 import { AUDIO_STORAGE_KEY, DEFAULT_AUDIO, HALF_DISTANCE } from '../ui/audioLogic';
+import { LOOK_STORAGE_KEY } from '../ui/lookPanelLogic';
+import { DEFAULT_LOOK, type LookKey } from '../render/look';
+import { LOOK_REBAKE_MAX_WAIT, LOOK_REBAKE_SETTLE, REBAKE_ANGLE, REBAKE_MIN_INTERVAL } from '../render/envRebake';
 import { constNumber, docCommentAbove, findDecl, lineOfMatch, matchNumber, trailingComment } from './source';
 
 export interface Tunable {
@@ -162,6 +165,29 @@ function simRows(): Tunable[] {
   ];
 }
 
+/** Dev Look defaults (#83, #84): tuned live in the settings panel's Look section. */
+function lookRows(): Tunable[] {
+  const lk = (key: LookKey, unit: string, doc: string): Tunable => make({
+    name: `DEFAULT_LOOK.${key}`, symbol: key, path: 'src/render/look.ts', group: 'Render', value: DEFAULT_LOOK[key],
+    unit, doc, origin: 'import',
+  });
+  const r = (name: string, path: string, value: unknown, unit: string, doc: string): Tunable =>
+    make({ name, symbol: name, path, group: 'Render', value, unit, doc, origin: 'import' });
+  const sky = `${RENDER}sky-light-shadows.md`;
+  return [
+    r('LOOK_STORAGE_KEY', 'src/ui/lookPanelLogic.ts', LOOK_STORAGE_KEY, 'localStorage key', `${UI}settings-panel.md`),
+    lk('sunIntensity', 'light intensity', sky),
+    lk('shadowSoftness', 'PCF radius at High', sky),
+    lk('hemiBase', 'hemisphere intensity at the horizon', sky),
+    lk('hemiRange', 'extra hemisphere intensity with sun height', sky),
+    lk('skyGain', '×', sky),
+    r('REBAKE_MIN_INTERVAL', 'src/render/envRebake.ts', REBAKE_MIN_INTERVAL, 's', sky),
+    r('REBAKE_ANGLE', 'src/render/envRebake.ts', REBAKE_ANGLE, 'rad', sky),
+    r('LOOK_REBAKE_SETTLE', 'src/render/envRebake.ts', LOOK_REBAKE_SETTLE, 's', sky),
+    r('LOOK_REBAKE_MAX_WAIT', 'src/render/envRebake.ts', LOOK_REBAKE_MAX_WAIT, 's', sky),
+  ];
+}
+
 function uiRows(): Tunable[] {
   const r = (name: string, path: string, value: unknown, unit: string, doc: string): Tunable =>
     make({ name, symbol: name, path, group: 'UI', value, unit, doc, origin: 'import' });
@@ -230,16 +256,11 @@ function sourceRows(): Tunable[] {
     c('BLOOM_STRENGTH', 'src/render/postPipeline.ts', 'Render', 'node strength at bloomStrength 0.35', `${RENDER}post-pipeline.md`),
     c('AO_SCALE', 'src/render/postPipeline.ts', 'Render', 'GTAO scale at aoIntensity 1', `${RENDER}post-pipeline.md`),
     c('GOD_RAYS', 'src/render/postPipeline.ts', 'Render', 'ray strength at godRayStrength 1', `${RENDER}post-pipeline.md`),
-    c('SUN_INTENSITY', 'src/render/envLight.ts', 'Render', 'light intensity', `${RENDER}sky-light-shadows.md`),
-    c('HEMI_BASE', 'src/render/envLight.ts', 'Render', 'hemisphere intensity at the horizon', `${RENDER}sky-light-shadows.md`),
-    c('HEMI_RANGE', 'src/render/envLight.ts', 'Render', 'extra hemisphere intensity with sun height', `${RENDER}sky-light-shadows.md`),
     c('CASCADE_MARGIN', 'src/render/envLight.ts', 'Render', '× fitted half-width', `${RENDER}sky-light-shadows.md`),
     c('SHADOW_SUN_EPS', 'src/render/envLight.ts', 'Render', 'rad', `${RENDER}sky-light-shadows.md`),
     c('SHADOW_BUDGET', 'src/render/envLight.ts', 'Render', 'cascades per frame', `${RENDER}sky-light-shadows.md`),
     c('CASTER_REFRESH_MS', 'src/render/envLight.ts', 'Render', 'ms', `${RENDER}sky-light-shadows.md`),
     c('SOFT_MOVE', 'src/render/shadowCache.ts', 'Render', '× margin', `${RENDER}sky-light-shadows.md`),
-    c('SKY_GAIN', 'src/render/envSky.ts', 'Render', '×', `${RENDER}sky-light-shadows.md`),
-    c('REBAKE_MIN_INTERVAL', 'src/render/envSky.ts', 'Render', 's', `${RENDER}sky-light-shadows.md`),
     c('ENV_SIZE', 'src/render/envSky.ts', 'Render', 'px', `${RENDER}sky-light-shadows.md`),
     c('CLOUD_Y', 'src/render/envClouds.ts', 'Render', 'world units', `${RENDER}sky-light-shadows.md`),
     c('MAX_PARTICLES', 'src/render/effects.ts', 'Render', 'particles', `${RENDER}effects.md`),
@@ -255,6 +276,6 @@ function sourceRows(): Tunable[] {
 }
 
 export function allTunables(): Tunable[] {
-  return [...sourceRows().filter((t) => t.group === 'Game loop'), ...pacingRows(), ...simRows(), ...uiRows(),
+  return [...sourceRows().filter((t) => t.group === 'Game loop'), ...pacingRows(), ...simRows(), ...uiRows(), ...lookRows(),
     ...sourceRows().filter((t) => t.group !== 'Game loop')];
 }
