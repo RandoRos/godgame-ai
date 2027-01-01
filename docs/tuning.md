@@ -10,8 +10,8 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect | Caveats |
 |---|---|---|---|---|
-| Length of one tick | [`TICK_MS`](../src/main.ts#L15) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
-| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L16) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
+| Length of one tick | [`TICK_MS`](../src/main.ts#L17) in main.ts | 100 ms | Real time per sim tick at 1×. Halving it doubles game speed everywhere. | Not exported. [`TICKS_PER_SECOND`](../src/ui/debugPanelLogic.ts#L11) (10) in the debug panel and the comments in pacing.ts assume 100; change them together. |
+| Catch-up cap | [`MAX_STEPS_PER_FRAME`](../src/main.ts#L18) | 8 | Max ticks per frame; extra backlog is dropped. | Limits the effective top speed at low frame rates ([debug panel](ui/debug-panel.md#speed)). |
 | Speed slider range | [`SPEED_MIN`](../src/ui/debugPanelLogic.ts#L3), [`SPEED_MAX`](../src/ui/debugPanelLogic.ts#L4), [`SPEED_SNAPS`](../src/ui/debugPanelLogic.ts#L5) | 0.1×..20× | Debug panel speed control. | `tests/debugPanel.test.ts`. The chosen speed is stored in `gg.debugPanel`. |
 | All gameplay timings | [`PACING`](../src/sim/pacing.ts#L6) | see [pacing](sim/pacing.md) | Walker speed, build and growth times, mana, AI timing. | `tests/pacing.test.ts` checks: first house < 60 s; no house above cottage after 10 min idle; castle in 4..15 min; Swamp affordable in 3..8 min, Earthquake ≥ 1.5 min later, no Flood in 10 min. |
 | Walker step time | [`walkerMoveTicks`](../src/sim/pacing.ts#L11), [`marchMoveTicks`](../src/sim/pacing.ts#L13) | 15 (1.5 s), 10 (1 s) | Ticks per tile while settling / under orders. ×0.75 on roads (min 4). | `tests/pacing.test.ts` "walkers move at most one tile per walkerMoveTicks". |
@@ -206,18 +206,18 @@ None of the bindings are exported constants; they are literals in the files belo
 |---|---|---|
 | `W A S D` / arrows | Pan camera | [`KEYS`](../src/ui/camera.ts#L55) in camera.ts |
 | Middle/right drag, wheel | Rotate, zoom | camera.ts |
-| Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L26) |
-| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L239) |
+| Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L27) |
+| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L289) |
 | `1` / `2` | Toggle Raise / Lower tool | `main.ts` power bar config |
 | `3` / `4` / `5` | Swamp / Earthquake / Flood | `main.ts` power bar config |
-| `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L76), commandBar.ts |
+| `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L77), commandBar.ts |
 | `Q` / `F` / `E` / `R` / `X` | Recall / Expand / Defend / Attack / Cancel | `onKey` in [`createCommandBar`](../src/ui/commandBar.ts#L75) |
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L233) |
 | `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L181) |
 
-Raise/lower hold: [`createInputController`](../src/ui/brush.ts#L115) steps at once, waits [`HOLD_DELAY_MS`](../src/ui/brush.ts#L59) (330 ms), then repeats every [`HOLD_REPEAT_MS`](../src/ui/brush.ts#L61) (200 ms) ([#116](https://github.com/RandoRos/godgame-ai/issues/116)).
+Raise/lower hold: [`createInputController`](../src/ui/brush.ts#L132) steps at once, waits [`HOLD_DELAY_MS`](../src/ui/brush.ts#L60) (330 ms), then repeats every [`HOLD_REPEAT_MS`](../src/ui/brush.ts#L62) (200 ms) ([#116](https://github.com/RandoRos/godgame-ai/issues/116)).
 
 ## localStorage keys
 

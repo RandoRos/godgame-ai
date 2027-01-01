@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlayerAction } from '../src/sim/types';
 import { lowerTile, raiseTile, tileCornerHeights } from '../src/sim';
 import { createInputController, HOLD_DELAY_MS, HOLD_REPEAT_MS, type RepeatTimers } from '../src/ui/brush';
+import { MAX_HEIGHT, MIN_HEIGHT } from '../src/sim/terrain';
 import { levelStepOp, levelTarget, predictTileStep, type TerrainMode, type TileCorners } from '../src/ui/inputLogic';
 import type { PickResult, ScreenPos } from '../src/ui/picking';
 import { fakeTerrain } from './helpers/fakeTerrain';
@@ -86,6 +87,11 @@ describe('drag-to-level pure rules (#117)', () => {
     expect(predictTileStep([2, 2, 2, 2], 'raise')).toEqual([3, 3, 3, 3]);
     expect(predictTileStep([2, 3, 2, 3], 'raise')).toEqual([3, 3, 3, 3]);
     expect(predictTileStep([2, 3, 2, 3], 'lower')).toEqual([2, 2, 2, 2]);
+    // Height limits (raiseTile/lowerTile refuse to move past them), so a drag never targets an unreachable level.
+    expect(predictTileStep([MAX_HEIGHT, MAX_HEIGHT, MAX_HEIGHT, MAX_HEIGHT], 'raise')).toEqual([MAX_HEIGHT, MAX_HEIGHT, MAX_HEIGHT, MAX_HEIGHT]);
+    expect(predictTileStep([MIN_HEIGHT, MIN_HEIGHT, MIN_HEIGHT, MIN_HEIGHT], 'lower')).toEqual([MIN_HEIGHT, MIN_HEIGHT, MIN_HEIGHT, MIN_HEIGHT]);
+    expect(levelTarget([MAX_HEIGHT + 1, MAX_HEIGHT, MAX_HEIGHT, MAX_HEIGHT], 'raise')).toBe(MAX_HEIGHT);
+    expect(levelTarget([MIN_HEIGHT - 1, MIN_HEIGHT, MIN_HEIGHT, MIN_HEIGHT], 'lower')).toBe(MIN_HEIGHT);
   });
 });
 

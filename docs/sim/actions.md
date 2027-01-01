@@ -49,7 +49,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L93), which keeps 
 
 - UI: `main.ts` wraps `queueAction` in `emit` and shifts power targets to the tile centre. The command bar's
   Recall and Cancel buttons queue `clearBanner` + `setStance: 'settle'`. Expand/Defend/Attack clicks queue `placeBanner` +
-  `setStance` (`settle`, `gather`, `attack`; from [`actionsFor`](../../src/ui/inputLogic.ts#L46)), so a click on water changes
+  `setStance` (`settle`, `gather`, `attack`; from [`actionsFor`](../../src/ui/inputLogic.ts#L47)), so a click on water changes
   neither the banner nor the stance ([orders](orders.md)).
 - AI: [`stepAI`](../../src/sim/ai.ts#L38) queues edits, stance changes, banners and powers.
 

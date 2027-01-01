@@ -1,4 +1,5 @@
 // Pure input decisions. No DOM or three.js, so it runs in Vitest.
+import { MAX_HEIGHT, MIN_HEIGHT } from '../sim/terrain';
 import type { PlayerAction, PowerId, TribeId } from '../sim/types';
 import type { PickResult } from './picking';
 
@@ -88,7 +89,8 @@ export type TileCorners = readonly number[];
  * corner for raise and its lowest corner for lower (the effective op, after Shift/Ctrl inversion).
  */
 export function levelTarget(corners: TileCorners, op: 'raise' | 'lower'): number {
-  return op === 'raise' ? Math.max(...corners) : Math.min(...corners);
+  const h = op === 'raise' ? Math.max(...corners) : Math.min(...corners);
+  return Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, h)); // never a target the sim can't reach
 }
 
 /**
@@ -103,11 +105,12 @@ export function levelStepOp(corners: TileCorners, target: number): 'raise' | 'lo
 
 /**
  * Corners after one sim tile step (mirrors `raiseTile`/`lowerTile`): raise lifts the lowest corners
- * by one, lower drops the highest. Ignores propagation and MAX/MIN_HEIGHT; used only to predict
- * an edit that is still waiting in the action queue.
+ * by one, lower drops the highest, and nothing moves at MAX_HEIGHT/MIN_HEIGHT. Ignores propagation;
+ * used only to predict an edit that is still waiting in the action queue.
  */
 export function predictTileStep(corners: TileCorners, op: 'raise' | 'lower'): number[] {
   const pick = op === 'raise' ? Math.min(...corners) : Math.max(...corners);
+  if (op === 'raise' ? pick >= MAX_HEIGHT : pick <= MIN_HEIGHT) return [...corners];
   const d = op === 'raise' ? 1 : -1;
   return corners.map((h) => (h === pick ? h + d : h));
 }
