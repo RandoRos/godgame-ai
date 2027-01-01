@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CSMShadowNode } from 'three/examples/jsm/csm/CSMShadowNode.js';
 import { planCascadeUpdates, sunTurned } from './shadowCache';
+import { DEFAULT_LOOK, shadowRadiusFor, type LookSettings } from './look';
 
 /**
  * Sun, sky bounce light, and 3-cascade Cascaded Shadow Maps (`CSMShadowNode`) for WebGPU/TSL.
@@ -31,24 +32,23 @@ export interface SunRig {
   setCamera(camera: THREE.Camera): void;
   /** Static shadow casters changed: cascades refresh within ~CASTER_REFRESH_MS, one cascade per frame. */
   invalidateShadows(): void;
+  /** Dev Look sun and ambient values (#84); read by `update()` each frame, no shader rebuilds. */
+  setLook(look: SunLook): void;
   /** Debug counters: cascade map renders since creation, and in the last frame. */
   shadowStats(): { cascadeRenders: number; lastFrame: number; cascades: number };
   dispose(): void;
 }
 
-const SUN_LOW = new THREE.Color('#ff9a52');
-const SUN_MID = new THREE.Color('#ffd3a0');
-const SUN_HIGH = new THREE.Color('#fff1d6');
-const SUN_INTENSITY = 3.5;
+export type SunLook = Pick<LookSettings,
+  'sunIntensity' | 'sunColorLow' | 'sunColorMid' | 'sunColorHigh' | 'shadowSoftness'
+  | 'hemiSkyColor' | 'hemiGroundColor' | 'hemiBase' | 'hemiRange'>;
 
-/**
- * Cool sky bounce (graphics spec #88B2E0) and warm earth bounce. Kept low: r188's hemisphere light also adds
- * specular, and the PMREM environment already provides most ambient light. Intensity = BASE + RANGE * elevation.
+/*
+ * Sun colour ramp and intensity, plus a cool sky bounce (graphics spec #88B2E0) and warm earth bounce,
+ * come from the Look settings (#84, defaults in `DEFAULT_LOOK`). The hemisphere stays low: r188's
+ * hemisphere light also adds specular, and the PMREM environment already provides most ambient light.
+ * Hemisphere intensity = hemiBase + hemiRange * elevation.
  */
-const HEMI_SKY = '#88b2e0';
-const HEMI_GROUND = '#6b5a3a';
-const HEMI_BASE = 0.12;
-const HEMI_RANGE = 0.13;
 
 /** Extra half-width of each cascade map, as a fraction of the fitted half-width. */
 const CASCADE_MARGIN = 0.15;
@@ -89,15 +89,24 @@ function cascadeSizeFor(settingSize: number): number {
 }
 
 export function createSunRig(scene: THREE.Scene): SunRig {
-  const hemi = new THREE.HemisphereLight(HEMI_SKY, HEMI_GROUND, HEMI_BASE + HEMI_RANGE);
+  // Mutable Look values read every frame by update(); setLook() rewrites them in place.
+  const sunLow = new THREE.Color(DEFAULT_LOOK.sunColorLow);
+  const sunMid = new THREE.Color(DEFAULT_LOOK.sunColorMid);
+  const sunHigh = new THREE.Color(DEFAULT_LOOK.sunColorHigh);
+  let sunIntensity = DEFAULT_LOOK.sunIntensity;
+  let softness = DEFAULT_LOOK.shadowSoftness;
+  let hemiBase = DEFAULT_LOOK.hemiBase;
+  let hemiRange = DEFAULT_LOOK.hemiRange;
+
+  const hemi = new THREE.HemisphereLight(DEFAULT_LOOK.hemiSkyColor, DEFAULT_LOOK.hemiGroundColor, hemiBase + hemiRange);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(SUN_MID, SUN_INTENSITY);
+  const sun = new THREE.DirectionalLight(sunMid, sunIntensity);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.03;
-  sun.shadow.radius = 2.0;
+  sun.shadow.radius = shadowRadiusFor(2048, softness);
 
   let maxFar = 180;
   let mainCamera: THREE.Camera | null = null;
@@ -228,6 +237,13 @@ export function createSunRig(scene: THREE.Scene): SunRig {
     return node;
   }
 
+  /** PCF radius is a `reference()` uniform in r188, so changing it needs no shader rebuild or map re-render. */
+  function applyRadius(): void {
+    const rad = shadowRadiusFor(sun.shadow.mapSize.x, softness);
+    sun.shadow.radius = rad;
+    for (const l of csm.lights) if (l.shadow) l.shadow.radius = rad;
+  }
+
   let csm = makeCsm();
   sun.shadow.shadowNode = csm;
 
@@ -263,10 +279,24 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       dir.copy(sun.position).sub(sun.target.position).normalize();
       const e = dir.y;
       // Orange near the horizon, warm white at noon; fade out as the sun sets.
-      tmpC.copy(SUN_LOW).lerp(SUN_MID, smooth(0.05, 0.35, e));
-      sun.color.copy(tmpC.lerp(SUN_HIGH, smooth(0.45, 0.9, e)));
-      sun.intensity = SUN_INTENSITY * smooth(-0.02, 0.18, e);
-      hemi.intensity = HEMI_BASE + HEMI_RANGE * smooth(0.0, 0.6, e);
+      tmpC.copy(sunLow).lerp(sunMid, smooth(0.05, 0.35, e));
+      sun.color.copy(tmpC.lerp(sunHigh, smooth(0.45, 0.9, e)));
+      sun.intensity = sunIntensity * smooth(-0.02, 0.18, e);
+      hemi.intensity = hemiBase + hemiRange * smooth(0.0, 0.6, e);
+    },
+    setLook(l) {
+      sunLow.set(l.sunColorLow);
+      sunMid.set(l.sunColorMid);
+      sunHigh.set(l.sunColorHigh);
+      sunIntensity = l.sunIntensity;
+      hemiBase = l.hemiBase;
+      hemiRange = l.hemiRange;
+      hemi.color.set(l.hemiSkyColor);
+      hemi.groundColor.set(l.hemiGroundColor);
+      if (l.shadowSoftness !== softness) {
+        softness = l.shadowSoftness;
+        applyRadius();
+      }
     },
     setShadowsEnabled(on) {
       if (sun.castShadow === on) return;
@@ -274,6 +304,7 @@ export function createSunRig(scene: THREE.Scene): SunRig {
         // Re-create a fresh CSMShadowNode so re-enabling after `AnalyticLightNode.disposeShadow()` works cleanly.
         csm = makeCsm();
         sun.shadow.shadowNode = csm;
+        applyRadius(); // the new cascades take the current shadowSoftness (review on #112)
       }
       sun.castShadow = on;
     },
@@ -284,16 +315,14 @@ export function createSunRig(scene: THREE.Scene): SunRig {
       const cs = cascadeSizeFor(s);
       if (sun.shadow.mapSize.x === cs) return;
       invalidateAll(true);
-      const rad = cs >= 2048 ? 2.0 : cs >= 1024 ? 1.5 : 1.0;
       sun.shadow.mapSize.set(cs, cs);
-      sun.shadow.radius = rad;
       sun.shadow.map?.setSize(cs, cs);
       for (const l of csm.lights) {
         if (!l.shadow) continue;
         l.shadow.mapSize.set(cs, cs);
-        l.shadow.radius = rad;
         l.shadow.map?.setSize(cs, cs);
       }
+      applyRadius();
     },
     setCamera(camera) {
       mainCamera = camera;

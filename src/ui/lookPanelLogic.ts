@@ -1,47 +1,92 @@
-// Pure logic for the dev-only Look panel (#83): colour specs, validation, storage persistence,
-// JSON copy/paste parsing, debounced controller, and dev/URL gating. No DOM or three.js, runs in Vitest.
-import { DEFAULT_LOOK, isValidHex, normalizeHex, type LookKey, type LookSettings } from '../render/look';
+// Pure logic for the dev-only Look panel (#83, #84): colour and range specs, validation, storage
+// persistence, JSON copy/paste parsing, debounced controller, and dev/URL gating. No DOM or three.js, runs in Vitest.
+import {
+  DEFAULT_LOOK, LOOK_RANGES, clampLookNumber, isLookNumberKey, isValidHex, normalizeHex,
+  type LookColorKey, type LookKey, type LookNumberKey, type LookSettings,
+} from '../render/look';
 
 export const LOOK_STORAGE_KEY = 'gg.lookSettings';
 
+/** Sub-headings of the Look section, in display order. */
+export const LOOK_GROUPS = ['Grade', 'Water', 'Sun', 'Ambient', 'Sky', 'Fog'] as const;
+export type LookGroup = (typeof LOOK_GROUPS)[number];
+
 export interface ColorSpec {
   kind: 'color';
-  key: LookKey;
+  key: LookColorKey;
+  group: LookGroup;
   label: string;
   hint?: string;
 }
 
-export const LOOK_SPECS: readonly ColorSpec[] = [
+export interface LookRangeSpec {
+  kind: 'range';
+  key: LookNumberKey;
+  group: LookGroup;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  hint?: string;
+}
+
+export type LookSpec = ColorSpec | LookRangeSpec;
+
+const range = (key: LookNumberKey, group: LookGroup, label: string, hint: string): LookRangeSpec => ({
+  kind: 'range', key, group, label, hint, ...LOOK_RANGES[key],
+});
+
+export const LOOK_SPECS: readonly LookSpec[] = [
   {
     key: 'shadowTintColor',
+    group: 'Grade',
     label: 'Shadow tint',
     kind: 'color',
     hint: 'Colour-grade tint for dark shadows (postPipeline uShadowTint; scales with the Shadow tint slider).',
   },
   {
     key: 'highlightTintColor',
+    group: 'Grade',
     label: 'Highlight tint',
     kind: 'color',
     hint: 'Colour-grade tint for bright highlights (postPipeline uHighTint; scales with the Highlight tint slider).',
   },
   {
     key: 'godRayColor',
+    group: 'Grade',
     label: 'God-ray colour',
     kind: 'color',
     hint: 'Tint of sun-projected god rays (postPipeline uRayColor; requires God rays enabled, off on Low/Medium).',
   },
   {
     key: 'seaWaterColor',
+    group: 'Water',
     label: 'Sea water colour',
     kind: 'color',
     hint: 'Ocean shallow-to-deep water body colour and adaptive absorption (ocean.ts).',
   },
   {
     key: 'riverWaterColor',
+    group: 'Water',
     label: 'River water colour',
     kind: 'color',
     hint: 'River and lake water body colour ramp (freshwater.ts).',
   },
+  range('sunIntensity', 'Sun', 'Sun intensity', 'Peak directional sun intensity (envLight.ts); fades out towards the horizon.'),
+  { key: 'sunColorLow', group: 'Sun', label: 'Sun colour, low', kind: 'color', hint: 'Sun colour near the horizon (sine of elevation below ~0.05).' },
+  { key: 'sunColorMid', group: 'Sun', label: 'Sun colour, mid', kind: 'color', hint: 'Sun colour at mid elevation (~20-27 degrees).' },
+  { key: 'sunColorHigh', group: 'Sun', label: 'Sun colour, high', kind: 'color', hint: 'Sun colour near noon (sine of elevation above ~0.9).' },
+  range('shadowSoftness', 'Sun', 'Shadow softness', 'PCF shadow filter radius on High; Medium and Low use 0.75x and 0.5x.'),
+  { key: 'hemiSkyColor', group: 'Ambient', label: 'Hemisphere sky', kind: 'color', hint: 'Hemisphere bounce colour from above (envLight.ts).' },
+  { key: 'hemiGroundColor', group: 'Ambient', label: 'Hemisphere ground', kind: 'color', hint: 'Hemisphere bounce colour from below (envLight.ts).' },
+  range('hemiBase', 'Ambient', 'Hemisphere base', 'Hemisphere intensity at sunset; adds Hemisphere range as the sun climbs.'),
+  range('hemiRange', 'Ambient', 'Hemisphere range', 'Extra hemisphere intensity at high sun (base + range x elevation).'),
+  range('skyGain', 'Sky', 'Sky gain', 'Physical sky brightness (envSky.ts); also changes image-based light after a short re-bake.'),
+  { key: 'skyHorizonDay', group: 'Sky', label: 'Horizon, day', kind: 'color', hint: 'Horizon haze colour at day: sky dome base, fog, water reflections, clouds, IBL.' },
+  { key: 'skyHorizonDusk', group: 'Sky', label: 'Horizon, dusk', kind: 'color', hint: 'Horizon haze colour at a low sun.' },
+  { key: 'skyZenithDay', group: 'Sky', label: 'Zenith, day', kind: 'color', hint: 'Zenith colour at day (water reflections and clouds).' },
+  { key: 'skyZenithDusk', group: 'Sky', label: 'Zenith, dusk', kind: 'color', hint: 'Zenith colour at a low sun.' },
+  { key: 'fogTint', group: 'Fog', label: 'Fog tint', kind: 'color', hint: 'Brightness-neutral hue tint on the fog, which follows the horizon colour. White = no tint.' },
 ];
 
 const LOOK_KEYS: readonly LookKey[] = LOOK_SPECS.map((s) => s.key);
@@ -60,23 +105,39 @@ export function isLookEnabled(isDev: boolean, search = ''): boolean {
   return v !== '0' && v !== 'false';
 }
 
-/** Keep only recognised Look keys with valid `#rrggbb` hex values (normalised lowercase). */
+type LookPatch = Partial<Record<LookKey, string | number>>;
+
+/**
+ * Keep only recognised Look keys with valid values: colours as `#rrggbb` (normalised lowercase),
+ * numbers as finite numbers clamped to `LOOK_RANGES`. Wrong-typed values are dropped.
+ */
 export function sanitizeLookPatch(patch: Partial<Record<string, unknown>>): Partial<LookSettings> {
-  const out: Partial<LookSettings> = {};
+  const out: LookPatch = {};
   for (const key of LOOK_KEYS) {
     const raw = patch[key];
-    if (isValidHex(raw)) out[key] = normalizeHex(raw, DEFAULT_LOOK[key]);
+    if (isLookNumberKey(key)) {
+      const n = clampLookNumber(key, raw);
+      if (n !== null) out[key] = n;
+    } else if (isValidHex(raw)) {
+      out[key] = normalizeHex(raw, DEFAULT_LOOK[key] as string);
+    }
   }
-  return out;
+  return out as Partial<LookSettings>;
 }
 
 /** Diff `next` against `prev`, returning only fields that changed. */
 export function diffLook(prev: LookSettings, next: LookSettings): Partial<LookSettings> {
-  const out: Partial<LookSettings> = {};
+  const out: LookPatch = {};
   for (const key of LOOK_KEYS) {
     if (prev[key] !== next[key]) out[key] = next[key];
   }
-  return out;
+  return out as Partial<LookSettings>;
+}
+
+/** Slider readout: as many decimals as the step has. */
+export function formatLookNumber(spec: LookRangeSpec, v: number): string {
+  const dec = (String(spec.step).split('.')[1] ?? '').length;
+  return v.toFixed(dec);
 }
 
 /** Restore stored Look values over `fallback`; invalid JSON or fields fall back safely. */
@@ -101,7 +162,7 @@ export type LookPasteResult =
 
 /**
  * Parse pasted clipboard JSON into validated Look values merged over `base`.
- * Rejects non-JSON, non-objects, or payloads with zero recognised valid `#rrggbb` Look fields.
+ * Rejects non-JSON, non-objects, or payloads with zero recognised valid Look fields.
  * Reports unknown or invalid own keys in `ignoredKeys` so the UI can surface feedback.
  */
 export function parseLookJson(text: string, base: LookSettings = DEFAULT_LOOK): LookPasteResult {
@@ -124,7 +185,7 @@ export function parseLookJson(text: string, base: LookSettings = DEFAULT_LOOK): 
     if (!LOOK_KEY_SET.has(k) || !(k in clean)) ignoredKeys.push(k);
   }
   if (appliedKeys.length === 0) {
-    return { ok: false, error: 'No valid Look colours found' };
+    return { ok: false, error: 'No valid Look values found' };
   }
   return { ok: true, values: { ...base, ...clean }, appliedKeys, ignoredKeys };
 }

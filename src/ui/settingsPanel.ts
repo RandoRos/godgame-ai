@@ -1,10 +1,10 @@
-// Visual settings panel: live-tune RenderSettings (plus optional dev-only Look colour pickers, #83). Plain DOM + injected CSS + inline SVG.
+// Visual settings panel: live-tune RenderSettings (plus optional dev-only Look colour and range controls, #83/#84). Plain DOM + injected CSS + inline SVG.
 import type { QualityPreset, RenderSettings } from '../render/settings';
 import type { LookSettings } from '../render/look';
 import { acquireTheme, createPanel, injectCss, releaseTheme, svgEl } from './theme';
 import {
-  LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, serializeLook,
-  type ColorSpec, type LookController,
+  LOOK_GROUPS, LOOK_SPECS, LOOK_STORAGE_KEY, createLookController, formatLookNumber, serializeLook,
+  type ColorSpec, type LookController, type LookRangeSpec,
 } from './lookPanelLogic';
 import {
   PRESET_LABEL, PRESET_ORDER, SETTINGS_STORAGE_KEY, SETTING_GROUPS, SETTING_SPECS,
@@ -181,6 +181,8 @@ const CSS = `
 
 .gg-look-group{box-shadow:inset 0 0 0 calc(1 * var(--u)) rgba(110,220,255,.32)}
 .gg-look-tag{padding:calc(1 * var(--u)) calc(5 * var(--u));border-radius:calc(3 * var(--u));font-size:calc(8.5 * var(--u));font-weight:700;letter-spacing:.1em;color:#9fe8ff;background:rgba(70,190,255,.16);border:calc(1 * var(--u)) solid rgba(110,220,255,.45)}
+.gg-look-sub{margin:calc(6 * var(--u)) 0 calc(1 * var(--u));font-size:calc(8.5 * var(--u));font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9fe8ff;opacity:.8;border-bottom:calc(1 * var(--u)) solid rgba(110,220,255,.18);padding-bottom:calc(1 * var(--u))}
+.gg-look-sub:first-child{margin-top:0}
 .gg-look-pick{display:flex;align-items:center;gap:calc(6 * var(--u))}
 .gg-look-hex{font:600 calc(10.5 * var(--u))/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#dce6ec;text-transform:uppercase;min-width:calc(54 * var(--u));text-align:right}
 .gg-look-color{-webkit-appearance:none;appearance:none;width:calc(28 * var(--u));height:calc(18 * var(--u));padding:0;border-radius:calc(4 * var(--u));border:calc(1 * var(--u)) solid #9a7c42;background:transparent;cursor:pointer;overflow:hidden}
@@ -378,6 +380,40 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
     });
     lookCtrl = ctrl;
 
+    const buildRangeRow = (spec: LookRangeSpec): void => {
+      const row = el('div', 'gg-set-row');
+      if (spec.hint) row.title = `${spec.hint} Double-click to reset.`;
+      const line = el('div', 'gg-set-line');
+      const val = el('b');
+      line.append(el('span', undefined, spec.label), val);
+      const input = el('input', 'gg-set-range');
+      input.type = 'range';
+      input.min = String(spec.min);
+      input.max = String(spec.max);
+      input.step = String(spec.step);
+      input.setAttribute('aria-label', spec.label);
+      // Live: each input event commits; the controller emits only changed keys and debounces storage.
+      input.addEventListener('input', () => ctrl.commit({ [spec.key]: Number(input.value) }));
+      input.addEventListener('keydown', (e) => {
+        if (/^(Arrow|Page|Home|End)/.test(e.key)) e.stopPropagation();
+      });
+      input.addEventListener('pointerup', () => input.blur());
+      row.addEventListener('dblclick', () => ctrl.commit({ [spec.key]: ctrl.defaults[spec.key] }));
+      row.append(line, input);
+      gb.append(row);
+      lookRows.push({
+        render() {
+          const v = ctrl.get()[spec.key];
+          if (document.activeElement !== input || Number(input.value) !== v) input.value = String(v);
+          input.style.setProperty('--p', `${((v - spec.min) / (spec.max - spec.min)) * 100}%`);
+          const text = formatLookNumber(spec, v);
+          val.textContent = text;
+          input.setAttribute('aria-valuetext', text);
+          row.classList.toggle('changed', v !== ctrl.defaults[spec.key]);
+        },
+      });
+    };
+
     const buildColorRow = (spec: ColorSpec): void => {
       const row = el('div', 'gg-set-row');
       if (spec.hint) row.title = `${spec.hint} Double-click to reset.`;
@@ -406,7 +442,15 @@ export function createSettingsPanel(container: HTMLElement, opts: SettingsPanelO
       });
     };
 
-    for (const spec of LOOK_SPECS) buildColorRow(spec);
+    for (const g of LOOK_GROUPS) {
+      const specs = LOOK_SPECS.filter((sp) => sp.group === g);
+      if (specs.length === 0) continue;
+      gb.append(el('div', 'gg-look-sub', g));
+      for (const spec of specs) {
+        if (spec.kind === 'range') buildRangeRow(spec);
+        else buildColorRow(spec);
+      }
+    }
 
     const actions = el('div', 'gg-look-actions');
     const lookCopyBtn = button('gg-set-btn', 'Copy values', () => {
