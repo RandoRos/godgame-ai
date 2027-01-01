@@ -139,9 +139,9 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L102) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L104) | 2 px | Lower = more triangles. |
-| Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L646), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L648), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L650) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
+| Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L715), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L717), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L719) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
 | River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L47) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
-| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L756), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L752), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L754), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L643), [`GRASS_RADIUS`](../src/render/vegetation.ts#L644) | 40, 18, 160, 26, 34 | World units. |
+| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L756), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L752), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L754), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L712), [`GRASS_RADIUS`](../src/render/vegetation.ts#L713) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
 
