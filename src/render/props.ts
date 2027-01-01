@@ -495,6 +495,10 @@ export interface PropsLayer {
   setEnabled(on: boolean): void;
   /** Chore villagers of the current layout (drawn by the entity layer with the walker meshes). */
   readonly villagers: readonly VillagerSlot[];
+  /** Static props of the current layout (the entity layer puts contact-shadow skirts under them). */
+  readonly placements: readonly PropPlacement[];
+  /** Whether props are drawn (setEnabled). */
+  readonly enabled: boolean;
   dispose(): void;
 }
 
@@ -713,6 +717,8 @@ export function createPropsLayer(
 
   return {
     villagers,
+    get placements() { return layout?.props ?? []; },
+    get enabled() { return enabled; },
     update(world, time, ground, dirty) {
       let rebuilt = false;
       if (dirty !== undefined) {
