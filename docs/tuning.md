@@ -207,7 +207,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `W A S D` / arrows | Pan camera | [`KEYS`](../src/ui/camera.ts#L55) in camera.ts |
 | Middle/right drag, wheel | Rotate, zoom | camera.ts |
 | Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L27) |
-| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L289) |
+| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L292) |
 | `1` / `2` | Toggle Raise / Lower tool | `main.ts` power bar config |
 | `3` / `4` / `5` | Swamp / Earthquake / Flood | `main.ts` power bar config |
 | `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L77), commandBar.ts |

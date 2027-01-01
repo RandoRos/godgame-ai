@@ -2,7 +2,7 @@
 
 ## Pointer input: `brush.ts`
 
-[`attachInput`](../../src/ui/brush.ts#L289)`(dom, picker, powers, emit, opts)` wires pointer events on the canvas to `PlayerAction`s for tribe 0.
+[`attachInput`](../../src/ui/brush.ts#L292)`(dom, picker, powers, emit, opts)` wires pointer events on the canvas to `PlayerAction`s for tribe 0.
 The logic is in the DOM-free state machine [`createInputController`](../../src/ui/brush.ts#L132):
 
 - **Left press** decides a mode with [`decideInputMode`](../../src/ui/inputLogic.ts#L27) ([input logic](input-logic.md)). With no tool
@@ -39,7 +39,7 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
 
 [`PowerSource`](../../src/ui/brush.ts#L36) is the slice of the power bar and command bar the input needs (`selected`, `affordable`,
 `terrainMode`, `canEdit`, `orderTarget`, `onOrderIssued`, `onRightCancel`); `main.ts` builds it. A missing `terrainMode` now
-means no tool (it used to mean `'raise'`). [`attachBrush`](../../src/ui/brush.ts#L356) is a deprecated wrapper.
+means no tool (it used to mean `'raise'`). [`attachBrush`](../../src/ui/brush.ts#L360) is a deprecated wrapper.
 
 To change the hold timing, edit `HOLD_DELAY_MS` and `HOLD_REPEAT_MS`, or pass `holdDelayMs` and `intervalMs` in the `attachInput` options in `main.ts`.
 
