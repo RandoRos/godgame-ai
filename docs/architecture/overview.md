@@ -4,14 +4,14 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 
 | Folder | Owns | Imports | Key entry points |
 |---|---|---|---|
-| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L31), [`tickWorld`](../../src/sim/world.ts#L91), [`queueAction`](../../src/sim/actions.ts#L102), [`drainEvents`](../../src/sim/events.ts#L19) |
-| `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L98), [`RenderSettings`](../../src/render/settings.ts#L7) |
+| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L32), [`tickWorld`](../../src/sim/world.ts#L93), [`queueAction`](../../src/sim/actions.ts#L102), [`drainEvents`](../../src/sim/events.ts#L19) |
+| `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L101), [`RenderSettings`](../../src/render/settings.ts#L7) |
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L60), [`attachInput`](../../src/ui/brush.ts#L178) |
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L15), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L16) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
 
-The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L185),
-[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L59), [`SimEvent`](../../src/sim/types.ts#L137).
+The shared contract between modules is [`src/sim/types.ts`](../../src/sim/types.ts): [`WorldState`](../../src/sim/types.ts#L217),
+[`Terrain`](../../src/sim/types.ts#L7), [`PlayerAction`](../../src/sim/types.ts#L84), [`SimEvent`](../../src/sim/types.ts#L162).
 AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](../../src/render/settings.ts#L7) plays the same role between the settings panel and the renderer.
 
 ## Boot sequence
@@ -21,10 +21,10 @@ AGENTS.md says it changes only with orchestrator approval. [`RenderSettings`](..
 function that yields a paint ([`nextPaint`](../../src/ui/loadingScreen.ts#L331)) between stages so the bar moves:
 
 1. **Shaping the land**: `createTerrain()`, `createWorld(terrain)`, the tick rng.
-2. **Painting the world**: [`createWorldView`](../../src/render/worldView.ts#L98) (texture bakes, sky, materials; it also starts
+2. **Painting the world**: [`createWorldView`](../../src/render/worldView.ts#L101) (texture bakes, sky, materials; it also starts
    `renderer.init()`), every HUD widget and input handler, then a first full `view.update(world)`.
-3. **Waking the renderer**: awaits [`view.ready`](../../src/render/worldView.ts#L793) and logs the backend (`webgpu` or `webgl2`).
-4. **Compiling shaders**: [`view.warmUp`](../../src/render/worldView.ts#L677)`(onProgress)` (since #32), with pipeline progress on the bar.
+3. **Waking the renderer**: awaits [`view.ready`](../../src/render/worldView.ts#L803) and logs the backend (`webgpu` or `webgl2`).
+4. **Compiling shaders**: [`view.warmUp`](../../src/render/worldView.ts#L686)`(onProgress)` (since #32), with pipeline progress on the bar.
    It temporarily shows hidden objects (banners, empty VFX and prop meshes, the swamp mesh with a placeholder triangle, all
    moved out of sight) so `renderer.compileAsync` builds their pipelines too, then restores them. The first attack or cast no
    longer stalls on a shader compile.
@@ -40,24 +40,24 @@ them in reverse and clears `#app`; `boot()` checks `disposed` after every `await
 ## Data flow in one frame
 
 `main.ts` registers one callback with `view.renderer.setAnimationLoop` at the end of the boot sequence, after
-[`view.ready`](../../src/render/worldView.ts#L793) (the `WebGPURenderer.init()` promise) resolved and the first frames rendered. Each frame it does the following, in this order:
+[`view.ready`](../../src/render/worldView.ts#L803) (the `WebGPURenderer.init()` promise) resolved and the first frames rendered. Each frame it does the following, in this order:
 
 1. `dt` = time since the last frame, clamped to 0..250 ms. A smoothed FPS value is updated.
 2. [`advanceClock`](../../src/ui/debugPanelLogic.ts#L87)`(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME)` adds `dt × speed`
    to an accumulator and returns how many whole ticks of `TICK_MS` (100 ms) are due. At most
    `MAX_STEPS_PER_FRAME` (8) run; any extra backlog is dropped, so at high speed the game slows
    down instead of stalling a frame. While paused the accumulator is cleared.
-3. [`tickWorld`](../../src/sim/world.ts#L91)`(world, rng)` runs that many times. It drains the action queue, steps people,
+3. [`tickWorld`](../../src/sim/world.ts#L93)`(world, rng)` runs that many times. It drains the action queue, steps people,
    ecology, mana, the win check and the AI (see [world and tick](../sim/world-and-tick.md)).
 4. [`drainEvents`](../../src/sim/events.ts#L19)`(world)` takes every event emitted during those ticks (and by any direct sim call).
 5. The events go to the alert feed (`alerts.pushEvents`), then the debug panel gets fresh stats.
 6. `camCtl.update(dt)` moves the camera.
-7. [`view.update`](../../src/render/worldView.ts#L446)`(world, events)` syncs render state. With `events` given it rebuilds only what
+7. [`view.update`](../../src/render/worldView.ts#L451)`(world, events)` syncs render state. With `events` given it rebuilds only what
    the events say changed (terrain, houses, swamps, banners) and spawns effects.
 8. Brush feedback, cursor and the [inspect tooltip](../ui/inspect-tooltip.md) follow the power bar and command bar state
    (with [`canEditTile`](../../src/sim/actions.ts#L88) for the hovered tile while Raise/Lower is armed), then minimap, power
    bar, command bar, HUD and game-over overlay update from `world`.
-9. [`view.render()`](../../src/render/worldView.ts#L543) draws: LOD and culling, sky and water uniforms, the optional ocean
+9. [`view.render()`](../../src/render/worldView.ts#L552) draws: LOD and culling, sky and water uniforms, the optional ocean
    reflection pass, then either the post pipeline or a direct render.
 
 Input does not touch the world directly. Pointer and key handlers call `emit`, which calls
@@ -107,7 +107,7 @@ Caveats visible in the code:
 
 - The debug panel's single-step button calls `tickWorld(world, rng)` directly from `main.ts`
   (`onStep`). That is still a normal tick, so replay is unaffected.
-- Some sim bookkeeping lives outside `WorldState`, in `WeakMap`s: the id counter ([`allocId`](../../src/sim/people.ts#L235)), the
+- Some sim bookkeeping lives outside `WorldState`, in `WeakMap`s: the id counter ([`allocId`](../../src/sim/people.ts#L233)), the
   [spatial index](../sim/spatial-index.md) cache, the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L52): provocation, waves,
   recall window), bridge construction progress and the pathfinding flow fields
   ([bridges](../sim/bridges-and-pathfinding.md)). A cloned world loses the AI memory and bridge progress. The win/loss gate `bothTribesActive` is a `WorldState` field, so cloned worlds keep it.

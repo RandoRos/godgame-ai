@@ -15,7 +15,7 @@ import {
   removeSwampTile, setYards, syncIndex, tileIndex, walkerAdjacent,
 } from './spatial';
 import { isWaterTile } from './terrain';
-import type { House, Swamp, TribeId, TribeStance, Walker, WorldState } from './types';
+import type { Fire, House, Swamp, TribeId, TribeStance, Walker, WorldState } from './types';
 
 export { MAX_HOUSE_LEVEL } from './pacing';
 export const MAX_STRENGTH = PACING.maxStrength;
@@ -37,8 +37,6 @@ interface HouseState extends House {
   decay: number;
   /** Ticks the house has stood intact for its current tribe (builds veteran settler strength). */
   age: number;
-  /** Tick of the house's last change of owner (recapture cooldown); undefined when never captured. */
-  capturedAt?: number;
 }
 
 function state(h: House): HouseState {
@@ -496,12 +494,57 @@ function isBridgeApproach(world: WorldState, tx: number, tz: number): boolean {
   );
 }
 
-/** A walker may found a house on (tx,tz): flat, no swamp, no river, no bridge approach, spaced from houses, outside cottage yards. */
+/**
+ * A walker may found a house on (tx,tz): flat, no swamp, no river, no bridge approach, spaced from houses, outside
+ * cottage yards, and no fire or ruin on the tile (#77).
+ */
 function canSettle(world: WorldState, ix: SimIndex, tx: number, tz: number): boolean {
   if (!inBounds(world, tx, tz) || Number.isNaN(flatHeight(world, ix, tx, tz)) || hasSwamp(ix, tx, tz) || isRiverTile(world, tx, tz)) return false;
   if (isBridgeApproach(world, tx, tz)) return false;
   if (ix.yardCover[tz * ix.size + tx]! > 0) return false;
-  return !houseWithin(ix, tx, tz, MIN_HOUSE_SPACING - 1);
+  if (houseWithin(ix, tx, tz, MIN_HOUSE_SPACING - 1)) return false;
+  return fireAt(world, tx, tz) === undefined;
+}
+
+/** The fire or ruin on tile (tx, tz), if any (#77). Linear in fires, which are few. */
+export function fireAt(world: WorldState, tx: number, tz: number): Fire | undefined {
+  const fires = world.fires;
+  if (!fires || fires.length === 0) return undefined;
+  for (const f of fires) if (Math.floor(f.x) === tx && Math.floor(f.z) === tz) return f;
+  return undefined;
+}
+
+/**
+ * Set house `h` on fire (#77). It leaves `world.houses` at once (no people, mana, territory or growth from then on)
+ * and becomes a stage-1 fire on its tile (`world.fires`). Its people split: floor(people x PACING.fireFleeShare)
+ * flee as one walker (`walkerSpawned`, reason 'evict') on the nearest free land within HOUSE_EVICT_RADIUS, and the
+ * rest die; with no land nearby all die. `byTribe` is the tribe whose siege burnt it, or null when fire spread to it.
+ * Emits `houseIgnited`. Returns the fire, or null when `h` is not in `world.houses`.
+ */
+export function igniteHouse(world: WorldState, h: House, byTribe: TribeId | null): Fire | null {
+  const i = world.houses.indexOf(h);
+  if (i < 0) return null;
+  const people = housePopulation(h);
+  world.houses.splice(i, 1);
+  const ix = syncIndex(world); // the house tile is free again; keep the people grid in step too
+  const t = tileIndex(ix, h.x, h.z);
+  if (t >= 0 && ix.tribeHouseCount[h.tribe * ix.size * ix.size + t]! > 0) ix.tribeHouseCount[h.tribe * ix.size * ix.size + t]!--;
+  const stageTicks = PACING.fireStageTicks[1];
+  const fire: Fire = { id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level, stage: 1, ticksLeft: stageTicks, stageTicks };
+  (world.fires ??= []).push(fire);
+  let fled = Math.min(MAX_STRENGTH, Math.floor(people * PACING.fireFleeShare));
+  const spot = fled > 0 ? nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z), HOUSE_EVICT_RADIUS) : null;
+  if (!spot) fled = 0;
+  emitEvent(world, {
+    kind: 'houseIgnited', tick: world.tick, id: h.id, tribe: h.tribe, byTribe, x: h.x, z: h.z, level: h.level,
+    died: people - fled, fled,
+  });
+  if (spot) {
+    const w = addWalker(world, h.tribe, spot[0], spot[1], fled);
+    moveWalkerTile(ix, w.tribe, -1, tileIndex(ix, w.x, w.z));
+    emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
+  }
+  return fire;
 }
 
 const DIRS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -1313,7 +1356,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     stepWalkerCombat(world, ix, rng);
   }
 
-  // 2c. Walker vs. Enemy House raiding & capture.
+  // 2c. Walker vs. Enemy House raiding & burning (#77).
   if (world.tick % PACING.raidPeriodTicks === 0 && walkers.length > 0 && world.houses.length > 0) {
     stepHouseRaids(world, ix, rng);
   }
@@ -1507,11 +1550,21 @@ function mayRaid(world: WorldState, w: Walker, hx: number, hz: number): boolean 
 }
 
 /**
- * Resolve raids by walkers allowed to raid (`mayRaid`) standing orthogonally adjacent to an enemy house. A house's
- * last defender only falls, and the house changes owner, when the adjacent raiding strength meets
- * `PACING.captureMinStrength` and the house is past its `PACING.recaptureCooldownTicks` since its last capture.
- * A raid provokes the house's tribe when the house lies in its heartland (`noteInvasion`), and any capture under an
- * Attack order does. A hit on a house sounds its tribe's village alarm.
+ * True when a raid by `w` on the enemy house at tile (hx, hz) may make its last defender fall and burn it (#77): the
+ * raiders next to it are a siege (`siegeStrength` >= `PACING.burnMinStrength`), and `w` acts under an Attack or Defend
+ * order, or is a settler invading the house tribe's heartland (`invadesTerritory`). At a contested border or on
+ * neutral land settler raids leave the house holding with one defender.
+ */
+function siegeBurns(world: WorldState, w: Walker, hx: number, hz: number): boolean {
+  if (stanceOf(world, w) === 'settle' && !invadesTerritory(world, w.tribe, hx, hz)) return false;
+  return siegeStrength(world, w.tribe, hx, hz) >= PACING.burnMinStrength;
+}
+
+/**
+ * Resolve raids by walkers allowed to raid (`mayRaid`) standing orthogonally adjacent to an enemy house. A won
+ * exchange kills one defender; the last one only falls when `siegeBurns`, and then the house burns (`igniteHouse`):
+ * no house changes owner. A raid provokes the house's tribe when the house lies in its heartland (`noteInvasion`),
+ * and any burn under an Attack order does. A hit on a house sounds its tribe's village alarm.
  */
 function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): void {
   const walkers = world.walkers;
@@ -1536,26 +1589,14 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
       const garBase = (Math.max(PACING.raidMinGarrison, housePopulation(target)) + houseStrengthBonus(target)) * (1 + PACING.raidLevelDefence * (target.level - 1));
       const garPow = combatPower(garBase, -dh);
       if (rng() * (attPow + garPow) < attPow) {
-        // The last defender only falls (and the house is captured) to a siege of captureMinStrength people, and not
-        // while the house is in its recapture cooldown.
+        // The last defender only falls to a siege (siegeBurns); the house then burns with whoever is left inside.
         raiseAlarm(world, target.tribe, nx, nz);
-        const cooling = hs.capturedAt !== undefined && world.tick - hs.capturedAt < PACING.recaptureCooldownTicks;
-        const lastStand = hs.pop - 1 < 1 && (cooling || siegeStrength(world, w.tribe, nx, nz) < PACING.captureMinStrength);
-        hs.pop = lastStand ? 1 : Math.max(0, hs.pop - 1);
-        if (hs.pop < 1) {
-          const fromTribe = target.tribe;
-          if (stanceOf(world, w) === 'attack') noteProvocation(world, fromTribe);
-          target.tribe = w.tribe;
-          hs.pop = 1;
-          hs.build = 0;
-          hs.decay = 0;
-          hs.age = 0;
-          hs.capturedAt = world.tick;
-          emitEvent(world, {
-            kind: 'houseCaptured', tick: world.tick, id: target.id,
-            fromTribe, toTribe: w.tribe, x: target.x, z: target.z, level: target.level,
-          });
+        const lastDefender = hs.pop - 1 < 1;
+        if (lastDefender && siegeBurns(world, w, nx, nz)) {
+          if (stanceOf(world, w) === 'attack') noteProvocation(world, target.tribe);
+          igniteHouse(world, target, w.tribe);
         } else {
+          hs.pop = lastDefender ? 1 : hs.pop - 1;
           emitEvent(world, {
             kind: 'houseDamaged', tick: world.tick, id: target.id,
             tribe: target.tribe, x: target.x, z: target.z, remainingPop: housePopulation(target),
@@ -1577,7 +1618,10 @@ function stepHouseRaids(world: WorldState, ix: SimIndex, rng: () => number): voi
       break;
     }
   }
-  if (anyDead) compactMarked(walkers, dead);
+  if (anyDead) {
+    for (let k = n; k < walkers.length; k++) dead[k] = 0; // walkers who fled a burning house this pass stay
+    compactMarked(walkers, dead);
+  }
 }
 
 /**

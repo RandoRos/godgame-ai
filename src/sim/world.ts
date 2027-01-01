@@ -2,6 +2,7 @@ import { applyQueuedActions } from './actions';
 import { AI_PERIOD, AI_TRIBE, aiMayCastEarthquake, aiMayCastPower, stepAI } from './ai';
 import { isProvoked } from './aiState';
 import { ECO_PERIOD, initEcology, stepEcology } from './ecology';
+import { stepFires } from './fire';
 import { featureWaterMask } from './hydrology';
 import { emitEvent } from './events';
 import { PACING } from './pacing';
@@ -30,7 +31,7 @@ export const START_MIN_FLAT = 35;
 /** Create a world and spawn a few walkers per tribe on roomy flat land outside rivers (tribes far apart). */
 export function createWorld(terrain: Terrain, seed = 1): WorldState {
   const world: WorldState = {
-    tick: 0, terrain, walkers: [], houses: [], mana: [START_MANA, START_MANA], actions: [], swamps: [], events: [],
+    tick: 0, terrain, walkers: [], houses: [], mana: [START_MANA, START_MANA], actions: [], swamps: [], fires: [], events: [],
     stances: ['settle', 'settle'], banners: [null, null], winner: null, bothTribesActive: false,
   };
   const rng = mulberry32(seed);
@@ -84,6 +85,7 @@ function tribeAlive(world: WorldState, tribe: TribeId): boolean {
  * Advance one fixed tick:
  * 1. drain world.actions FIFO (terrain edits, powers, stances, banners),
  * 2. people (evictions, drown, swamps, build, move, merge, combat, raids, house growth/release),
+ *    then fires (stages, ruins clearing, optional spread),
  * 3. mana regeneration (capped at MAX_MANA),
  * 4. win/loss elimination check (once both tribes have been active),
  * 5. every AI_PERIOD ticks the rival AI queues actions for the next tick.
@@ -95,6 +97,7 @@ export function tickWorld(world: WorldState, rng: () => number): void {
   }
   applyQueuedActions(world, rng);
   stepPeople(world, rng);
+  stepFires(world, rng);
   if (world.ecology && world.tick % ECO_PERIOD === 0) {
     stepEcology(world, rng);
   }

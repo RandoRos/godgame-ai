@@ -15,22 +15,22 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 | Speed slider range | [`SPEED_MIN`](../src/ui/debugPanelLogic.ts#L3), [`SPEED_MAX`](../src/ui/debugPanelLogic.ts#L4), [`SPEED_SNAPS`](../src/ui/debugPanelLogic.ts#L5) | 0.1×..20× | Debug panel speed control. | `tests/debugPanel.test.ts`. The chosen speed is stored in `gg.debugPanel`. |
 | All gameplay timings | [`PACING`](../src/sim/pacing.ts#L6) | see [pacing](sim/pacing.md) | Walker speed, build and growth times, mana, AI timing. | `tests/pacing.test.ts` checks: first house < 60 s; no house above cottage after 10 min idle; castle in 4..15 min; Swamp affordable in 3..8 min, Earthquake ≥ 1.5 min later, no Flood in 10 min. |
 | Walker step time | [`walkerMoveTicks`](../src/sim/pacing.ts#L11), [`marchMoveTicks`](../src/sim/pacing.ts#L13) | 15 (1.5 s), 10 (1 s) | Ticks per tile while settling / under orders. ×0.75 on roads (min 4). | `tests/pacing.test.ts` "walkers move at most one tile per walkerMoveTicks". |
-| House upgrade times | [`upgradeTicks`](../src/sim/pacing.ts#L114) | `[0, 0, 450, 850, 1500, 1800]` | Hut 45 s, cottage 1 min 25 s, manor 2.5 min, castle 3 min (7 min 40 s total). | Castle total must stay in 4..15 min for the pacing test. Woodland nearby speeds up by up to 20%. |
-| Population growth | [`growthTicks`](../src/sim/pacing.ts#L124), [`capacity`](../src/sim/pacing.ts#L122) | `[0, 600, 500, 400, 320, 250]`, `[0, 3, 5, 8, 12, 18]` | Ticks per new person; cap per tier. | Affects mana income and thus power timing tests. |
-| Mana income | [`manaPerPop`](../src/sim/pacing.ts#L144), [`manaPerWalker`](../src/sim/pacing.ts#L146) | 0.00065, 0.0001 per tick | Income per housed person / walker strength (10 housed people = 0.065 mana/s). | Pacing test windows for Swamp/Earthquake/Flood. |
-| Starting mana | [`startMana`](../src/sim/pacing.ts#L132) | 5 | Mana per tribe at the start. | Enough for 5 edits. |
-| Sculpt cost | [`sculptCost`](../src/sim/pacing.ts#L134) | 1 mana per edit | Charged when a raise/lower moves a corner. | The power bar pill and inspect warning read `SCULPT_COST`. See [sculpt cost](sim/sculpt-cost-and-territory.md). |
-| Enemy territory | [`enemyHouseProtectRadius`](../src/sim/pacing.ts#L136), [`territoryRadius`](../src/sim/pacing.ts#L138) | 2, 4 tiles (Chebyshev) | No edits near enemy houses (4 unless your house is strictly closer, 2 always). | Checks every corner the edit moves, including step-rule propagation (`editTouchesEnemyTerritory`, fixed in #80). |
-| Mana cap | [`maxMana`](../src/sim/pacing.ts#L148) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
+| House upgrade times | [`upgradeTicks`](../src/sim/pacing.ts#L132) | `[0, 0, 450, 850, 1500, 1800]` | Hut 45 s, cottage 1 min 25 s, manor 2.5 min, castle 3 min (7 min 40 s total). | Castle total must stay in 4..15 min for the pacing test. Woodland nearby speeds up by up to 20%. |
+| Population growth | [`growthTicks`](../src/sim/pacing.ts#L142), [`capacity`](../src/sim/pacing.ts#L140) | `[0, 600, 500, 400, 320, 250]`, `[0, 3, 5, 8, 12, 18]` | Ticks per new person; cap per tier. | Affects mana income and thus power timing tests. |
+| Mana income | [`manaPerPop`](../src/sim/pacing.ts#L162), [`manaPerWalker`](../src/sim/pacing.ts#L164) | 0.00065, 0.0001 per tick | Income per housed person / walker strength (10 housed people = 0.065 mana/s). | Pacing test windows for Swamp/Earthquake/Flood. |
+| Starting mana | [`startMana`](../src/sim/pacing.ts#L150) | 5 | Mana per tribe at the start. | Enough for 5 edits. |
+| Sculpt cost | [`sculptCost`](../src/sim/pacing.ts#L152) | 1 mana per edit | Charged when a raise/lower moves a corner. | The power bar pill and inspect warning read `SCULPT_COST`. See [sculpt cost](sim/sculpt-cost-and-territory.md). |
+| Enemy territory | [`enemyHouseProtectRadius`](../src/sim/pacing.ts#L154), [`territoryRadius`](../src/sim/pacing.ts#L156) | 2, 4 tiles (Chebyshev) | No edits near enemy houses (4 unless your house is strictly closer, 2 always). | Checks every corner the edit moves, including step-rule propagation (`editTouchesEnemyTerritory`, fixed in #80). |
+| Mana cap | [`maxMana`](../src/sim/pacing.ts#L166) | 500 | Stored mana per tribe. | Flood costs 300; keep the cap above it. |
 
 ## Powers
 
 | What | Where | Current | Effect | Caveats |
 |---|---|---|---|---|
 | Costs | [`POWER_COST`](../src/sim/powers.ts#L11) | swamp 25, earthquake 60, flood 300 | Mana per cast. Power bar shows them automatically. | Pacing test windows; AI tests use cost × spare factor. |
-| Earthquake area | [`EARTHQUAKE_RADIUS`](../src/sim/powers.ts#L18), [`EARTHQUAKE_CHANCE`](../src/sim/powers.ts#L20), [`quakeEpicentreJitter`](../src/sim/pacing.ts#L174), [`quakeCoreVertices`](../src/sim/pacing.ts#L176), [`quakeCoreSteps`](../src/sim/pacing.ts#L178) | 4, 0.35, 2.5, 1-2, 2 | Ring radius, per-vertex ±1 chance, how far the epicentre drifts from the aim, and the small crack at the epicentre. | Brush ring uses the radius. `tests/powers.test.ts`, `tests/earthquake.test.ts`. |
-| Earthquake casualties | [`quakeMaxKillShare`](../src/sim/pacing.ts#L169), [`quakeHouseLossShare`](../src/sim/pacing.ts#L162), [`quakeHouseLevelDrop`](../src/sim/pacing.ts#L164), [`quakeWalkerHitChance`](../src/sim/pacing.ts#L155), [`quakeWalkerLoss`](../src/sim/pacing.ts#L157) | 30%, 20–40%, 1, 10–50%, 1–3 | Kill cap per quake, house losses (edge to epicentre), level drop of flat houses, walker hit chance and loss ([powers](sim/powers.md#earthquake-casualties)). | The rival quakes the player too: stronger values end passive games earlier ([pacing](sim/pacing.md#measured-pacing-default-game)). |
-| Power cooldowns | [`powerCooldownTicks`](../src/sim/pacing.ts#L183) | Earthquake 600 ticks (1 min), others 0 | Time before the same power can be cast again, for both tribes. Shown on the power button. | `tests/earthquake.test.ts` (power cooldown). |
+| Earthquake area | [`EARTHQUAKE_RADIUS`](../src/sim/powers.ts#L18), [`EARTHQUAKE_CHANCE`](../src/sim/powers.ts#L20), [`quakeEpicentreJitter`](../src/sim/pacing.ts#L192), [`quakeCoreVertices`](../src/sim/pacing.ts#L194), [`quakeCoreSteps`](../src/sim/pacing.ts#L196) | 4, 0.35, 2.5, 1-2, 2 | Ring radius, per-vertex ±1 chance, how far the epicentre drifts from the aim, and the small crack at the epicentre. | Brush ring uses the radius. `tests/powers.test.ts`, `tests/earthquake.test.ts`. |
+| Earthquake casualties | [`quakeMaxKillShare`](../src/sim/pacing.ts#L187), [`quakeHouseLossShare`](../src/sim/pacing.ts#L180), [`quakeHouseLevelDrop`](../src/sim/pacing.ts#L182), [`quakeWalkerHitChance`](../src/sim/pacing.ts#L173), [`quakeWalkerLoss`](../src/sim/pacing.ts#L175) | 30%, 20–40%, 1, 10–50%, 1–3 | Kill cap per quake, house losses (edge to epicentre), level drop of flat houses, walker hit chance and loss ([powers](sim/powers.md#earthquake-casualties)). | The rival quakes the player too: stronger values end passive games earlier ([pacing](sim/pacing.md#measured-pacing-default-game)). |
+| Power cooldowns | [`powerCooldownTicks`](../src/sim/pacing.ts#L201) | Earthquake 600 ticks (1 min), others 0 | Time before the same power can be cast again, for both tribes. Shown on the power button. | `tests/earthquake.test.ts` (power cooldown). |
 | Swamp area | [`SWAMP_RADIUS`](../src/sim/powers.ts#L22), [`SWAMP_TILES`](../src/sim/powers.ts#L24) | 2, 4 | Candidate radius, tiles per cast. | |
 | Hotkeys | `createPowerBar` call in [`main.ts`](../src/main.ts) | `1` raise, `2` lower, `3` swamp, `4` earthquake, `5` flood | | Avoid letters used elsewhere (see [controls](#controls-and-key-bindings)). |
 
@@ -38,21 +38,22 @@ After any sim change run `pnpm test`. Several tests check whole-game pacing targ
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L199) | 50 ticks (5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
-| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L201) | 1 | How fast the AI flattens. |
-| Repair after a power | [`aiRepairEditsPerStep`](../src/sim/pacing.ts#L206), [`aiRepairJobTicks`](../src/sim/pacing.ts#L208) | 3, 5 min | Edits per step while repairing damage to its land (no mana-saving pause), and how long a repair job stays open ([repair jobs](sim/ai.md#repair-jobs)). |
-| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L210), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L212) | 6 min, 10 min | No powers / no Earthquake before these, unless provoked. |
-| Earthquake spacing | [`aiEarthquakeCooldownTicks`](../src/sim/pacing.ts#L217) | 3 min | At least this long between two rival Earthquakes. |
-| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L219), [`aiPowerChance`](../src/sim/pacing.ts#L221), [`aiManaSpareFactor`](../src/sim/pacing.ts#L223) | 1 min, 0.6, 1.4× | Consider a power every minute, cast with 60% if mana ≥ 1.4× cost. |
-| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L236), [`aiProvokeRadius`](../src/sim/pacing.ts#L238) | 8 min, 6 tiles | No wave before 8 min unless the player provokes (attack order, capture, power near rival houses, any Flood). Settler fights and raids count only inside the rival's heartland ([combat](sim/combat-stances-banners.md#settlers-fight-without-orders)). |
-| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L242), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L240) | 1.05×, 6 | Needs 5% more people than the player and 6 walkers out. Raise the ratio for a calmer rival ([#65](https://github.com/RandoRos/godgame-ai/issues/65)). |
-| Wave size | [`musterShare`](../src/sim/pacing.ts#L77)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L257) | 35%, 16 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
-| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L251), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L259), [`aiMaxDominance`](../src/sim/pacing.ts#L247), [`aiRetreatWalkers`](../src/sim/pacing.ts#L249) | 1 min, 3 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
-| Capture lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L79), [`raidLevelDefence`](../src/sim/pacing.ts#L81), [`captureMinStrength`](../src/sim/pacing.ts#L86) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender. Applies to both tribes. Keep `captureMinStrength` above `maxStrength` (8). |
+| Decision period | [`aiPeriod`](../src/sim/pacing.ts#L217) | 50 ticks (5 s) | How often `stepAI` runs. Keep power grace and period multiples of it. |
+| Terrain edits per step | [`aiEditsPerStep`](../src/sim/pacing.ts#L219) | 1 | How fast the AI flattens. |
+| Repair after a power | [`aiRepairEditsPerStep`](../src/sim/pacing.ts#L224), [`aiRepairJobTicks`](../src/sim/pacing.ts#L226) | 3, 5 min | Edits per step while repairing damage to its land (no mana-saving pause), and how long a repair job stays open ([repair jobs](sim/ai.md#repair-jobs)). |
+| Power grace | [`aiPowerGraceTicks`](../src/sim/pacing.ts#L228), [`aiEarthquakeGraceTicks`](../src/sim/pacing.ts#L230) | 6 min, 10 min | No powers / no Earthquake before these, unless provoked. |
+| Earthquake spacing | [`aiEarthquakeCooldownTicks`](../src/sim/pacing.ts#L235) | 3 min | At least this long between two rival Earthquakes. |
+| Power frequency | [`aiPowerPeriodTicks`](../src/sim/pacing.ts#L237), [`aiPowerChance`](../src/sim/pacing.ts#L239), [`aiManaSpareFactor`](../src/sim/pacing.ts#L241) | 1 min, 0.6, 1.4× | Consider a power every minute, cast with 60% if mana ≥ 1.4× cost. |
+| Attack grace | [`aiAttackGraceTicks`](../src/sim/pacing.ts#L254), [`aiProvokeRadius`](../src/sim/pacing.ts#L256) | 8 min, 6 tiles | No wave before 8 min unless the player provokes (attack order, a burn under an Attack order, power near rival houses, any Flood). Settler fights and raids count only inside the rival's heartland ([combat](sim/combat-stances-banners.md#settlers-fight-without-orders)). |
+| When it attacks | [`aiAttackStrengthRatio`](../src/sim/pacing.ts#L260), [`aiAttackMinWalkers`](../src/sim/pacing.ts#L258) | 1.05×, 6 | Needs 5% more people than the player and 6 walkers out. Raise the ratio for a calmer rival ([#65](https://github.com/RandoRos/godgame-ai/issues/65)). |
+| Wave size | [`musterShare`](../src/sim/pacing.ts#L77)`[1]`, [`aiWaveMaxRaiders`](../src/sim/pacing.ts#L275) | 35%, 16 | Share of rival people (at the wave's start) and walkers a wave drafts in total; fallen raiders are not replaced; the rest keep settling. |
+| Wave length and rest | [`aiWaveMaxTicks`](../src/sim/pacing.ts#L269), [`aiWaveCooldownTicks`](../src/sim/pacing.ts#L277), [`aiMaxDominance`](../src/sim/pacing.ts#L265), [`aiRetreatWalkers`](../src/sim/pacing.ts#L267) | 1 min, 3 min, 1.5, 4 | Length × dominance at launch, cooldown ÷ dominance; ends early at ≤ 4 raiders. |
+| Burn lethality | [`raidMinGarrison`](../src/sim/pacing.ts#L79), [`raidLevelDefence`](../src/sim/pacing.ts#L81), [`burnMinStrength`](../src/sim/pacing.ts#L87) | 3, 0.5, 9 | Min defenders, per-level defence, siege strength to take the last defender and burn the house. Applies to both tribes; settlers without orders burn only in the enemy heartland. Keep `burnMinStrength` above `maxStrength` (8). |
+| Fire | [`fireStageTicks`](../src/sim/pacing.ts#L94), [`fireFleeShare`](../src/sim/pacing.ts#L99) | 8 s, 20 s, 2 min; 0.5 | Ignition, engulfed, ruin (blocks building on the tile). Share of the people who flee a burning house. |
+| Fire spread | [`fireSpread`](../src/sim/pacing.ts#L101), [`fireSpreadHouseChance`](../src/sim/pacing.ts#L103), [`fireSpreadForestChance`](../src/sim/pacing.ts#L105), [`fireSpreadRadius`](../src/sim/pacing.ts#L107), [`fireWaterBreak`](../src/sim/pacing.ts#L109) | off; 0.003, 0.004 per tick; 2 tiles; on | Off by default. For tuning and difficulty (#66). |
 | Settler combat | [`settleAggroRadius`](../src/sim/pacing.ts#L42), [`alarmRadius`](../src/sim/pacing.ts#L47), [`alarmTicks`](../src/sim/pacing.ts#L49) | 3, 8 tiles, 30 s | Settlers of both tribes engage enemy walkers and raid enemy houses within 3 tiles without orders; an enemy hit on a house or settler calls settlers within 8 tiles for 30 s. |
-| Capture ping-pong | [`recaptureCooldownTicks`](../src/sim/pacing.ts#L91) | 2 min | A captured house can't change owner again for 2 min (it can still be damaged). |
-| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L228) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L513) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
-| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L230) | 8 min | From then on it flattens 5×5 yards around cottages. |
+| River guard | [`aiRiverGuardRadius`](../src/sim/pacing.ts#L246) + [`wouldFloodTiles`](../src/sim/hydrology.ts#L513) | 4 tiles + trial hydrology | `riskyEdit` skips local river edits within 4 tiles of an own house (#61), and `wouldFloodTiles` runs a scratch `routeWater` trial before queueing each edit so far-away reroutes can't flood any own house either ([#86](https://github.com/RandoRos/godgame-ai/issues/86)). |
+| Bigger AI towns | [`aiBigYardAfterTick`](../src/sim/pacing.ts#L248) | 8 min | From then on it flattens 5×5 yards around cottages. |
 | Which powers | [`AI_POWERS`](../src/sim/ai.ts#L26) in ai.ts | earthquake, swamp | Flood is excluded on purpose. |
 
 ## Orders and auto-engage
@@ -69,9 +70,9 @@ See [orders](sim/orders.md).
 
 | What | Where | Current | Effect |
 |---|---|---|---|
-| Which water blocks walkers | [`riverBlockFlow`](../src/sim/pacing.ts#L187) | 1.5 flow | Flowing water at or above it blocks unless bridged; lakes always block. A single mountain stream (flow 1) is a ford. |
-| Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L189), [`bridgeMinSpacing`](../src/sim/pacing.ts#L191) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
-| Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L193) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
+| Which water blocks walkers | [`riverBlockFlow`](../src/sim/pacing.ts#L205) | 1.5 flow | Flowing water at or above it blocks unless bridged; lakes always block. A single mountain stream (flow 1) is a ford. |
+| Bridge size and spacing | [`bridgeMaxSpan`](../src/sim/pacing.ts#L207), [`bridgeMinSpacing`](../src/sim/pacing.ts#L209) | 3 tiles, 5 tiles | Longest span; minimum gap between bridges. |
+| Bridge build time | [`bridgeBuildEffort`](../src/sim/pacing.ts#L211) | 12 | Work per bridge; each walker turn adds `clamp(strength, 1, 4)`. Progress resets only where the river, bridges or terrain changed within 4 tiles of the bank. |
 | Stranded walkers | [`strandedRescueRadius`](../src/sim/pacing.ts#L28) | 3 tiles (Chebyshev) | A walker left on a lake or deep river moves to dry land this close, or drowns. |
 | Bridge slope limit | [`BRIDGE_MAX_SLOPE`](../src/sim/hydrology.ts#L638) | 1 level | Steeper river tiles (cascades) can't hold a bridge. |
 
@@ -82,13 +83,13 @@ See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 | What | Where | Current | Effect |
 |---|---|---|---|
 | Number of tiers | [`HOUSE_LEVELS`](../src/sim/types.ts#L31) | 5 | Contract constant. Changing it touches every level-indexed `PACING` array, `levelFor`, render models and UI names. |
-| Land per tier | [`hutFree3x3`](../src/sim/pacing.ts#L103), [`cottageFree3x3`](../src/sim/pacing.ts#L105), [`manorFree5x5`](../src/sim/pacing.ts#L107), [`castleFree5x5`](../src/sim/pacing.ts#L109) | 7, 9, 24, 25 | Free flat tiles needed. `tests/pacing.test.ts` "houseLevelFor follows the land". |
-| Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L95), [`yardFromLevel`](../src/sim/pacing.ts#L101), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L24) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
-| Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L120) | 50 (5 s) | Grace before a house loses a level after its land changes. |
-| Consolidation | [`houseMergePeriodTicks`](../src/sim/pacing.ts#L116), [`houseMergeBuildBonus`](../src/sim/pacing.ts#L118) | 300 (30 s), 100 | How often cottages/manors absorb a crowding friendly house, and the build bonus per absorb ([consolidation](sim/house-consolidation.md)). |
-| Veteran strength | [`houseVeteranTicks`](../src/sim/pacing.ts#L126), [`houseMaxBonus`](../src/sim/pacing.ts#L128), [`maxStrength`](../src/sim/pacing.ts#L21) | 1200 (2 min), `[0, 1, 2, 3, 4, 5]`, 8 | +1 combat-only walker/garrison strength per 2 min standing, capped by tier; adds no people ([veterans](sim/veterans-and-soldiers.md)). |
+| Land per tier | [`hutFree3x3`](../src/sim/pacing.ts#L121), [`cottageFree3x3`](../src/sim/pacing.ts#L123), [`manorFree5x5`](../src/sim/pacing.ts#L125), [`castleFree5x5`](../src/sim/pacing.ts#L127) | 7, 9, 24, 25 | Free flat tiles needed. `tests/pacing.test.ts` "houseLevelFor follows the land". |
+| Spacing | [`minHouseSpacing`](../src/sim/pacing.ts#L113), [`yardFromLevel`](../src/sim/pacing.ts#L119), [`HOUSE_YARD_RADIUS`](../src/sim/people.ts#L24) | 2, 3, 2 | Gap between houses; which houses reserve a 5×5 yard. |
+| Downgrade delay | [`downgradeTicks`](../src/sim/pacing.ts#L138) | 50 (5 s) | Grace before a house loses a level after its land changes. |
+| Consolidation | [`houseMergePeriodTicks`](../src/sim/pacing.ts#L134), [`houseMergeBuildBonus`](../src/sim/pacing.ts#L136) | 300 (30 s), 100 | How often cottages/manors absorb a crowding friendly house, and the build bonus per absorb ([consolidation](sim/house-consolidation.md)). |
+| Veteran strength | [`houseVeteranTicks`](../src/sim/pacing.ts#L144), [`houseMaxBonus`](../src/sim/pacing.ts#L146), [`maxStrength`](../src/sim/pacing.ts#L21) | 1200 (2 min), `[0, 1, 2, 3, 4, 5]`, 8 | +1 combat-only walker/garrison strength per 2 min standing, capped by tier; adds no people ([veterans](sim/veterans-and-soldiers.md)). |
 | Names | [`HOUSE_LEVEL_NAMES`](../src/ui/debugPanelLogic.ts#L12) | Tent..Castle | Debug panel labels. |
-| Model size per tier | [`TIER_SCALE`](../src/render/models.ts#L25) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Render only. |
+| Model size per tier | [`TIER_SCALE`](../src/render/models.ts#L26) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Render only. |
 
 ## Map size and seeds
 
@@ -123,7 +124,7 @@ See [water barriers, bridges and pathfinding](sim/bridges-and-pathfinding.md).
 | Meander | [`RIVER_MEANDER_AMPLITUDE`](../src/sim/terrain.ts#L324), [`RIVER_MEANDER_WAVELENGTH`](../src/sim/terrain.ts#L326) | 2.6, 13 tiles | Sideways swing and bend spacing. |
 | Delta | [`RIVER_DELTA_LENGTH`](../src/sim/terrain.ts#L328), [`RIVER_DELTA_SPREAD`](../src/sim/terrain.ts#L330) | 6 tiles, 0.55 rad | Fan length and mouth angle; 2-3 mouths. |
 | Lakes | [`LAKE_COUNT`](../src/sim/terrain.ts#L332), [`RIVER_LAKE`](../src/sim/terrain.ts#L334), [`LAKE_RADIUS_MIN`](../src/sim/terrain.ts#L336)..[`LAKE_RADIUS_MAX`](../src/sim/terrain.ts#L337) | 2 off-river + 1 on-river, radius 2.5..3.5 | Number and size of lake basins (when a site fits). |
-| Start sites | [`START_MIN_FLAT`](../src/sim/world.ts#L28), [`START_SITE_RADIUS`](../src/sim/world.ts#L23) | 35 flat tiles within 4 | Higher = roomier starts but fewer candidates. The fixed-seed pacing tests are sensitive to it (30, 38, 40, 42 and 45 each failed one of them). |
+| Start sites | [`START_MIN_FLAT`](../src/sim/world.ts#L29), [`START_SITE_RADIUS`](../src/sim/world.ts#L24) | 35 flat tiles within 4 | Higher = roomier starts but fewer candidates. The fixed-seed pacing tests are sensitive to it (30, 38, 40, 42 and 45 each failed one of them). |
 
 Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 
@@ -135,11 +136,11 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Presets | [`PRESETS`](../src/render/settings.ts#L77) | low / medium / high / ultra | Overrides of `BASE`. See [render settings](render/settings.md). |
 | Default | [`DEFAULT_SETTINGS`](../src/render/settings.ts#L86) | `PRESETS.high` | Stored settings in `gg.renderSettings` override it on load. |
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
-| Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L89) | 0.0024 | `fogDensity` multiplies it. |
-| Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L91) | 2 px | Lower = more triangles. |
+| Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L92) | 0.0024 | `fogDensity` multiplies it. |
+| Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L94) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L644), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L646), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L648) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
 | River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L47) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
-| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L747), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L743), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L745), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L641), [`GRASS_RADIUS`](../src/render/vegetation.ts#L642) | 40, 18, 160, 26, 34 | World units. |
+| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L752), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L748), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L750), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L641), [`GRASS_RADIUS`](../src/render/vegetation.ts#L642) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
 
@@ -149,7 +150,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Wave spectrum | [`makeSpectrum`](../src/render/oceanWaves.ts#L24), [`WAVE_COUNT`](../src/render/oceanWaves.ts#L4) | 12 waves, wavelengths 15..0.7 |
 | Water colours | [`DEFAULT_LOOK`](../src/render/look.ts#L25) / [`seaWaterPalette`](../src/render/look.ts#L158) (`ocean.ts` `uShallowCol`/`uDeepCol`/`uSubsurfaceCol` + adaptive `uAbsorb`) | `#14ada8`: shallow `(0.08, 0.68, 0.66)` → deep `(0.032, 0.21, 0.36)` sRGB |
 | What reflects | [`DEFAULT_REFLECTION_CULL`](../src/render/ocean.ts#L67) | small props, grass, walkers, VFX, river mist and bank rocks excluded |
-| Water height | [`WATER_Y`](../src/render/worldView.ts#L86) | `WATER_LEVEL + 0.2` |
+| Water height | [`WATER_Y`](../src/render/worldView.ts#L89) | `WATER_LEVEL + 0.2` |
 | Freshwater colours | [`DEFAULT_LOOK`](../src/render/look.ts#L25) / [`riverWaterPalette`](../src/render/look.ts#L189) (`freshwater.ts` `uShallowCol`/`uMidCol`/`uDeepCol`) | `#0d8070`: `(0.24, 0.74, 0.62)` → `(0.05, 0.5, 0.44)` → `(0.02, 0.29, 0.28)` sRGB, by depth 0.04..0.4 and 0.35..1.3 |
 | Freshwater clarity | `uAbsorb` in `createFreshwater`, scaled by `lerp(1.8, 0.6, waterClarity)` | `(2.6, 0.85, 0.7)` per unit of depth |
 | Freshwater foam | `uFoamAmt` (the `foam` setting, 0..2); fall-face share of lip/plunge churn `face × 0.75` in the `cov` term | 1; churn kept at 25% on fall faces |
@@ -166,7 +167,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Sun strength / colour | [`SUN_INTENSITY`](../src/render/envLight.ts#L42), [`SUN_LOW`](../src/render/envLight.ts#L39), [`SUN_MID`](../src/render/envLight.ts#L40), [`SUN_HIGH`](../src/render/envLight.ts#L41) | 3.2; `#ff9a52` → `#ffd3a0` → `#fff1de` |
 | Exposure, saturation | settings `exposure`, `saturation` | 1.1, 1.1 |
 | Sky colours | [`SKY_GAIN`](../src/render/envSky.ts#L29), `HORIZON_*`, `ZENITH_*` in envSky.ts | 0.22 |
-| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L98) | 0.75 |
+| IBL strength | `scene.environmentIntensity` in [`createWorldView`](../src/render/worldView.ts#L101) | 0.75 |
 | Shadow cascades | [`cascadeSizeFor`](../src/render/envLight.ts#L85), `makeCsm` | 3 cascades, 512/1024/2048 px |
 | Shadow cache margin | [`CASCADE_MARGIN`](../src/render/envLight.ts#L54) | 0.15 | Extra cascade half-width. Wider = camera can move further before a forced re-render, but fewer texels per world unit. |
 | Shadow cache sun threshold | [`SHADOW_SUN_EPS`](../src/render/envLight.ts#L56) | 0.002 rad | Sun turn that marks cascades stale. Raise it if a slowly moving sun re-renders too often. |
@@ -210,8 +211,8 @@ None of the bindings are exported constants; they are literals in the files belo
 | `Q` / `F` / `E` / `R` / `X` | Recall / Expand / Defend / Attack / Cancel | `onKey` in [`createCommandBar`](../src/ui/commandBar.ts#L75) |
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
-| `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L223) |
-| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L124) |
+| `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L231) |
+| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L135) |
 
 Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` default 90 ms.
 
@@ -222,6 +223,6 @@ Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` defa
 | `gg.renderSettings` | settings panel ([`SETTINGS_STORAGE_KEY`](../src/ui/settingsPanelLogic.ts#L8)) | Full `RenderSettings` JSON | Delete the key, or `ui-preview.html?fresh=1`. |
 | `gg.lookSettings` | dev Look panel ([`LOOK_STORAGE_KEY`](../src/ui/lookPanelLogic.ts#L5)) | Dev-only `LookSettings` JSON (`#83`, ignored in production unless `?look`) | Click **Reset** in Look, delete the key, or `ui-preview.html?fresh=1`. |
 | `gg.debugPanel` | debug panel ([`STORAGE_KEY`](../src/ui/debugPanel.ts#L43) in debugPanel.ts) | `{ "open": bool, "speed": number }` | Delete the key. `ui-preview.html?open=1` writes `{open: true, speed: 1}`. |
-| `gg.settingsPanelOpen` | settings panel ([`OPEN_KEY`](../src/ui/settingsPanel.ts#L55) in settingsPanel.ts) | `'1'` or `'0'` | Delete the key. |
+| `gg.settingsPanelOpen` | settings panel ([`OPEN_KEY`](../src/ui/settingsPanel.ts#L61) in settingsPanel.ts) | `'1'` or `'0'` | Delete the key. |
 
 In the browser console: `localStorage.removeItem('gg.renderSettings')`.

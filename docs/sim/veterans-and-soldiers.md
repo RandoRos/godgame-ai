@@ -10,17 +10,16 @@ Houses carry a sim-private `age` field ([`HouseState`](../../src/sim/people.ts#L
 - New houses start at 0; houses without the field (hand-built in tests) are initialised to 0.
 - Each tick in `stepPeople`, `age` grows by 1 while the land supports at least the house's current level. It pauses (but is
   kept) while the land supports less.
-- A captured house restarts at 0.
 - When a hub absorbs a neighbour ([house consolidation](house-consolidation.md)) it keeps the larger of the two ages.
 
 ## Veteran bonus
 
-[`houseStrengthBonus`](../../src/sim/people.ts#L54)`(house) = min(houseMaxBonus[level], floor(age / houseVeteranTicks))`
+[`houseStrengthBonus`](../../src/sim/people.ts#L52)`(house) = min(houseMaxBonus[level], floor(age / houseVeteranTicks))`
 
 | Field | Value |
 |---|---|
-| [`houseVeteranTicks`](../../src/sim/pacing.ts#L126) | 1200 ticks (2 min) per +1 |
-| [`houseMaxBonus`](../../src/sim/pacing.ts#L128) | `[0, 1, 2, 3, 4, 5]`: tent +1, hut +2, cottage +3, manor +4, castle +5 |
+| [`houseVeteranTicks`](../../src/sim/pacing.ts#L144) | 1200 ticks (2 min) per +1 |
+| [`houseMaxBonus`](../../src/sim/pacing.ts#L146) | `[0, 1, 2, 3, 4, 5]`: tent +1, hut +2, cottage +3, manor +4, castle +5 |
 | [`maxStrength`](../../src/sim/pacing.ts#L21) | 8 (exported as [`MAX_STRENGTH`](../../src/sim/people.ts#L21)) |
 
 The bonus is combat-only (fixed in #80, [#58](https://github.com/RandoRos/godgame-ai/issues/58)). A walker carries it in a
@@ -35,9 +34,9 @@ dominance ignore it, and releasing walkers conserves people.
 
 Walker rules:
 
-- [`walkerVeteranBonus`](../../src/sim/people.ts#L136)`(w)` reads the bonus (0 when none);
-  [`walkerCombatStrength`](../../src/sim/people.ts#L141)`(w)` = `strength + veteran`. Walker duels and raids use the combat
-  strength; capture checks (`captureMinStrength`) sum it too.
+- [`walkerVeteranBonus`](../../src/sim/people.ts#L134)`(w)` reads the bonus (0 when none);
+  [`walkerCombatStrength`](../../src/sim/people.ts#L139)`(w)` = `strength + veteran`. Walker duels and raids use the combat
+  strength; siege checks (`burnMinStrength`) sum it too.
 - `setVeteran` caps the bonus so `strength + veteran ≤ maxStrength` (8).
 - A lost exchange (`takeHit`) removes 1 bonus first; people fall only when the bonus is gone.
 - On a merge the survivor keeps the larger of the two bonuses; they don't add up.
@@ -47,27 +46,28 @@ Walker rules:
 ## Castle soldiers
 
 A walker is a **soldier** when a level-5 house released it (any `release` call) or a destroyed level-5 house evicted it.
-The flag is sim-private walker state, read with [`isSoldier`](../../src/sim/people.ts#L131). When two walkers merge and the
+The flag is sim-private walker state, read with [`isSoldier`](../../src/sim/people.ts#L129). When two walkers merge and the
 absorbed one is a soldier, the survivor becomes a soldier too.
 
 The flag has no combat effect: soldiers fight with their strength like any walker. It only changes how they look and what
 the tooltip says.
 
-- Render: variant 2 of [`makeWalkerGeometry`](../../src/render/models.ts#L510) (steel kettle helmet, breastplate over the
+- Render: variant 2 of [`makeWalkerGeometry`](../../src/render/models.ts#L511) (steel kettle helmet, breastplate over the
   tribe surcoat, buckler with a tribe-coloured centre, spear). `createEntityLayer` routes `w.soldier` walkers to it; other
   walkers use variant 0 or 1 by id parity. Chore villagers never use it.
 - Tooltip: "Soldier" or "Soldier (Raider)" ([inspect tooltip](../ui/inspect-tooltip.md)).
 
 ## Inspecting it
 
-[`houseUpgradeInfo`](../../src/sim/people.ts#L421) returns `veteranBonus`, `maxVeteranBonus` and `nextVeteranTicks`
+[`houseUpgradeInfo`](../../src/sim/people.ts#L419) returns `veteranBonus`, `maxVeteranBonus` and `nextVeteranTicks`
 (ticks until the next +1, or `null` at the cap). The tooltip shows "Training +b/max Str · +1 in m:ss" or
 "Veteran +b Str (Max)".
 
-## Capture still needs a siege
+## Burning still needs a siege
 
-[`captureMinStrength`](../../src/sim/pacing.ts#L86) went from 6 to 9 with the new cap, so it stays above `maxStrength` (8) and a
-single walker can never take a house's last defender ([combat](combat-stances-banners.md#raids-stephouseraids-every-raidperiodticks--10)).
+The siege threshold went from 6 to 9 with the new cap (then `captureMinStrength`, now
+[`burnMinStrength`](../../src/sim/pacing.ts#L87) since houses burn instead of changing owner, #77), so it stays above
+`maxStrength` (8) and a single walker can never take a house's last defender ([combat](combat-stances-banners.md#raids-stephouseraids-every-raidperiodticks--10)).
 
 Tests: `tests/pacing.test.ts` "houses train stronger settlers the longer they stand, up to tier & maxStrength caps (#40)" and
 "castles spawn walkers marked as soldiers, while lower-tier houses spawn regular settlers (#41)"; `tests/veteran.test.ts`

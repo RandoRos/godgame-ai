@@ -38,6 +38,31 @@ export interface House {
   level: number;
 }
 
+/** Fire stages (#77): 1 ignition, 2 fully engulfed, 3 smoldering ruin. */
+export type FireStage = 1 | 2 | 3;
+
+/**
+ * A fire on one tile (#77). A house that falls to a siege leaves `world.houses` at once and becomes a fire:
+ * it burns through ignition and engulfed, then leaves a smoldering ruin that blocks building on its tile until
+ * it clears. With fire spread on (PACING.fireSpread), fires can also catch on forest tiles (`level` 0).
+ */
+export interface Fire {
+  /** The burnt house's id; a forest fire gets a fresh id. */
+  id: number;
+  /** Owner of the burnt house; for a forest fire, the owner of the fire it spread from. */
+  tribe: TribeId;
+  /** Tile centre in world coords, like houses. */
+  x: number;
+  z: number;
+  /** Level of the burnt house (1..HOUSE_LEVELS), or 0 for a forest fire. */
+  level: number;
+  stage: FireStage;
+  /** Ticks left in the current stage. */
+  ticksLeft: number;
+  /** Length of the current stage in ticks. */
+  stageTicks: number;
+}
+
 export type PowerId = 'earthquake' | 'swamp' | 'flood';
 
 /** Tribe-wide behaviour directive (Populous-style). */
@@ -145,7 +170,14 @@ export type SimEvent =
   | { kind: 'houseDowngraded'; tick: number; id: number; tribe: TribeId; x: number; z: number; from: number; to: number }
   | { kind: 'houseDestroyed'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
   | { kind: 'houseDamaged'; tick: number; id: number; tribe: TribeId; x: number; z: number; remainingPop: number }
-  | { kind: 'houseCaptured'; tick: number; id: number; fromTribe: TribeId; toTribe: TribeId; x: number; z: number; level: number }
+  /** A house fell and caught fire (`byTribe` null when fire spread to it). Its people died or fled as a walker. */
+  | { kind: 'houseIgnited'; tick: number; id: number; tribe: TribeId; byTribe: TribeId | null; x: number; z: number; level: number; died: number; fled: number }
+  /** A house fire moved to `stage` (2 engulfed, 3 ruin). */
+  | { kind: 'houseBurning'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number; stage: FireStage }
+  /** A house fire burned out into a smoldering ruin (same tick as `houseBurning` stage 3). */
+  | { kind: 'houseBurnedDown'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
+  /** A ruin cleared; its tile is free to build on again. */
+  | { kind: 'ruinCleared'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
   | { kind: 'walkerSpawned'; tick: number; id: number; tribe: TribeId; x: number; z: number; strength: number; reason: 'release' | 'evict' }
   | { kind: 'walkerMerged'; tick: number; survivorId: number; absorbedId: number; tribe: TribeId; x: number; z: number; strength: number }
   | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' | 'combat' | 'quake' }
@@ -191,6 +223,11 @@ export interface WorldState {
   /** FIFO queue drained at the start of each tick. */
   actions: PlayerAction[];
   swamps: Swamp[];
+  /**
+   * Burning houses and smoldering ruins (#77), in ignition order. Optional for hand-built worlds; treat undefined
+   * as none. createWorld sets it to [].
+   */
+  fires?: Fire[];
   /** FIFO event log emitted by the sim and drained by external consumers (render, audio, UI). */
   events: SimEvent[];
   /** Tribe behaviour directives: settle (expand), gather (rally & merge), attack (raid rival). */

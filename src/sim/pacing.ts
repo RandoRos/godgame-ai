@@ -80,15 +80,33 @@ export const PACING = {
   /** Garrison power bonus per house level above tent (0.5 = castle defends at 3x its people). */
   raidLevelDefence: 0.5,
   /**
-   * A house's last defender only falls, and the house is captured, while enemy walkers with at least this
-   * total strength (people) stand orthogonally next to it. Smaller raids leave it holding with one person.
+   * A house's last defender only falls, and the house burns (#77), while enemy walkers with at least this total
+   * combat strength (people + veteran bonus) stand orthogonally next to it. Smaller raids leave it holding with one
+   * person. Settlers without orders also need to stand in the house tribe's heartland (`invadesTerritory`).
    */
-  captureMinStrength: 9,
+  burnMinStrength: 9,
+
+  // ------------------------------------------------------------------- fire
   /**
-   * A house that changed owner can't change owner again for this many ticks (1200 = 2 min at 1x). Raids still
-   * damage it down to its last defender. Stops border houses being captured back and forth.
+   * Fire timeline (#77), ticks per stage, indexed by stage: 1 ignition (8 s), 2 fully engulfed (20 s),
+   * 3 smoldering ruin (2 min). The ruin blocks building on its tile until it clears.
    */
-  recaptureCooldownTicks: 1200,
+  fireStageTicks: [0, 80, 200, 1200] as const,
+  /**
+   * Share of a burning house's people who flee as one walker when it ignites (rounded down); the rest die.
+   * A siege burn usually finds one person left, who dies at the default 0.5.
+   */
+  fireFleeShare: 0.5,
+  /** Fire spread on/off. Off by default; burning houses and forest fires then never spread (#77). */
+  fireSpread: false,
+  /** With fireSpread on: per tick, chance that a burning fire ignites each house within fireSpreadRadius. */
+  fireSpreadHouseChance: 0.003,
+  /** With fireSpread on: per tick, chance that a burning fire ignites each wooded tile within fireSpreadRadius. */
+  fireSpreadForestChance: 0.004,
+  /** Chebyshev radius of fire spread (2 reaches the nearest possible neighbour house, see minHouseSpacing). */
+  fireSpreadRadius: 2,
+  /** With fireSpread on: fire can't cross sea, rivers or lakes (it needs a path over land inside the radius). */
+  fireWaterBreak: true,
 
   // ----------------------------------------------------------------- houses
   /** Houses must be at least this Chebyshev distance apart (2 = no two houses on touching tiles). */
@@ -230,7 +248,7 @@ export const PACING = {
   aiBigYardAfterTick: 8 * 600,
   /**
    * Grace period in ticks (8 min at 1x): the rival launches no attack wave before this tick unless the
-   * player provoked it first (an attack order, capturing a rival house, or a power cast within
+   * player provoked it first (an attack order, burning a rival house under an Attack order, or a power cast within
    * aiProvokeRadius of a rival house; Flood always provokes).
    */
   aiAttackGraceTicks: 8 * 600,

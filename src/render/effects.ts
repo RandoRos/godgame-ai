@@ -35,6 +35,7 @@ const C_SMOKE = new THREE.Color('#5a544c');
 const C_WATER = new THREE.Color('#7ee8ff');
 const C_SWAMP = new THREE.Color('#6de042');
 const C_DUST = new THREE.Color('#c49862');
+const C_EMBER = new THREE.Color('#ff8a2a');
 
 /**
  * Lightweight pooled VFX layer (2 draw calls total: 1 particle InstancedMesh + 1 ring InstancedMesh).
@@ -148,11 +149,10 @@ export function createEffectsLayer(scene: THREE.Scene): EffectsLayer {
           spawnRing(e.x, y, e.z, 0.25, 0.85, 0.45, C_RED);
           break;
         }
-        case 'houseCaptured': {
+        case 'houseIgnited': {
           const y = ground(e.x, e.z);
-          const c = e.toTribe === 0 ? C_BLUE : C_RED;
-          spawnBurst(e.x, y + 0.5, e.z, 18, 2.2, 3.0, 0.85, 1.15, 4.0, C_GOLD);
-          spawnRing(e.x, y, e.z, 0.3, 1.5, 0.75, c);
+          spawnBurst(e.x, y + 0.5, e.z, 16, 1.8, 2.6, 0.8, 1.1, 2.5, C_EMBER);
+          spawnRing(e.x, y, e.z, 0.3, 1.4, 0.7, e.tribe === 0 ? C_BLUE : C_RED);
           break;
         }
         case 'houseDestroyed': {

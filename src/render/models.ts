@@ -6,6 +6,7 @@ import {
 import type { MatId } from './propsKit';
 import { createPropsLayer } from './props';
 import { ChunkedInstances } from './instanceChunks';
+import { makeCharredMaterial } from './fireLook';
 
 export { MAT, Kit, TRIBE_COLORS } from './propsKit';
 export type { AnimUniforms } from './propsKit';
@@ -700,6 +701,8 @@ export interface EntityWorld {
   houses: readonly { id: number; tribe: 0 | 1; x: number; z: number; level: number }[];
   walkers: readonly { id: number; tribe: 0 | 1; x: number; z: number; strength: number; soldier?: boolean }[];
   swamps?: readonly { x: number; z: number }[];
+  /** Burning houses and ruins (#77): stage 1 draws the intact house, 2 the burning shell, 3 the charred ruin. */
+  fires?: readonly { id: number; tribe: 0 | 1; x: number; z: number; level: number; stage: number }[];
   ecology?: { readonly size: number; readonly bridges?: Uint8Array; readonly waterSurface?: Float32Array };
 }
 
@@ -724,6 +727,8 @@ export interface EntityLayer {
   setProps(on: boolean): void;
   /** Bumped when shadow-casting instances (houses, static props) change. */
   readonly version: number;
+  /** Per tier (index level - 1): top height and footprint half-extent of the tribe-0 house model, world units. */
+  readonly tierBounds: readonly { topY: number; radius: number }[];
   stats(): Record<string, [number, number, number]>;
   dispose(): void;
 }
@@ -763,6 +768,31 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       chunk: 32,
     })),
   );
+  // Fire stages (#77): burning shells (stage 2) and charred ruins (stage 3) reuse each tier's geometry with the
+  // charred materials. The cut-out heights come from the group's userData.topY (see fireLook.ts). Ruins cast no
+  // shadow: the shadow pass would not see their cut-outs.
+  const burnMats = [makeCharredMaterial(2), makeCharredMaterial(3)] as const;
+  const fireLayers = ([0, 1] as const).map((stage) => ([0, 1] as const).map((tribe) =>
+    houseGeos[tribe].map((g, i) => {
+      if (!g.boundingBox) g.computeBoundingBox();
+      const l = new ChunkedInstances(scene, {
+        name: `houses-${stage === 0 ? 'burning' : 'ruin'}-${i + 1}-${tribe ? 'red' : 'blue'}`,
+        geometry: g,
+        lodGeometry: houseLodGeos[tribe][i],
+        lodDistance: HOUSE_LOD_DISTANCE,
+        material: burnMats[stage],
+        chunk: 32,
+        castShadow: stage === 0,
+      });
+      l.group.userData.topY = g.boundingBox!.max.y;
+      return l;
+    })));
+  const allFireLayers = fireLayers.flat(2);
+  const tierBounds = houseGeos[0].map((g) => {
+    if (!g.boundingBox) g.computeBoundingBox();
+    const b = g.boundingBox!;
+    return { topY: b.max.y, radius: Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z) };
+  });
   const WV = 3; // walker variants: 0..1 settlers, 2 castle soldier
   const walkerGeos = Array.from({ length: WV }, (_, v) => [makeWalkerGeometry(v), makeWalkerGeometry(v, true)]);
   // Walkers don't cast shadows: they are tiny, move every frame (which would force a shadow-map
@@ -773,7 +803,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     material: walkerMat, chunk: 16, castShadow: false, dynamic: true, color: false, extras: { aWalk: 4 },
   }));
   const props = createPropsLayer(scene, houseMat, houseMat);
-  const allHouseLayers = [...houseLayers[0], ...houseLayers[1]];
+  const allHouseLayers = [...houseLayers[0], ...houseLayers[1], ...allFireLayers];
   const allLayers = [...allHouseLayers, ...walkerLayers];
 
   const m4 = new THREE.Matrix4();
@@ -811,6 +841,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
       const h = world.houses[i];
       k = Math.imul(k ^ (h.id * 31 + Math.round(h.x * 64) * 73856093 + Math.round(h.z * 64) * 19349663 + Math.round(h.level) * 83492791 + h.tribe * 7), 16777619);
     }
+    for (const f of world.fires ?? []) k = Math.imul(k ^ (f.id * 131 + f.stage * 7919 + Math.round(f.x * 64) * 73856093 + Math.round(f.z * 64) * 19349663), 16777619);
     return k >>> 0;
   }
 
@@ -856,6 +887,17 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
         s.set(1, 1, 1);
         m4.compose(p, q, s);
         houseLayers[tribe][li].push(m4.elements, TRIBE_COLORS[h.tribe]);
+      }
+      for (const f of world.fires ?? []) {
+        if (f.level < 1) continue; // forest fires have no building
+        const li = Math.min(4, Math.max(0, Math.round(f.level) - 1));
+        const tribe = f.tribe === 1 ? 1 : 0;
+        p.set(f.x, houseBaseY(f.x, f.z, ground), f.z);
+        q.setFromAxisAngle(up, houseYaw(f.id));
+        s.set(1, 1, 1);
+        m4.compose(p, q, s);
+        const layer = f.stage <= 1 ? houseLayers[tribe][li] : fireLayers[f.stage === 2 ? 0 : 1][tribe][li];
+        layer.push(m4.elements, TRIBE_COLORS[tribe]);
       }
       for (const l of allHouseLayers) l.end();
       version++;
@@ -947,6 +989,7 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   function stats(): Record<string, [number, number, number]> {
     const out: Record<string, [number, number, number]> = {};
     houseLayers.forEach((ls, t) => ls.forEach((l, i) => (out[`house${i + 1}-${t}`] = l.stats())));
+    fireLayers.forEach((st, k) => st.forEach((ls, t) => ls.forEach((l, i) => (out[`house${k ? 'Ruin' : 'Burning'}${i + 1}-${t}`] = l.stats()))));
     walkerLayers.forEach((l, v) => (out[`walker${v}`] = l.stats()));
     return out;
   }
@@ -957,11 +1000,13 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
     for (const g of [...houseGeos[0], ...houseGeos[1], ...houseLodGeos[0], ...houseLodGeos[1], ...walkerGeos.flat()]) g.dispose();
     houseMat.dispose();
     walkerMat.dispose();
+    for (const m of burnMats) m.dispose();
   }
 
   return {
     update, updateView, setForceLod, stats, dispose,
     setProps: (on) => props.setEnabled(on),
     get version() { return version; },
+    tierBounds,
   };
 }

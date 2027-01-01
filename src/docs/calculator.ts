@@ -49,7 +49,12 @@ function rows(fertility: number, timber: number, housed: number): { group: strin
       { what: 'Muster a fighter (per house)', ticks: P.musterPeriodTicks },
       { what: 'Recall window', ticks: P.recallDurationTicks },
       { what: 'Village alarm after the last enemy hit', ticks: P.alarmTicks },
-      { what: 'Recapture cooldown after a capture', ticks: P.recaptureCooldownTicks },
+    ] },
+    { group: 'Fire', items: [
+      { what: 'Ignition (house still standing, flames on the roof)', ticks: P.fireStageTicks[1] },
+      { what: 'Fully engulfed', ticks: P.fireStageTicks[2] },
+      { what: 'Smoldering ruin (blocks building on its tile)', ticks: P.fireStageTicks[3] },
+      { what: 'From the fall to a buildable tile', ticks: P.fireStageTicks[1] + P.fireStageTicks[2] + P.fireStageTicks[3] },
     ] },
     { group: 'Rival AI', items: [
       { what: 'AI decision step', ticks: P.aiPeriod },

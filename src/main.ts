@@ -8,7 +8,7 @@ import {
   createPowerBar, createDebugPanel, advanceClock,
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel, isLookEnabled,
   createCommandBar, createGameOverOverlay, createAlertFeed,
-  createLoadingScreen, nextPaint, createInspectTooltip,
+  createLoadingScreen, nextPaint, createInspectTooltip, createAudio, createFireAudio,
   type PowerSource, type PickResult,
 } from './ui';
 
@@ -136,6 +136,10 @@ async function boot(): Promise<void> {
   let paused = false;
   let fps = 60;
   const clock = { acc: 0 };
+  // Sound (#71, #77): one AudioContext, unlocked on the first click or key press; the fire crackle follows the fires.
+  const audio = createAudio();
+  disposers.push(() => audio.dispose());
+  const fireAudio = createFireAudio(audio, import.meta.env.BASE_URL);
   const settings = createSettingsPanel(container, {
     initial: DEFAULT_SETTINGS,
     presets: PRESETS,
@@ -145,6 +149,7 @@ async function boot(): Promise<void> {
       : undefined,
     getFps: () => fps,
     getBackend: () => view.backend(),
+    audio: { onChange: (s) => audio.setSettings(s) },
   });
   disposers.push(() => settings.dispose());
   const debug = createDebugPanel(container, {
@@ -216,6 +221,7 @@ async function boot(): Promise<void> {
     });
     camCtl.update(dt / 1000);
     view.update(world, events);
+    fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
     const editCheck = tMode !== null && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, tMode) : null;

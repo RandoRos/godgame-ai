@@ -40,7 +40,7 @@ describe('combatPower & high ground', () => {
   });
 });
 
-describe('walker combat & house capture', () => {
+describe('walker combat & house burning', () => {
   it('adjacent enemy walkers fight, emit combatHit and walkerDied(combat), and end with a winner', () => {
     const w = mkWorld(flat(16));
     w.stances = ['attack', 'attack'];
@@ -58,22 +58,22 @@ describe('walker combat & house capture', () => {
     expect(evs.some((e) => e.kind === 'gameOver' && e.winner === w.winner)).toBe(true);
   });
 
-  it('attacking walkers march toward an enemy house, damage it, and capture it', () => {
+  it('attacking walkers march toward an enemy house, damage it, and burn it', () => {
     const w = mkWorld(flat(24));
     w.stances = ['attack', 'settle'];
     w.houses.push({ id: 1, tribe: 1, x: 14.5, z: 12.5, level: 1 }); // enemy tent
     addWalker(w, 0, 9, 12, 5);
     addWalker(w, 0, 9, 13, 5);
     const rng = mulberry32(7);
-    let captured = false;
-    for (let i = 0; i < 600 && !captured; i++) {
+    let burnt = false;
+    for (let i = 0; i < 600 && !burnt; i++) {
       tickWorld(w, rng);
       for (const e of drainEvents(w)) {
-        if (e.kind === 'houseCaptured' && e.id === 1 && e.fromTribe === 1 && e.toTribe === 0) captured = true;
+        if (e.kind === 'houseIgnited' && e.id === 1 && e.tribe === 1 && e.byTribe === 0) burnt = true;
       }
     }
-    expect(captured).toBe(true);
-    expect(w.houses[0]!.tribe).toBe(0);
+    expect(burnt).toBe(true);
+    expect(w.houses.length).toBe(0); // burnt down, not taken over (#77)
     expect(w.winner).toBe(0);
   });
 });

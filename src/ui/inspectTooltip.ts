@@ -39,6 +39,7 @@ const CSS = `
 .gg-insp-fill{height:100%;border-radius:inherit;background:linear-gradient(90deg,#c99a45,#ffe38f);transition:width .15s linear}
 .gg-insp-fill.pop{background:linear-gradient(90deg,#2d7fd4,#6ec8ff)}
 .gg-insp-fill.pop.t1{background:linear-gradient(90deg,#c4352b,#ff7466)}
+.gg-insp-fill.fire{background:linear-gradient(90deg,#7a1a0c,#ff8a2a)}
 .gg-insp-upg{margin-top:calc(6 * var(--u));font-size:calc(11.5 * var(--u));font-weight:600;color:#ffe6a1}
 .gg-insp-upg.down{color:#ff8a7a}
 .gg-insp-upg.max{color:#8be8b0}
@@ -52,6 +53,16 @@ function renderInspectHtml(data: Exclude<TileInspect, null>): string {
     return `<div class="gg-insp-hd"><span class="gg-insp-title">Wooden Bridge</span><span class="gg-insp-lvl">${dir}</span></div><div class="gg-insp-req">Built by settlers · Walkers can cross</div>`;
   }
   const tribeName = data.tribe === 0 ? 'Your' : 'Rival';
+  if (data.kind === 'fire') {
+    const pct = Math.round(data.progress * 100);
+    const owner = data.fire.level > 0 ? `${tribeName} ` : '';
+    return [
+      `<div class="gg-insp-hd"><span class="gg-insp-title"><span class="gg-insp-dot t${data.tribe}"></span>${owner}${data.name}</span><span class="gg-insp-lvl">${data.stageName} ${data.stage}/3</span></div>`,
+      `<div class="gg-insp-upg down">${data.timeLabel}</div>`,
+      `<div class="gg-insp-bar"><div class="gg-insp-fill fire" style="width:${pct}%"></div></div>`,
+      data.stage === 3 && data.fire.level > 0 ? '<div class="gg-insp-req">Nothing can be built here until it clears</div>' : '',
+    ].join('');
+  }
   if (data.kind === 'walker') {
     const role = data.soldier ? (data.raider ? 'Soldier (Raider)' : 'Soldier') : data.raider ? 'Raider' : 'Follower';
     return `<div class="gg-insp-hd"><span class="gg-insp-title"><span class="gg-insp-dot t${data.tribe}"></span>${tribeName} ${role}</span><span class="gg-insp-lvl">${walkerStrengthLabel(data)}</span></div>`;

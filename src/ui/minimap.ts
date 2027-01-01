@@ -1,5 +1,5 @@
 import type { WorldState } from '../sim/types';
-import { mapToWorld, mapTransform, terrainPixels, worldToMap, type MapTransform } from './minimapLogic';
+import { fireMarker, mapToWorld, mapTransform, terrainPixels, worldToMap, type MapTransform } from './minimapLogic';
 import { acquireTheme, createPanel, injectCss, releaseTheme } from './theme';
 
 /** What the minimap needs from the camera. `createCameraController` satisfies this. */
@@ -98,7 +98,7 @@ export function createMinimap(container: HTMLElement, opts: MinimapOptions = {})
     tctx.putImageData(img, 0, 0);
   }
 
-  function draw(world: WorldState, cam: MinimapCamera | null | undefined): void {
+  function draw(world: WorldState, cam: MinimapCamera | null | undefined, nowMs = performance.now()): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const css = wrap.clientWidth || 200;
     const px = Math.round(css * dpr);
@@ -156,6 +156,18 @@ export function createMinimap(container: HTMLElement, opts: MinimapOptions = {})
       ctx.beginPath();
       ctx.arc(p.x, p.y, (1.6 + h.level * 0.45) * dpr, 0, Math.PI * 2);
       ctx.fillStyle = TRIBE_FILL[h.tribe];
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Fires (#77): burning houses flash, ruins are charcoal dots.
+    for (const f of world.fires ?? []) {
+      const mk = fireMarker(f.stage, f.level, nowMs);
+      if (!mk) continue;
+      const p = worldToMap(f.x + 0.5, f.z + 0.5, t); // same offset as the house dots it replaces
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, mk.radius * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = mk.fill;
       ctx.fill();
       ctx.stroke();
     }
@@ -261,7 +273,7 @@ export function createMinimap(container: HTMLElement, opts: MinimapOptions = {})
       if (!dirty && dragging === null && nowMs - last < interval) return;
       last = nowMs;
       dirty = false;
-      draw(world, camera);
+      draw(world, camera, nowMs);
     },
     invalidate() {
       dirty = true;

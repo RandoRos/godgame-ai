@@ -66,7 +66,7 @@ grace periods as well as the attack grace.
 
 ## Repair jobs
 
-A terrain power leaves a [`RepairJob`](../../src/sim/types.ts#L178) in `world.repairs` (#98) for each tribe whose land it hit:
+A terrain power leaves a [`RepairJob`](../../src/sim/types.ts#L210) in `world.repairs` (#98) for each tribe whose land it hit:
 the tiles that were flat before and are not after, with the height they were flat at, the tribe's old house plots marked
 `plot` and listed first. A tribe's land is hit when one of its houses lies within
 [`REPAIR_LAND_RADIUS`](../../src/sim/repair.ts#L9) (2) of a damaged tile, so a player Earthquake on the rival town and the
@@ -117,7 +117,7 @@ player's territory, so no rival edit may touch them.
 - [`riskyEdit`](../../src/sim/ai.ts#L395) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
   It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L119) and refuses the edit when a moved vertex is a corner of any
   house tile (either tribe), or when the edit reshapes a river or its banks while one of the rival's own houses lies
-  within [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L228) (4, Chebyshev).
+  within [`PACING.aiRiverGuardRadius`](../../src/sim/pacing.ts#L246) (4, Chebyshev).
 - [`wouldFloodTiles`](../../src/sim/hydrology.ts#L513) is true (fixed in [#86](https://github.com/RandoRos/godgame-ai/issues/86)).
   Before queueing a selected edit, the AI runs a trial `routeWater` pass on a scratch copy of `terrain.heights`
   (capped at `AI_MAX_HYDRO_TRIALS` = 3 trials per step) and rejects any edit that would route freshwater (`flow > 0`)
@@ -130,9 +130,9 @@ The rival launches no wave before `aiAttackGraceTicks` (8 min) unless the player
 recorded with `noteProvocation` and ends the grace period for good:
 
 - the player's stance changes to `attack` (in `applyAction`, `setStance`);
-- the player captures a rival house under an Attack order (`stepHouseRaids`);
+- the player burns a rival house under an Attack order (`stepHouseRaids`, #77);
 - the player's walkers fight or raid inside the rival's heartland: a rival house within `territoryRadius` (4) of the
-  spot and no player house within 4 ([`invadesTerritory`](../../src/sim/people.ts#L182); settlers and Defend squads
+  spot and no player house within 4 ([`invadesTerritory`](../../src/sim/people.ts#L180); settlers and Defend squads
   included). Defending at home, contested borders and neutral land don't count;
 - a player power succeeds and `powerProvokes` is true: Flood always, Earthquake or Swamp aimed within
   `aiProvokeRadius` (6 tiles, Chebyshev) of a rival house.
@@ -167,7 +167,7 @@ dominance, which lengthens the next wave and shortens the cooldown) and late-gam
 | Repair speed | `aiRepairEditsPerStep`, `aiRepairJobTicks`; `AI_REPAIR_MAX_TRIES`, `AI_REPAIR_RETRY_TICKS` in ai.ts. |
 | AI tempo | `PACING.aiPeriod`, `aiEditsPerStep`. Keep `aiPowerGraceTicks` and `aiPowerPeriodTicks` multiples of `aiPeriod` (see [pacing](pacing.md#rival-ai)). |
 | When it gets aggressive | `aiAttackGraceTicks`, `aiProvokeRadius`, `aiAttackStrengthRatio`, `aiAttackMinWalkers`. |
-| How hard a wave hits | `musterShare[1]`, `aiWaveMaxRaiders`, `aiWaveMaxTicks`, `aiMaxDominance`, `aiRetreatWalkers`; capture rules `raidMinGarrison`, `raidLevelDefence`, `captureMinStrength`. |
+| How hard a wave hits | `musterShare[1]`, `aiWaveMaxRaiders`, `aiWaveMaxTicks`, `aiMaxDominance`, `aiRetreatWalkers`; burn rules `raidMinGarrison`, `raidLevelDefence`, `burnMinStrength` (a fallen house burns, it is never captured). |
 | Rest between waves | `aiWaveCooldownTicks` (divided by dominance). |
 | Power use | `aiPowerGraceTicks`, `aiEarthquakeGraceTicks`, `aiEarthquakeCooldownTicks`, `aiPowerPeriodTicks`, `aiPowerChance`, `aiManaSpareFactor`, `AI_POWERS`. |
 | Bigger AI towns earlier | `aiBigYardAfterTick`. |
@@ -177,6 +177,6 @@ Tests: `tests/ai.test.ts`, `tests/aiPacing.test.ts` (grace, provocation, waves, 
 (the AI never moves a corner of player territory, #57), `tests/repair.test.ts` (repair jobs and repair speed, #98).
 
 Balance runs: `tests/balance.test.ts` plays a passive player on 6 seeds (`BALANCE_SEEDS` in `tests/helpers/balanceRun.ts`)
-for 30 game minutes each, or 60 with `BALANCE_LONG=1`, and checks for capture ping-pong, trapped walkers and unprovoked
-early waves, plus determinism. `BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts` prints the passive-player
+for 30 game minutes each, or 60 with `BALANCE_LONG=1`, and checks that no house changes tribe, fires stay few, no
+walker is trapped and no wave starts unprovoked early, plus determinism. `BALANCE_REPORT=60 pnpm vitest run tests/balanceReport.test.ts` prints the passive-player
 table (the number is game minutes).

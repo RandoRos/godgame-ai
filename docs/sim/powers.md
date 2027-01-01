@@ -16,7 +16,7 @@
 Earthquake tuning lives in [`PACING`](pacing.md#powers): `quakeEpicentreJitter`, `quakeCoreVertices` and `quakeCoreSteps` for the shaking and
 `quakeWalkerHitChance`, `quakeWalkerLoss`, `quakeHouseLossShare`, `quakeHouseLevelDrop`, `quakeMaxKillShare` for the casualties.
 
-`PowerId` is `'earthquake' | 'swamp' | 'flood'` ([`PowerId`](../../src/sim/types.ts#L41)).
+`PowerId` is `'earthquake' | 'swamp' | 'flood'` ([`PowerId`](../../src/sim/types.ts#L66)).
 
 ## Functions
 

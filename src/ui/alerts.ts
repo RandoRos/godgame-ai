@@ -24,6 +24,8 @@ interface ActiveToast {
 const MAX_TOASTS = 3;
 const LIFETIME_MS = 5200;
 const DAMAGE_THROTTLE_MS = 8000;
+/** Fire alerts (#77) are throttled like the damage alert, separately for each message. */
+const FIRE_THROTTLE_MS = 8000;
 
 const CSS = `
 .gg-alerts{position:absolute;top:calc(16 * var(--u));left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:calc(6 * var(--u));z-index:12;pointer-events:none}
@@ -62,6 +64,8 @@ export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions):
 
   const active: ActiveToast[] = [];
   let lastDamageAt = -Infinity;
+  let lastBurningAt = -Infinity;
+  let lastBurnedAt = -Infinity;
   let lastAttackBannerAt = -Infinity;
 
   function add(text: string, tone: Tone, x: number | null, z: number | null, nowMs: number): void {
@@ -109,9 +113,16 @@ export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions):
             lastDamageAt = nowMs;
             add('Your house is under attack!', 'warn', e.x, e.z, nowMs);
           }
-        } else if (e.kind === 'houseCaptured') {
-          if (e.toTribe === 1) add('Rival captured one of your houses!', 'danger', e.x, e.z, nowMs);
-          else add('You captured a rival house!', 'good', e.x, e.z, nowMs);
+        } else if (e.kind === 'houseIgnited' && e.tribe === 0) {
+          if (nowMs - lastBurningAt >= FIRE_THROTTLE_MS) {
+            lastBurningAt = nowMs;
+            add('Your house is burning!', 'danger', e.x, e.z, nowMs);
+          }
+        } else if (e.kind === 'houseBurnedDown' && e.tribe === 1) {
+          if (nowMs - lastBurnedAt >= FIRE_THROTTLE_MS) {
+            lastBurnedAt = nowMs;
+            add('Rival house burned down', 'good', e.x, e.z, nowMs);
+          }
         }
       }
     },
