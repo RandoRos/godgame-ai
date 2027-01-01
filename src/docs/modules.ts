@@ -41,6 +41,7 @@ const INFO: Record<string, [string, string?]> = {
   'src/render/freshwaterFixture.ts': ['Hand-built 64×64 river test map for the preview and tests.', 'docs/render/rivers.md'],
   'src/render/riverProps.ts': ['Springhead shrines, bridges, watermills, reeds, lilies, bank rocks as per-kind InstancedMeshes.', 'docs/render/rivers.md'],
   'src/render/envSky.ts': ['SkyMesh sky dome and PMREM image-based lighting.', 'docs/render/sky-light-shadows.md'],
+  'src/render/envRebake.ts': ['Pure PMREM re-bake throttle: sun moves and debounced Look sky changes.', 'docs/render/sky-light-shadows.md'],
   'src/render/envLight.ts': ['Sun, hemisphere light, 3-cascade CSM shadows with a shadow-map cache.', 'docs/render/sky-light-shadows.md'],
   'src/render/shadowCache.ts': ['Pure cascade refresh policy: planCascadeUpdates, sunTurned.', 'docs/render/sky-light-shadows.md'],
   'src/render/envClouds.ts': ['Cloud layer and the shared cloud density function.', 'docs/render/sky-light-shadows.md'],

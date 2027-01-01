@@ -1,5 +1,5 @@
 /**
- * Dev-only art-direction Look settings (#83), kept strictly separate from player `RenderSettings`
+ * Dev-only art-direction Look settings (#83: colours; #84: sun, ambient, sky, fog), kept strictly separate from player `RenderSettings`
  * so art-tuning colours never leak into player quality presets or player settings storage.
  *
  * Pure TypeScript (no three.js or DOM imports) so UI logic and Vitest tests can import it directly.

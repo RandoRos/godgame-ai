@@ -18,11 +18,31 @@ Open/closed state persists in `localStorage['gg.settingsPanelOpen']` (`'1'` / `'
 - An FPS readout with a sparkline (polled 4× per second while open) and a backend badge (`webgpu` / `webgl2`).
 - A copy button that copies the settings as JSON.
 - An **Audio** group when `opts.audio` is passed (see [Audio](#audio)).
-- **Dev-only Look section (`#83`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L54)
-  when `import.meta.env.DEV` is true or `?look` is in the URL). Exposes `<input type="color">` pickers from
-  [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L14) (shadow/highlight tint, god-ray colour, sea and river water colours),
-  **Copy values** / **Paste values** JSON buttons, and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L25), stored
-  separately in `localStorage['gg.lookSettings']` so presets and player settings stay untouched.
+- **Dev-only Look section (`#83`, `#84`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L99)
+  when `import.meta.env.DEV` is true or `?look` is in the URL). Shows the [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L39) under the
+  [`LOOK_GROUPS`](../../src/ui/lookPanelLogic.ts#L11) sub-headings as `<input type="color">` pickers (`kind: 'color'`) or range sliders
+  (`kind: 'range'`, min/max/step from [`LOOK_RANGES`](../../src/render/look.ts#L58)), plus
+  **Copy values** / **Paste values** JSON buttons and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L99), stored
+  separately in `localStorage['gg.lookSettings']` so presets and player settings stay untouched. Double-click a row to reset it.
+  Each slider `input` event commits at once (the controller emits only changed keys and debounces storage by 200 ms).
+  Stored or pasted numbers are clamped to their range; wrong-typed values are dropped, and looks stored before #84 load
+  with the new keys at their defaults. Sun direction and exposure stay player settings (`sunAzimuth`, `sunElevation`,
+  `exposure`); the Look section holds art values only.
+
+  | Group | Key | Kind | Range (step) | Default | Drives |
+  |---|---|---|---|---|---|
+  | Grade | `shadowTintColor`, `highlightTintColor`, `godRayColor` | colour | | `#dce7ff`, `#fff1d9`, `#ffdb9e` | post grade and god rays |
+  | Water | `seaWaterColor`, `riverWaterColor` | colour | | `#14ada8`, `#0d8070` | ocean, freshwater |
+  | Sun | `sunIntensity` | range | 0.5–8 (0.05) | 3.5 | peak sun intensity |
+  | Sun | `sunColorLow`, `sunColorMid`, `sunColorHigh` | colour | | `#ff9a52`, `#ffd3a0`, `#fff1d6` | sun colour ramp by elevation |
+  | Sun | `shadowSoftness` | range | 0–6 (0.1) | 2.0 | PCF radius on High (×0.75 Medium, ×0.5 Low) |
+  | Ambient | `hemiSkyColor`, `hemiGroundColor` | colour | | `#88b2e0`, `#6b5a3a` | hemisphere light |
+  | Ambient | `hemiBase`, `hemiRange` | range | 0–0.6 (0.01) | 0.12, 0.13 | hemisphere intensity = base + range × elevation |
+  | Sky | `skyGain` | range | 0.05–0.6 (0.01) | 0.22 | sky brightness and IBL |
+  | Sky | `skyHorizonDay`, `skyHorizonDusk`, `skyZenithDay`, `skyZenithDusk` | colour | | `#9ec4e6`, `#c98862`, `#1d5ca8`, `#203864` | horizon/zenith: sky base, fog, water, clouds, IBL |
+  | Fog | `fogTint` | colour | | `#ffffff` | hue tint on the horizon-coloured fog |
+
+  Sky keys re-bake the environment map with a debounce ([sky-light-shadows.md](../render/sky-light-shadows.md#re-bake-throttle)).
 
 ## Audio
 
@@ -44,14 +64,14 @@ Values are validated and clamped with [`sanitizeValue`](../../src/ui/settingsPan
 
 ## API
 
-[`createSettingsPanel`](../../src/ui/settingsPanel.ts#L231)`(container, opts)`. Options ([`SettingsPanelOptions`](../../src/ui/settingsPanel.ts#L26)): `initial`, `presets`,
+[`createSettingsPanel`](../../src/ui/settingsPanel.ts#L233)`(container, opts)`. Options ([`SettingsPanelOptions`](../../src/ui/settingsPanel.ts#L26)): `initial`, `presets`,
 `onChange`, `look`, `audio`, `getFps`, `getBackend`, `defaults`, `open`. Returns `set(patch)`, `get()`, `setOpen`, `toggle`, `isOpen`, `element`, `dispose`.
 
 ## What to change
 
 - Slider ranges, steps, labels, hints, grouping: [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38).
-- Dev Look colour pickers: [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L14) and [`LookSettings`](../../src/render/look.ts#L9).
+- Dev Look colour pickers: [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L39) and [`LookSettings`](../../src/render/look.ts#L9).
 - Preset values: [render settings](../render/settings.md).
-- Storage keys: [`SETTINGS_STORAGE_KEY`](../../src/ui/settingsPanelLogic.ts#L8), [`LOOK_STORAGE_KEY`](../../src/ui/lookPanelLogic.ts#L5).
+- Storage keys: [`SETTINGS_STORAGE_KEY`](../../src/ui/settingsPanelLogic.ts#L8), [`LOOK_STORAGE_KEY`](../../src/ui/lookPanelLogic.ts#L8).
 
 Tests: `tests/settingsPanelLogic.test.ts`, `tests/lookPanelLogic.test.ts`.
