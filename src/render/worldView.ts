@@ -20,6 +20,7 @@ import { createVegetationLayer } from './vegetation';
 import { createContactShadowMaterial } from './contactShadows';
 import { createEffectsLayer } from './effects';
 import { createFireLayer, type FireSoundSource } from './fireFx';
+import { createTsunamiLayer } from './tsunamiFx';
 import { createRiverLayer } from './rivers';
 import { detectGpuCapabilities } from './backend';
 import { DEFAULT_SETTINGS, PRESETS } from './settings';
@@ -38,9 +39,10 @@ export interface WorldView {
   terrainMesh: THREE.Mesh;
   /**
    * Sync render state with `world`. Pass the drained `events` from the sim tick to avoid
-   * per-frame hashing of terrain, houses and swamps (omitting `events` falls back to diffing).
+   * per-frame hashing of terrain, houses and swamps (omitting `events` falls back to diffing). `tickAlpha` (0..1) is
+   * the fraction of the next sim tick already elapsed, for effects that interpolate between ticks (Tsunami).
    */
-  update(world: WorldState, events?: readonly SimEvent[]): void;
+  update(world: WorldState, events?: readonly SimEvent[], tickAlpha?: number): void;
   render(): void;
   resize(): void;
   dispose(): void;
@@ -340,6 +342,8 @@ export function createWorldView(container: HTMLElement): WorldView {
   const effects = createEffectsLayer(scene);
   // Burning houses, ruins and forest fires (#77): flames, smoke, embers and scorch, rebuilt from world.fires each frame.
   const fireFx = createFireLayer(scene);
+  // Tsunami waves (#44): swell, land sheet, drain and spray from world.tsunamis, lit like the sea.
+  const tsunamiFx = createTsunamiLayer(scene, waterUniforms);
 
   function updateBanners(world: WorldState): void {
     for (const tribe of [0, 1] as const) {
@@ -428,6 +432,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   let post: PostPipeline | null = null;
   const settings: RenderSettings = { ...DEFAULT_SETTINGS };
   const look: LookSettings = { ...DEFAULT_LOOK };
+  tsunamiFx.applySettings(settings);
   /** The post pipeline is only needed for screen-space effects or the grade; otherwise render direct. */
   const needsPost = (): boolean =>
     settings.ao || settings.contactShadows || settings.bloom || (settings.clouds && settings.cloudShadows)
@@ -463,7 +468,7 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   let initialized = false;
 
-  function update(world: WorldState, events?: readonly SimEvent[]): void {
+  function update(world: WorldState, events?: readonly SimEvent[], tickAlpha = 0): void {
     const now = performance.now() / 1000;
     const dt = lastUpdate < 0 ? 0 : Math.min(0.1, now - lastUpdate);
     lastUpdate = now;
@@ -476,6 +481,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       }
       updateEntities(world, dt);
       fireFx.update(world.fires, dt, (x, z) => groundY(world.terrain, x, z), camera, entities.tierBounds);
+      tsunamiFx.update(world.tsunamis, world.tick, tickAlpha, world.terrain, (x, z) => groundY(world.terrain, x, z), camera, terrainChanged);
       updateSwamps(world);
       updateBanners(world);
       const bk = world.banners.map((b) => (b ? `${b.x},${b.z}` : '-')).join('|');
@@ -549,6 +555,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     }
     effects.update(dt);
     fireFx.update(world.fires, dt, (x, z) => groundY(world.terrain, x, z), camera, entities.tierBounds);
+    tsunamiFx.update(world.tsunamis, world.tick, tickAlpha, world.terrain, (x, z) => groundY(world.terrain, x, z), camera, terrainChanged);
     for (let t = 0; t < 2; t++) {
       if (bannerBounce[t]! > 0) {
         bannerBounce[t] = Math.max(0, bannerBounce[t]! - dt * 3.5);
@@ -665,6 +672,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     if (changed('environmentIntensity')) scene.environmentIntensity = s.environmentIntensity;
     if (changed('sunAzimuth') || changed('sunElevation')) setSunAngles(s.sunAzimuth, Math.min(1.5, Math.max(0.05, s.sunElevation)));
     if (OCEAN_KEYS.some(changed)) applyOceanSettings(s);
+    if (changed('foam') || changed('ao') || changed('bloom')) tsunamiFx.applySettings(s);
     if (changed('terrainPhotoTextures')) applyPhotoTextures();
   }
 
@@ -692,7 +700,10 @@ export function createWorldView(container: HTMLElement): WorldView {
       else postDirty = true;
     }
     if (postDirty) post?.applyLook(look);
-    if (seaDirty) ocean.applyLook(look);
+    if (seaDirty) {
+      ocean.applyLook(look);
+      tsunamiFx.applyLook(look);
+    }
     if (riverDirty) rivers.applyLook(look);
     if (sunDirty) rig.setLook(look);
     if (skyDirty) env.setLook(look);
@@ -774,6 +785,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       shadowMapSize: sun.shadow.mapSize.x,
       shadows: rig.shadowStats(),
       riverRebuilds: rivers.version,
+      tsunami: tsunamiFx.stats(),
       terrainPhoto: photoLayers ? { loaded: photoLayers.loaded, active: photoLayers.active, loadMs: Math.round(photoLayers.loadMs) } : { loaded: NO_PHOTO, active: NO_PHOTO, loadMs: -1 },
     };
   }
@@ -801,6 +813,7 @@ export function createWorldView(container: HTMLElement): WorldView {
     for (const m of bannerRingMats) m.dispose();
     effects.dispose();
     fireFx.dispose();
+    tsunamiFx.dispose();
     rivers.dispose();
     // [render-builder wiring]
     entities.dispose();

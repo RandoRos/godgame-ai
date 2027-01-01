@@ -228,7 +228,7 @@ async function boot(): Promise<void> {
       housesByLevel, mana: [world.mana[0], world.mana[1]],
     });
     camCtl.update(dt / 1000);
-    view.update(world, events);
+    view.update(world, events, clock.acc / TICK_MS); // sub-tick fraction for interpolating effects (Tsunami, #44)
     fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;

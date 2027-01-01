@@ -181,13 +181,6 @@ export function createEffectsLayer(scene: THREE.Scene): EffectsLayer {
           }
           break;
         }
-        case 'tsunamiHit': {
-          // Placeholder landfall splash (#44) until the wave visual lands: a water ring and spray at the target.
-          const y = Math.max(ground(e.x, e.z), 0.25);
-          spawnRing(e.x, y, e.z, 0.6, 5.0, 0.9, C_WATER);
-          spawnBurst(e.x, y + 0.3, e.z, 24, 3.0, 3.2, 0.8, 1.4, 5.0, C_WATER);
-          break;
-        }
       }
     }
   }
