@@ -207,7 +207,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `W A S D` / arrows | Pan camera | [`KEYS`](../src/ui/camera.ts#L55) in camera.ts |
 | Middle/right drag, wheel | Rotate, zoom | camera.ts |
 | Left click/drag | Nothing with no tool (inspect cursor); with Raise/Lower armed, sculpt (Shift/Ctrl inverts); cast a selected power; place an armed order | [`decideInputMode`](../src/ui/inputLogic.ts#L26) |
-| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L178) |
+| Quick right-click | Disarm order, else deselect tool | `onEnd` in [`attachInput`](../src/ui/brush.ts#L239) |
 | `1` / `2` | Toggle Raise / Lower tool | `main.ts` power bar config |
 | `3` / `4` / `5` | Swamp / Earthquake / Flood | `main.ts` power bar config |
 | `Esc` | Deselect power and terrain tool; disarm order | [`matchHotkey`](../src/ui/inputLogic.ts#L76), commandBar.ts |
@@ -217,7 +217,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L233) |
 | `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L181) |
 
-Drag repeat: [`createInputController`](../src/ui/brush.ts#L91) `intervalMs` default 90 ms.
+Raise/lower hold: [`createInputController`](../src/ui/brush.ts#L115) steps at once, waits [`HOLD_DELAY_MS`](../src/ui/brush.ts#L59) (330 ms), then repeats every [`HOLD_REPEAT_MS`](../src/ui/brush.ts#L61) (200 ms) ([#116](https://github.com/RandoRos/godgame-ai/issues/116)).
 
 ## localStorage keys
 

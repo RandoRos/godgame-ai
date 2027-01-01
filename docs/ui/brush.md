@@ -2,18 +2,23 @@
 
 ## Pointer input: `brush.ts`
 
-[`attachInput`](../../src/ui/brush.ts#L178)`(dom, picker, powers, emit, opts)` wires pointer events on the canvas to `PlayerAction`s for tribe 0.
-The logic is in the DOM-free state machine [`createInputController`](../../src/ui/brush.ts#L91):
+[`attachInput`](../../src/ui/brush.ts#L239)`(dom, picker, powers, emit, opts)` wires pointer events on the canvas to `PlayerAction`s for tribe 0.
+The logic is in the DOM-free state machine [`createInputController`](../../src/ui/brush.ts#L115):
 
 - **Left press** decides a mode with [`decideInputMode`](../../src/ui/inputLogic.ts#L26) ([input logic](input-logic.md)). With no tool
   selected (the neutral [inspect cursor](inspect-tooltip.md)) it does nothing.
 - **RTS order** (Expand/Defend/Attack armed): one click emits `placeBanner` + `setStance`, then `onOrderIssued` disarms targeting.
 - **Power** selected: one click emits a `power` action if `affordable(id)` is true.
-- **Raise/lower**: emits immediately, then repeats while held. Every emit first asks `canEdit(x, z, op)` with the armed `'raise'` or
-  `'lower'`; a blocked tile (the edit would move a corner inside enemy territory, or too little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing
-  ([sculpt cost](../sim/sculpt-cost-and-territory.md)). A timer runs every `max(16, intervalMs / 2)` ms and a throttle
-  allows one action per `intervalMs` (default **90 ms**). Each repeat re-picks under the last pointer position, so a moving
-  camera or a still pointer always targets the current tile.
+- **Raise/lower** ([#116](https://github.com/RandoRos/godgame-ai/issues/116)): pointerdown edits the tile under the cursor at once.
+  Holding on that tile waits [`HOLD_DELAY_MS`](../../src/ui/brush.ts#L59) (**330 ms**), then repeats every
+  [`HOLD_REPEAT_MS`](../../src/ui/brush.ts#L61) (**200 ms**), so a normal click is exactly one step. A pointer move onto a
+  different tile edits that tile at once and restarts the hold delay; moves within the same tile edit nothing. A move only counts
+  as a new tile once the pointer is [`DRAG_DEADZONE_PX`](../../src/ui/brush.ts#L67) (3 px) from where the current tile was last
+  targeted, so jitter on the edge of a just-raised tile can't double-step. Repeat ticks re-pick under the last pointer position
+  (a panning camera keeps working), but a re-pick that lands on a neighbour keeps the current cadence instead of firing an extra
+  step. Every emit first asks `canEdit(x, z, op)`; a blocked tile (the edit would move a corner inside enemy territory, or too
+  little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing and uses up no timing
+  ([sculpt cost](../sim/sculpt-cost-and-territory.md)).
 - A second `pointerdown` cancels the previous gesture first; `pointerup`, `pointercancel`, `lostpointercapture`,
   a window `pointerup` fallback and window `blur` all end it.
 - **Right button**: `attachInput` records where it went down. On release, if the pointer moved less than 5 px, it calls
@@ -24,9 +29,9 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
 
 [`PowerSource`](../../src/ui/brush.ts#L35) is the slice of the power bar and command bar the input needs (`selected`, `affordable`,
 `terrainMode`, `canEdit`, `orderTarget`, `onOrderIssued`, `onRightCancel`); `main.ts` builds it. A missing `terrainMode` now
-means no tool (it used to mean `'raise'`). [`attachBrush`](../../src/ui/brush.ts#L244) is a deprecated wrapper.
+means no tool (it used to mean `'raise'`). [`attachBrush`](../../src/ui/brush.ts#L305) is a deprecated wrapper.
 
-To change the drag repeat rate, pass `intervalMs` in the `attachInput` options in `main.ts`.
+To change the hold timing, edit `HOLD_DELAY_MS` and `HOLD_REPEAT_MS`, or pass `holdDelayMs` and `intervalMs` in the `attachInput` options in `main.ts`.
 
 ## Cursor feedback: `brushFeedback.ts`
 
