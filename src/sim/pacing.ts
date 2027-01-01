@@ -13,6 +13,23 @@ export const PACING = {
   marchMoveTicks: 10,
   /** Per-tick chance that a walker standing on a free building site settles there (0.05 = ~2 s wait). */
   settleChance: 0.05,
+  /**
+   * settleChance multiplier by the level a building site's land supports (index = level, #114). A site whose land
+   * only holds a tent (fewer than hutFree3x3 free flat tiles in its 3x3) is founded at 0.002 x settleChance, and a
+   * walker does not wait there: it rolls each tick while standing on it and otherwise walks on. So settlers fill land
+   * with room to grow first, and rough land still fills slowly when nobody flattens it.
+   */
+  settleSiteChance: [0, 0.002, 1, 1, 1, 1] as const,
+  /**
+   * A tribe with fewer houses than this is less choosy: settleSiteChance rises linearly toward 1 as its house count
+   * falls to 0, so a young village settles rough land almost as readily as roomy land (#114).
+   */
+  settleChoosyHouses: 8,
+  /**
+   * Settle-stance chooseStep score for stepping onto a building site, by the level its land supports (index = level,
+   * #114): walkers head for land with room to grow. A tile with no free building site gets no flat-land score.
+   */
+  settleSiteScore: [0, 0.3, 1.5, 3, 3.5, 4] as const,
   /** Per-tick chance that two same-tribe walkers on one tile merge while settling/attacking. */
   mergeChance: 0.2,
   /** Higher merge chance while in 'gather' stance so rallying builds strong fighters. */

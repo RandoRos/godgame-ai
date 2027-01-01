@@ -8,7 +8,7 @@ and [water barriers and bridges](bridges-and-pathfinding.md).
 
 ## House tiers
 
-[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L281)). Names come from
+[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L298)). Names come from
 [`HOUSE_LEVEL_NAMES`](../../src/ui/debugPanelLogic.ts#L12) in the UI.
 
 | Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L356)) | Capacity | Build time from previous | Growth per person |
@@ -27,7 +27,7 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 
 | Symbol | Signature / value | Notes |
 |---|---|---|
-| [`stepPeople`](../../src/sim/people.ts#L1247) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
+| [`stepPeople`](../../src/sim/people.ts#L1284) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
 | [`houseLevelFor`](../../src/sim/people.ts#L356) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
 | [`housePopulation`](../../src/sim/people.ts#L59) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
 | [`houseCapacity`](../../src/sim/people.ts#L80) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
@@ -39,7 +39,7 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 | [`houseStrengthBonus`](../../src/sim/people.ts#L52) | `(house) => number` | [Veteran](veterans-and-soldiers.md) strength bonus. |
 | [`isRaider`](../../src/sim/people.ts#L124), [`isSoldier`](../../src/sim/people.ts#L129), [`isPioneer`](../../src/sim/people.ts#L162) | `(walker) => boolean` | Sim-private walker flags: drafted into a partial wave, released by a castle, sent to an Expand banner. |
 | [`removeInvalidHouses`](../../src/sim/people.ts#L284) | `(world) => number[]` | Destroys houses on tiles that are no longer flat or that carry river or lake water; returns their ids. |
-| [`combatPower`](../../src/sim/people.ts#L805) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
+| [`combatPower`](../../src/sim/people.ts#L838) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
 | [`swampAt`](../../src/sim/people.ts#L257) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
 | [`MAX_STRENGTH`](../../src/sim/people.ts#L21) | 8 | `PACING.maxStrength`. |
 | [`damageHouse`](../../src/sim/people.ts#L67) | `(house, lost, levels) => number` | Disaster damage (#99): up to `lost` people die (at least one stays) and the house drops `levels` levels (not below tent; build progress and decay reset). Returns the people killed; the caller emits events. Used by [`applyDisasterCasualties`](powers.md#earthquake-casualties). |
@@ -74,17 +74,26 @@ cooldown went away with capture in #77: a house that falls burns down, see
    - Raider and pioneer flags clear when the tribe left `attack`, or left `settle`/removed its banner.
    - Stance `settle`, its goal is not a fight (an adjacent enemy walker, a reachable enemy within `settleAggroRadius`, or a
      village alarm; see [settlers fight without orders](combat-stances-banners.md#settlers-fight-without-orders)), not recalling, not an Expand pioneer more than
-     `expandSettleRadius` from the banner, and the tile is a valid site: with chance `settleChance` founds a tent with
-     `min(strength, 3)` people (`houseBuilt`); leftover strength keeps walking. Otherwise it waits on the site.
-     A valid site (`canSettle`) is flat, has no swamp, is not a river tile, is not directly in front of a bridge end, is outside
-     every claimed yard, and has no house within Chebyshev distance 1.
+     `expandSettleRadius` from the banner, and the tile is a valid site: with chance `settleChance × siteChance` founds a tent
+     with `min(strength, 3)` people (`houseBuilt`); leftover strength keeps walking. `siteChance` is
+     `settleSiteChance[L]` for the level `L` the site's land supports (`levelFor`): 1 for hut land or better, 0.002 for land
+     that only holds a tent. While the tribe has fewer than `settleChoosyHouses` (8) houses, `siteChance` rises linearly
+     toward 1 (`base + (1 − base) × (1 − houses / settleChoosyHouses)`), so a young village settles rough land at once
+     ([#114](https://github.com/RandoRos/godgame-ai/issues/114)). Expand pioneers within `expandSettleRadius` of their
+     banner always use 1: the player asked for a village there. When the roll fails the walker waits on the site if
+     `siteChance` is 1, and otherwise moves on as below, so an established tribe fills land with room to grow first and
+     takes cramped sites only slowly. A valid site (`canSettle`) is flat, has no swamp, is not a river tile, is not directly
+     in front of a bridge end, is outside every claimed yard, and has no house within Chebyshev distance 1.
    - Otherwise it acts when `(tick + id) % movePeriod === 0`. The period is `walkerMoveTicks` for a plain settler and
      `marchMoveTicks` for everyone else (orders, auto-engage, recall, expand), ×0.75 on road tiles, minimum 4.
      First it may spend the turn [building a bridge](bridges-and-pathfinding.md#construction-trybuildbridge). Else it steps to
      one of four orthogonal neighbours, chosen by `chooseStep`: never sea, a house, a [blocked water](bridges-and-pathfinding.md#which-water-blocks)
      tile, or the walker's own swamp; enemy swamps are not avoided. Each candidate gets `rng() × noise` (1.5 when settling with
-     pull < 2, 0.45 otherwise) plus, when settling, +2 for a flat tile, +1 for a building site, +0.4 per flat neighbour, and
-     `moisture × 0.45`; under `attack`, +0.25 for higher ground; +0.35 for a road tile; then either the pull toward the
+     pull < 2, 0.45 otherwise) plus, when settling, `settleSiteScore[L]` for a building site (`canSettle`) whose land supports
+     level `L` (0.3 tent, 1.5 hut, 3 cottage, 3.5 manor, 4 castle: walkers head for room to grow), +0.4 per neighbour that is a free
+     site (`siteFree`: flat, outside claimed yards, no house within Chebyshev 1), and `moisture × 0.45`. Flat land with no free
+     site left scores like any other ground, so settlers drift off full plateaus and villages toward free land instead of pacing
+     on them ([#114](https://github.com/RandoRos/godgame-ai/issues/114)); under `attack`, +0.25 for higher ground; +0.35 for a road tile; then either the pull toward the
      [stance goal](orders.md) or, without a goal, +0.45 for a bridge tile. The step is recorded as foot traffic ([ecology](ecology.md)).
 2. **Merge.** Same-tribe walkers on one tile combine with chance `mergeChance` (`gatherMergeChance` under `gather`)
    if the sum stays ≤ 8 (`walkerMerged`). A survivor that absorbs a soldier becomes a soldier.
@@ -124,8 +133,8 @@ cooldown went away with capture in #77: a house that falls burns down, see
 |---|---|
 | Tier land rules | `hutFree3x3`, `cottageFree3x3`, `manorFree5x5`, `castleFree5x5` in `PACING`. |
 | Build or growth speed | `upgradeTicks`, `growthTicks`; capacities in `capacity`. |
-| How fast walkers settle | `settleChance`, `walkerMoveTicks`. |
-| Walker step preferences | Score weights inside `chooseStep` (not exported; constants are inline). |
+| How fast walkers settle | `settleChance`, `settleSiteChance`, `settleChoosyHouses`, `walkerMoveTicks`. |
+| Walker step preferences | `settleSiteScore`; the other score weights are inline in `chooseStep` (not exported). |
 | House spacing / yards | `minHouseSpacing`, `yardFromLevel`, `HOUSE_YARD_RADIUS`. |
 | Veteran strength | `houseVeteranTicks`, `houseMaxBonus`, `maxStrength`. |
 | Consolidation | `houseMergePeriodTicks`, `houseMergeBuildBonus`; hub levels 3..4 are literals in `stepHouseConsolidation`. |

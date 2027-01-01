@@ -42,7 +42,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
 2. If both tribes have at least one house or walker, set `world.bothTribesActive = true`. The flag lives on `WorldState`,
    so a cloned or serialized world keeps it. A world without the field (hand-built in tests) is treated as not yet active.
 3. [`applyQueuedActions`](../../src/sim/actions.ts#L209): drain `world.actions` FIFO ([actions](actions.md)).
-4. [`stepPeople`](../../src/sim/people.ts#L1247): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
+4. [`stepPeople`](../../src/sim/people.ts#L1284): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
    raids, house consolidation, house growth and releases ([people and houses](people-and-houses.md)).
    Then [`stepFires`](../../src/sim/fire.ts#L34): fire stages, ruins clearing and optional spread
    ([burning houses](combat-stances-banners.md#burning-houses-77)).

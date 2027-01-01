@@ -201,8 +201,10 @@ describe('ecoVersion bumps only on visible changes', () => {
     // starting fights or raids in peacetime (#56: walkers wander and settle differently near the border), and the
     // veteran bonus becoming combat-only (#58: fewer people, so fewer and smaller walkers wear roads), and stranded
     // walkers wading out of lakes and deep rivers (#59), and the rival AI no longer reshaping rivers next to its own
-    // houses (#61: different terrain edits, so different hydrology, forest and roads).
-    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('4a591366');
+    // houses (#61: different terrain edits, so different hydrology, forest and roads), and settlers no longer
+    // drawn to flat land without a free building site (#114: they leave full villages, so roads and clearings move),
+    // and settlers preferring building sites with room to grow and founding cramped ones reluctantly (#114 retune).
+    expect(fnv(fnv(2166136261, eco.forest), eco.roads).toString(16)).toBe('49e86f8a');
   }, 60000);
 
   it('vegetation forest and road thresholds align with sim ecoVersion bands (#13)', () => {
