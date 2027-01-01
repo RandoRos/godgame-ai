@@ -55,13 +55,28 @@ export interface RepeatTimers {
 
 export type PointerLike = ScreenPos & ButtonState & { pointerId: number };
 
+/** Delay after the first raise/lower step on a tile before auto-repeat starts (#116). */
+export const HOLD_DELAY_MS = 330;
+/** Time between repeated raise/lower steps once auto-repeat has started (#116). */
+export const HOLD_REPEAT_MS = 200;
+/**
+ * A pointer move only counts as entering a new tile once the pointer is at least this many px from
+ * where the current tile was last targeted. Raising a tile moves its surface under a still cursor, so
+ * 1-2 px of hand jitter on a tile edge would otherwise flip the pick back and forth and double-step.
+ */
+export const DRAG_DEADZONE_PX = 3;
+/** How often the hold timer checks whether a repeat is due. Not the repeat rate. */
+const HOLD_POLL_MS = 20;
+
 export interface InputControllerDeps {
   pick(pos: ScreenPos): PickResult | null;
   emit(action: PlayerAction): void;
   powers?: PowerSource | null;
   onHover?: (pick: PickResult | null, screen?: ScreenPos | null) => void;
-  /** Milliseconds between repeated raise/lower while held. Default 90. */
+  /** Milliseconds between repeated raise/lower once auto-repeat has started. Default HOLD_REPEAT_MS. */
   intervalMs?: number;
+  /** Milliseconds a raise/lower must be held on one tile before auto-repeat starts. Default HOLD_DELAY_MS. */
+  holdDelayMs?: number;
   now?: () => number;
   timers?: RepeatTimers;
 }
@@ -83,38 +98,80 @@ const defaultTimers: RepeatTimers = {
   clear: (h) => clearInterval(h as ReturnType<typeof setInterval>),
 };
 
+const sameTile = (a: Tile | null, b: Tile): boolean => a !== null && a.x === b.x && a.z === b.z;
+
 /**
- * DOM-free pointer state machine. Raise/lower repeat while held, re-picking under the last
- * pointer position each time so a moving camera or a still pointer always targets the current tile.
- * Powers fire once per click.
+ * DOM-free pointer state machine. Powers and orders fire once per click.
+ *
+ * Raise/lower (#116): pointerdown edits the tile under the cursor at once. Holding on that tile waits
+ * `holdDelayMs`, then repeats every `intervalMs`. A pointer move onto a different tile (beyond the
+ * DRAG_DEADZONE_PX dead-zone) edits that tile at once and restarts the hold delay; moves within the
+ * same tile edit nothing. Only `move()` can start a new tile. Repeat ticks re-pick under the last
+ * pointer position (so a camera panning under a held pointer keeps working), but a re-pick that lands
+ * on a neighbour, e.g. because the raised surface shifted under the cursor, keeps the current cadence.
+ * An edit refused by `canEdit` (territory, mana) uses up no timing: the same step is retried on the
+ * next poll and fires as soon as it is allowed.
  */
 export function createInputController(deps: InputControllerDeps): InputController {
-  const intervalMs = deps.intervalMs ?? 90;
+  const repeatMs = deps.intervalMs ?? HOLD_REPEAT_MS;
+  const holdDelayMs = deps.holdDelayMs ?? HOLD_DELAY_MS;
   const now = deps.now ?? (() => performance.now());
   const timers = deps.timers ?? defaultTimers;
-  const throttle = createThrottle(intervalMs);
 
   let active: { pointerId: number; mode: InputMode } | null = null;
   let pos: ScreenPos | null = null;
   let timer: unknown = null;
+  /** Tile last targeted by an edit attempt in this gesture, and the pointer position at that moment. */
+  let holdTile: Tile | null = null;
+  let anchor: ScreenPos | null = null;
+  /** Time the next step on the held tile is due, and whether the tile has had its first step yet. */
+  let dueAt = 0;
+  let stepped = false;
 
   const pickAt = (p: ScreenPos): PickResult | null => {
     const r = deps.pick(p);
     deps.onHover?.(r, p);
     return r;
   };
-  const apply = (): void => {
-    if (!active || !pos) return;
-    const r = pickAt(pos);
-    if (!r || !throttle.tryFire(now())) return;
-    if ((active.mode.kind === 'raise' || active.mode.kind === 'lower') && deps.powers?.canEdit && !deps.powers.canEdit(r.tile.x, r.tile.z, active.mode.kind)) {
-      return;
+  /** Emits the edit on r's tile unless canEdit refuses it. Returns whether it fired. */
+  const tryEdit = (r: PickResult): boolean => {
+    if (!active) return false;
+    const op = active.mode.kind;
+    if ((op === 'raise' || op === 'lower') && deps.powers?.canEdit && !deps.powers.canEdit(r.tile.x, r.tile.z, op)) {
+      return false;
     }
     deps.emit(actionFor(active.mode, r));
+    return true;
+  };
+  /** Advance the schedule after an attempt at time t. Refused attempts leave it due now. */
+  const schedule = (fired: boolean, t: number): void => {
+    if (!fired) { dueAt = t; return; }
+    if (!stepped) { stepped = true; dueAt = t + holdDelayMs; return; }
+    dueAt += repeatMs;
+    if (dueAt <= t) dueAt = t + repeatMs; // stalled timer: don't burst to catch up
+  };
+  /** Start holding on a newly entered tile: edit it now and restart the hold delay. */
+  const enterTile = (r: PickResult, p: ScreenPos): void => {
+    holdTile = r.tile;
+    anchor = p;
+    stepped = false;
+    schedule(tryEdit(r), now());
+  };
+  const tick = (): void => {
+    if (!active || !pos) return;
+    const t = now();
+    if (t < dueAt) return;
+    const r = pickAt(pos);
+    if (!r) return;
+    holdTile = r.tile; // a neighbour re-pick is not a new tile: no reset, no extra step
+    anchor = pos;
+    schedule(tryEdit(r), t);
   };
   const cancel = (): void => {
     active = null;
-    throttle.reset();
+    holdTile = null;
+    anchor = null;
+    stepped = false;
     if (timer !== null) { timers.clear(timer); timer = null; }
   };
 
@@ -140,14 +197,18 @@ export function createInputController(deps: InputControllerDeps): InputControlle
         return false;
       }
       active = { pointerId: e.pointerId, mode };
-      apply();
-      timer = timers.set(apply, Math.max(16, intervalMs / 2));
+      const r = pickAt(pos);
+      if (r) enterTile(r, pos);
+      else dueAt = now(); // nothing under the pointer yet: first step fires on the first tick with a hit
+      timer = timers.set(tick, HOLD_POLL_MS);
       return true;
     },
     move(e) {
       pos = { clientX: e.clientX, clientY: e.clientY };
-      if (active) apply();
-      else pickAt(pos);
+      const r = pickAt(pos);
+      if (!active || !r || sameTile(holdTile, r.tile)) return;
+      if (anchor && Math.hypot(pos.clientX - anchor.clientX, pos.clientY - anchor.clientY) < DRAG_DEADZONE_PX) return;
+      enterTile(r, pos);
     },
     end(pointerId) {
       if (active && active.pointerId === pointerId) cancel();
@@ -164,7 +225,10 @@ export function createInputController(deps: InputControllerDeps): InputControlle
 
 export interface InputOptions {
   onHover?: (pick: PickResult | null, screen?: ScreenPos | null) => void;
+  /** Milliseconds between repeated raise/lower once auto-repeat has started. Default HOLD_REPEAT_MS. */
   intervalMs?: number;
+  /** Milliseconds a raise/lower must be held on one tile before auto-repeat starts. Default HOLD_DELAY_MS. */
+  holdDelayMs?: number;
 }
 
 export interface BrushHandle { dispose(): void }
@@ -188,6 +252,7 @@ export function attachInput(
     powers,
     onHover: opts.onHover,
     intervalMs: opts.intervalMs,
+    holdDelayMs: opts.holdDelayMs,
   });
 
   let rightDown: ScreenPos | null = null;
@@ -246,7 +311,7 @@ export function attachBrush(
   picker: Picker,
   actions: BrushActions,
   onHover?: (tile: Tile | null) => void,
-  intervalMs = 90,
+  intervalMs?: number,
 ): BrushHandle {
   return attachInput(dom, picker, null, (a) => {
     if (a.kind === 'raise') actions.raise(a.x, a.z);
