@@ -33,6 +33,7 @@ Hard rules:
 
 ## Art direction
 Targets: `docs/art/reference-target-3.jpg` is the current main target; `docs/art/README.md` lists every reference, including the detail sheets for terrain, riverbanks and buildings, the texture sheets for grass, rock, dirt, cobble and sand, and the seamless building and foliage textures in `docs/art/textures/`. Stylized-realistic premium fantasy god game, high detail, warm sunlight.
+- **Multiple passes (owner decision):** art and graphics work runs in several passes, not one. After each pass, compare fixed screenshots against the references, with an independent review in a fresh context, and list the gaps; the next pass fixes them. Stop when the remaining gaps are minor or the perf budget is reached, and say which.
 - **Fidelity target (owner decision):** the four end-goal images `docs/art/reference-endgoal-{fortified,terraform,citadel-knight,burning-raid}.jpg`, at 60 FPS on High (see Verification scope). Their debug-panel FPS and HUD numbers are not targets.
 - Tribe identity must stay readable at the default zoom: units, banners and shields in clear blue and red.
 - Terrain keeps the Populous terraced look, but each height step reads as a cliff with layered rock and earth strata, topped by lush grass with a soft grass lip. Sandy beaches, rocks in the surf.

@@ -16,6 +16,8 @@ Concept art and texture sheets for the look of the game. All of these are AI-gen
 | `reference-water.jpg` | Sea, shallows and surf. |
 | `reference-fire.jpg`, `reference-fire-sequence.jpg` | Burning houses ([#77](https://github.com/RandoRos/godgame-ai/issues/77)). |
 | `reference-fire-vfx.jpg` | Fire VFX sheet: flame-tongue flipbook FR_01..08, ember and spark particles with ash flakes, volumetric smoke with warm underlight, and the composite layered fire (ember base, flames, smoke, sparks, ground light). Source of the flame tongues and smoke sprites in `public/vfx/fire/` ([#77](https://github.com/RandoRos/godgame-ai/issues/77)). |
+| `reference-tsunami-wave.jpg` | Tsunami look target, close and low: a towering breaking wave with a curling translucent teal face, thick whitewater and spray plumes, smashing palisades, watchtowers and boats into floating wreckage, with surging foam-laced water running into the village, a golden targeting ring with a light beam at the impact point, and storm clouds over the sea ([#44](https://github.com/RandoRos/godgame-ai/issues/44)). The HUD is not a target. |
+| `reference-tsunami-flood.jpg` | Tsunami look target from the game camera: the flood after landfall filling a coastal valley as translucent turquoise water over the ground, churned white foam streaks, an irregular edge that follows the terrain, spill-over cascades down the cliff terraces, half-submerged wrecked houses and floating debris, and a golden direction arc with an arrow at sea ([#44](https://github.com/RandoRos/godgame-ai/issues/44)). The HUD, labels and health bars are not targets. |
 
 ## Detail sheets
 
