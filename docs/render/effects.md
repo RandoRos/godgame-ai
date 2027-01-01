@@ -21,7 +21,6 @@ Pools: [`MAX_PARTICLES`](../../src/render/effects.ts#L14) = 512, [`MAX_RINGS`](.
 | `houseDestroyed` | Smoke burst. |
 | `bannerPlaced` | Two rings and a burst in tribe colour. |
 | `powerCast` | Earthquake: dust ring (radius 4.4) and dust burst. Swamp: green ring and burst. |
-| `tsunamiHit` | Placeholder landfall splash at the Tsunami's target (#44): water ring (radius 5.0) and spray. The wave visual will replace it. |
 
 Colours: `C_BLUE #4ca8ff`, `C_RED #ff4f3d`, `C_GOLD #ffd45a`, `C_SPARK #fff0b5`, `C_SMOKE #5a544c`, `C_WATER #7ee8ff`,
 `C_SWAMP #6de042`, `C_DUST #c49862`, `C_EMBER #ff8a2a`.
@@ -116,3 +115,56 @@ Measured on WebGPU (Apple Silicon, 1280×800, `sunT=0&q=high`, `__perf.run(240, 
 | `preview.html?perf=1&view=fire&fires=all` (30 fires) | 86 calls, 1.08 M tris, CPU 2.15 ms, GPU 5.93 ms | 92 calls, 1.08 M tris, CPU 2.78 ms, GPU 6.93 ms |
 
 Tests: `tests/fireRender.test.ts`, `tests/fireFxLogic.test.ts`.
+
+## Tsunami layer (`tsunamiFx.ts`)
+
+The Tsunami wave (#44), drawn from `world.tsunamis` every frame (read-only). Art targets:
+[`reference-water.jpg`](../art/reference-water.jpg) and [`reference-riverbanks.jpg`](../art/reference-riverbanks.jpg):
+turquoise to deep teal, white foam, no outlines. [`createTsunamiLayer`](../../src/render/tsunamiFx.ts#L83)`(scene, light?)`
+returns a [`TsunamiLayer`](../../src/render/tsunamiFx.ts#L38) with
+`update(waves, tick, alpha, terrain, ground, camera, terrainChanged)`, `applySettings`, `applyLook`, `stats()` and
+`dispose()`. `worldView.ts` calls `update` on both update paths; `main.ts` passes the sub-tick fraction
+`clock.acc / TICK_MS` as the third argument of `view.update`, so the wave moves smoothly at every game speed. Pure maths
+(phases, wave frame, arrival field, water height and foam) lives in [`tsunamiFxLogic.ts`](../../src/render/tsunamiFxLogic.ts)
+and is unit-tested (`tests/tsunamiFx.test.ts`).
+
+### How it is built
+
+| Mesh | Cap | What it draws |
+|---|---|---|
+| `vfx-tsunami-0..2` | [`MAX_WAVES`](../../src/render/tsunamiFx.ts#L32) = 3 | One pooled grid sheet per wave in the wave's own frame (0.25-tile spacing, 10 tiles wide, up to 128 rows along `dir`). |
+| `vfx-tsunami-spray` | [`MAX_SPRAY`](../../src/render/tsunamiFx.ts#L34) = 420 (half on Low) | Instanced spray puffs along the crest and at landfall, placed by a stateless hash of (wave, slot, tick), so frozen or fast-forwarded ticks give the same picture. |
+
+- **Arrival field.** [`buildWaveField`](../../src/render/tsunamiFxLogic.ts#L157) runs once per wave (and on terrain
+  change). Land vertices take their arrival time only from the sim's hit tiles (`tiles[].tick`, minus
+  [`ARRIVAL_LEAD`](../../src/render/tsunamiFxLogic.ts#L43) ticks), so the water covers exactly the tiles the sim floods
+  and never climbs a cliff beside the band. Sea vertices interpolate from `castTick` at the origin to `landfallTick` at the coast.
+- **Phases** ([`fxPhase`](../../src/render/tsunamiFxLogic.ts#L56)): incoming swell with a curling foam lip
+  ([`CREST_HEIGHT`](../../src/render/tsunamiFxLogic.ts#L49) tiles, shoaling near the coast), landfall burst, a foamy sheet
+  running inland over the hit tiles, then a drain (`recedeTick`; [`DRAIN_SHARE`](../../src/render/tsunamiFxLogic.ts#L47)) that
+  leaves patchy wet ground and foam streaks for [`LINGER_TICKS`](../../src/render/tsunamiFxLogic.ts#L45).
+- **Per frame.** [`waveClock`](../../src/render/tsunamiFxLogic.ts#L289) and
+  [`sampleWater`](../../src/render/tsunamiFxLogic.ts#L322) rewrite `position`, `aTsu` and `aFlow` over the live rows only
+  (`addUpdateRange`, `setDrawRange`). Dry land vertices are tucked under the sea so no triangle stands up against the rock.
+  No allocations per frame.
+- **Material.** `MeshBasicNodeMaterial` with the freshwater shading and `seaWaterPalette` (foam and normal textures
+  sampled in a frame rotated off the tile grid), premultiplied alpha, `mrtNode = overlayMRT()`, `forceSinglePass`. The
+  foam amount follows `settings.foam`. No point lights. The `vfx-` prefix keeps both meshes out of the reflection pass.
+
+### Preview
+
+`preview.html?view=tsunami&tt=<ticks since cast>&sunT=0&q=high`: a deterministic wave on the village island. `tt=loop`
+replays it, `tt=-1` shows the idle scene. Landfall is at `tt=30`. Add `scale=endgoal` for the stress map (target
+`tx`, `tz`; camera `x`, `z`, `angle`, `dist`, `height`, `lookY`). `window.__tsunami()` returns the wave.
+
+### Budget and performance
+
+Hidden when no wave is active (0 draws). One active wave adds 2 draws (sheet and spray). Measured on WebGPU (Apple M3 Pro,
+1280×800, `sunT=0&q=high`, `__perf.run(120, 30, { warmupMs: 3000 })`, `scale=endgoal`):
+
+| Scene | Calls | CPU avg | GPU avg |
+|---|---|---|---|
+| `view=tsunami&tt=-1` (idle) | 137 | 4.66 ms | 7.53 ms |
+| `tt=22` (incoming) | 139 | 3.96 ms | 7.28 ms |
+| `tt=34` (landfall, run-up) | 139 | 3.23 ms | 7.17 ms |
+| `tt=44` (drain) | 139 | 3.72 ms | 7.24 ms |

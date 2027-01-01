@@ -2,10 +2,10 @@
 
 ## Render preview: `preview.ts`
 
-[`startPreview`](../../src/render/preview.ts#L181)`(container)` runs the renderer on a fake world, without the sim:
+[`startPreview`](../../src/render/preview.ts#L187)`(container)` runs the renderer on a fake world, without the sim:
 
-- `FakeTerrain`: a fixed 64×64 ([`SIZE`](../../src/render/preview.ts#L12)) island with flat village plateaus and a raised castle terrace.
-- [`PREVIEW_HOUSES`](../../src/render/preview.ts#L94): the `VILLAGE` template (one castle, two manors, cottages, huts, tents) placed for blue
+- `FakeTerrain`: a fixed 64×64 ([`SIZE`](../../src/render/preview.ts#L14)) island with flat village plateaus and a raised castle terrace.
+- [`PREVIEW_HOUSES`](../../src/render/preview.ts#L96): the `VILLAGE` template (one castle, two manors, cottages, huts, tents) placed for blue
   (north-west) and red (south-east, mirrored). With `perf=1` two more villages are added (60 houses total).
 - Walkers commute between houses of their village in 100 ms steps; a 3×3 swamp patch sits at tile (27, 54).
 - The sun follows a slow arc unless `sunT` is given. With `perf=1` and no `sunT` the sun is frozen at `t = 0`, so runs are
@@ -20,12 +20,12 @@ measures the load of the end-goal art (`docs/art/reference-endgoal-*.jpg`) on th
 
 - Terrain and water: the `view=river` fixture ([`createRiverFixture`](../../src/render/freshwaterFixture.ts#L144)): a river
   stepping down the terraces in waterfalls, a lake, a pond and a delta into the sea.
-- Houses: [`buildHouses`](../../src/render/preview.ts#L71) packs two villages, blue north of the river and red south of it,
+- Houses: [`buildHouses`](../../src/render/preview.ts#L73) packs two villages, blue north of the river and red south of it,
   with [`packVillages`](../../src/render/previewLayout.ts#L29), which follows the sim's spacing rules (houses 2 tiles
   apart, cottages and up keep their 5×5 yard, manors and castles stay out of each other's yards). Each village gets
-  [`ENDGOAL_TIERS`](../../src/render/preview.ts#L37) = 55 tents, 28 huts, 14 cottages, 6 manors and 2 castles (105 plots,
+  [`ENDGOAL_TIERS`](../../src/render/preview.ts#L39) = 55 tents, 28 huts, 14 cottages, 6 manors and 2 castles (105 plots,
   210 in all). All 210 fit; no plot is dropped.
-- Fires: [`ENDGOAL_FIRES`](../../src/render/preview.ts#L38) = 30 of those plots burn (10 each at stages 1, 2 and 3, half
+- Fires: [`ENDGOAL_FIRES`](../../src/render/preview.ts#L40) = 30 of those plots burn (10 each at stages 1, 2 and 3, half
   way through the stage, picked by [`pickFires`](../../src/render/previewLayout.ts#L143)). That leaves **180 standing
   houses**: 94 tents, 48 huts, 24 cottages, 11 manors, 3 castles.
 - 250 walkers (125 per tribe) commuting inside their village, a 3×3 swamp, and a dense forest:
