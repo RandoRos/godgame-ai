@@ -109,6 +109,7 @@ Pick the cheapest tier that fits the task's ambiguity; escalate up one tier only
 | Tester | `godgame-tester` | Mid |
 | Runner (install, lint, build, git & GH chores) | `godgame-runner` | Fast |
 
+- **Graphics epic (#78) and its sub-issues: always Top tier at the highest effort** (owner decision). Use `godgame-art-director` on `claude-opus-5.5` (Gemini: `Gemini Neon (High)`), never a Mid or Fast model, including for small look tweaks. Run at the highest effort the tool offers: in the Kiro IDE, set the chat's Effort slider to the top level before dispatching (agent configs have no effort field). Reviews of #78 PRs also run on Top.
 - Reviewer: reads the diff, edits nothing, returns a verdict with findings by severity and `file:line`.
 - Tester: edits only `tests/**`. Reports bugs with a minimal repro instead of fixing `src/`. Browser checks use `/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64`; screenshots go to `/tmp`.
 - Runner: runs commands and reports output. Doesn't change code.
