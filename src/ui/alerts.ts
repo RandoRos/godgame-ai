@@ -1,5 +1,5 @@
 import type { SimEvent } from '../sim/types';
-import { powerAlert } from './alertsLogic';
+import { disasterTicks, powerAlert } from './alertsLogic';
 import { acquireTheme, injectCss, releaseTheme } from './theme';
 
 export interface AlertFeedOptions {
@@ -92,6 +92,7 @@ export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions):
 
   return {
     pushEvents(events, nowMs): void {
+      const disaster = disasterTicks(events);
       for (let i = 0; i < events.length; i++) {
         const e = events[i]!;
         if (e.kind === 'bannerPlaced' && e.tribe === 1) {
@@ -107,7 +108,7 @@ export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions):
         } else if (e.kind === 'powerCast' || e.kind === 'tsunamiIncoming' || e.kind === 'tsunamiHit') {
           const a = powerAlert(e);
           if (a) add(a.text, a.tone, a.x, a.z, nowMs);
-        } else if (e.kind === 'houseDamaged' && e.tribe === 0) {
+        } else if (e.kind === 'houseDamaged' && e.tribe === 0 && !disaster.has(e.tick)) {
           if (nowMs - lastDamageAt >= DAMAGE_THROTTLE_MS) {
             lastDamageAt = nowMs;
             add('Your house is under attack!', 'warn', e.x, e.z, nowMs);

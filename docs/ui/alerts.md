@@ -13,7 +13,7 @@ moves the camera there.
 | `powerCast` by tribe 1 of a major power except Tsunami (`MAJOR_POWERS`: Earthquake) | "Rival deity cast Earthquake!" | danger |
 | `tsunamiIncoming` by tribe 1 (at the cast, about 3 s before the wave lands) | "Tsunami incoming! The rival deity called a wave" | danger |
 | `tsunamiHit` by tribe 1 (landfall) | "Tsunami struck the coast!" | danger |
-| `houseDamaged` on a player house | "Your house is under attack!" | warn |
+| `houseDamaged` on a player house, not on a tick with `disasterCasualties` ([`disasterTicks`](../../src/ui/alertsLogic.ts#L24)) | "Your house is under attack!" | warn |
 | `houseIgnited` on a player house | "Your house is burning!" | danger |
 | `houseBurnedDown` on a rival house | "Rival house burned down" | good |
 
@@ -24,7 +24,7 @@ moves the camera there.
 | [`DAMAGE_THROTTLE_MS`](../../src/ui/alerts.ts#L27) | 8000 ms |
 | [`FIRE_THROTTLE_MS`](../../src/ui/alerts.ts#L29) | 8000 ms, separately for each fire toast |
 
-**Major powers** (#44). The power rows come from the pure [`powerAlert`](../../src/ui/alertsLogic.ts#L25)`(event)` in
+**Major powers** (#44). The power rows come from the pure [`powerAlert`](../../src/ui/alertsLogic.ts#L35)`(event)` in
 `src/ui/alertsLogic.ts`, with names from `POWER_LABEL`. Only powers in [`MAJOR_POWERS`](../../src/sim/powers.ts#L22) (next to
 `POWER_COST`) alert; Swamp does not. Volcano (#67) and Armageddon (#69) opt in by joining that set. Every power toast uses
 the danger style and focuses the camera on the target when clicked. A Tsunami gets a warning at the cast and a second

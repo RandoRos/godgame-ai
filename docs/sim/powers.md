@@ -131,8 +131,8 @@ Both tribes are hit: a quake on a border also hurts the caster's people.
   `aiProvokeRadius` of a rival house or its path reaches one (`powerProvokes`). It repairs damage to its own land ([repair jobs](ai.md#repair-jobs)).
 - Events: `walkerDied` (cause `quake` or `tsunami`), `houseDamaged`, `houseDowngraded`, `houseDestroyed` and
   `disasterCasualties` let render and the alert feed show losses; `tsunamiIncoming`, `tsunamiHit` and `tsunamiEnded`
-  mark the wave's cast, landfall and end. Rival major powers raise danger alerts ([alerts](../ui/alerts.md)). At this commit the alert feed still reports a quake's `houseDamaged` on a player house as
-  "Your house is under attack!" (a UI follow-up).
+  mark the wave's cast, landfall and end. Rival major powers raise danger alerts ([alerts](../ui/alerts.md)); house damage on a tick with
+  `disasterCasualties` is not reported as "Your house is under attack!".
 - Render: `powerCast` events trigger effects and, for Earthquake, a terrain rebuild. `tsunamiHit` shows a placeholder
   water splash; the wave visual reads `world.tsunamis`. The brush ring radius uses `SWAMP_RADIUS` and `EARTHQUAKE_RADIUS`;
   Tsunami previews the predicted wave ([brush](../ui/brush.md)).

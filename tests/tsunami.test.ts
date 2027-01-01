@@ -7,7 +7,7 @@ import {
   predictTsunami, queueAction, stepAI, stepTsunamis, tickWorld, tsunamiTarget,
 } from '../src/sim';
 import type { House, SimEvent, Terrain, WorldState } from '../src/sim';
-import { createTsunamiPreviewCache, powerAlert } from '../src/ui/index';
+import { createTsunamiPreviewCache, disasterTicks, powerAlert } from '../src/ui/index';
 
 const mkWorld = (terrain: Terrain): WorldState =>
   ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
@@ -374,6 +374,20 @@ describe('major-power alerts (#44)', () => {
     expect(hit!.text).not.toBe(inc!.text);
     expect(powerAlert({ kind: 'tsunamiIncoming', tick: 5, id: 9, tribe: 0, x: 6.5, z: 7.5, landfallTick: 35 })).toBeNull();
     expect(powerAlert({ kind: 'tsunamiHit', tick: 35, id: 9, tribe: 0, x: 6.5, z: 7.5 })).toBeNull();
+  });
+});
+
+describe('disaster damage is not reported as a raid (#44)', () => {
+  it('disasterTicks lists the ticks with disasterCasualties, so their houseDamaged events skip the raid alert', () => {
+    const w = mkWorld(coast());
+    house(w, 1, 0, 4, 16, 2, 6);
+    w.mana[1] = POWER_COST.tsunami;
+    castPower(w, 1, 'tsunami', 6.5, 16.5, mulberry32(1));
+    const evs = runWave(w, mulberry32(2));
+    const damaged = evs.filter((e) => e.kind === 'houseDamaged');
+    expect(damaged.length).toBe(1);
+    expect(disasterTicks(evs).has(damaged[0]!.tick)).toBe(true);
+    expect(disasterTicks([{ kind: 'houseDamaged', tick: 3, id: 1, tribe: 0, x: 1, z: 1, remainingPop: 2 }]).size).toBe(0);
   });
 });
 

@@ -18,6 +18,16 @@ export interface PowerAlert {
 }
 
 /**
+ * Ticks in `events` on which a disaster (Earthquake, Tsunami) killed people. Their `houseDamaged` events are disaster
+ * losses, not raids, so the feed skips "Your house is under attack!" for them (the power alerts cover it).
+ */
+export function disasterTicks(events: readonly SimEvent[]): Set<number> {
+  const out = new Set<number>();
+  for (const e of events) if (e.kind === 'disasterCasualties') out.add(e.tick);
+  return out;
+}
+
+/**
  * The alert for a rival power event, or null. Only major powers (`MAJOR_POWERS`) alert; Swamp never does.
  * Tsunami: a warning at the cast (`tsunamiIncoming`, before the wave lands) and a second alert at landfall
  * (`tsunamiHit`); its `powerCast` is skipped so the warning is not doubled. Other major powers alert on `powerCast`.

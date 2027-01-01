@@ -25,7 +25,7 @@ Every event has `tick`.
 | `bannerCleared` | `tribe` | actions, people (banner on water) | worldView |
 | `houseBuilt` / `houseUpgraded` / `houseDowngraded` | `id, tribe, x, z, level` or `from, to` | people (`houseDowngraded` also from Earthquake casualties) | worldView (house layout) |
 | `houseDestroyed` | `id, tribe, x, z, level` | people (tile no longer flat, or flooded by a river or lake; a house absorbed by [consolidation](house-consolidation.md)), Tsunami (`destroyHouse`) | worldView, effects |
-| `houseDamaged` | `id, tribe, x, z, remainingPop` | raids, Earthquake and Tsunami casualties | effects, alerts (player house; a quake hit also reads "under attack" at this commit) |
+| `houseDamaged` | `id, tribe, x, z, remainingPop` | raids, Earthquake and Tsunami casualties | effects, alerts (player house, except on ticks with `disasterCasualties`) |
 | `houseIgnited` | `id, tribe, byTribe, x, z, level, died, fled` | raids (`byTribe` = sieging tribe), fire spread (`byTribe` null) | worldView (house layout), effects (ember burst), alerts (player house) |
 | `houseBurning` | `id, tribe, x, z, level, stage` | fires (stage 2 engulfed, 3 ruin) | worldView (house layout) |
 | `houseBurnedDown` | `id, tribe, x, z, level` | fires (same tick as `houseBurning` stage 3) | alerts (rival house) |
