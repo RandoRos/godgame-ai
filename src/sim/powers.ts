@@ -5,14 +5,21 @@ import { emitEvent } from './events';
 import { PACING } from './pacing';
 import { flatTilesIn, recordRepairJobs } from './repair';
 import { addSwampTile, hasHouse, hasSwamp, syncIndex } from './spatial';
-import { WATER_LEVEL, type PowerId, type RepairTile, type Swamp, type TribeId, type WorldState } from './types';
+import { castTsunami } from './tsunami';
+import type { PowerId, Swamp, TribeId, WorldState } from './types';
 
 /** Mana cost per power. Income is ~0.02 mana per tick for a starting village, ~0.3 for 100 housed people (see PACING). */
 export const POWER_COST: Readonly<Record<PowerId, number>> = {
   swamp: 25,
   earthquake: 60,
-  flood: 300,
+  tsunami: 300,
 };
+
+/**
+ * Major powers: a rival cast of one of these shows a "danger" alert to the player (`src/ui/alerts.ts`). New powers
+ * (Volcano #67, Armageddon #69) opt in here. Swamp is minor and has no alert.
+ */
+export const MAJOR_POWERS: ReadonlySet<PowerId> = new Set<PowerId>(['earthquake', 'tsunami']);
 
 /** Vertices within this distance of the target are shaken. */
 export const EARTHQUAKE_RADIUS = 4;
@@ -50,7 +57,8 @@ export function canCast(world: WorldState, tribe: TribeId, power: PowerId, x: nu
 
 /**
  * Validate and apply a power. Returns false (and changes nothing) if the tribe lacks mana, the target is
- * off-grid, or the power would have no effect (swamp with no valid tile, flood with no land).
+ * off-grid, or the power would have no effect (swamp with no valid tile, tsunami with no coastal target: see
+ * `predictTsunami`).
  * On success deducts POWER_COST[power] from the caster's mana.
  */
 export function castPower(
@@ -61,7 +69,7 @@ export function castPower(
   switch (power) {
     case 'earthquake': ok = earthquake(world, x, z, rng); break;
     case 'swamp': ok = swamp(world, tribe, x, z, rng); break;
-    case 'flood': ok = flood(world); break;
+    case 'tsunami': ok = castTsunami(world, tribe, x, z); break;
     default: return false;
   }
   if (ok) {
@@ -86,7 +94,7 @@ function nearestVertices(t: WorldState['terrain'], x: number, z: number, count: 
   return cands.slice(0, count).map(([vx, vz, h]) => [vx, vz, h]);
 }
 
-/** Earthquake casualties (#99), from PACING. Tsunami (#44) can pass its own. */
+/** Earthquake casualties (#99), from PACING. Tsunami (#44) has its own (`TSUNAMI_CASUALTIES`). */
 export const QUAKE_CASUALTIES: CasualtyParams = {
   cause: 'quake',
   walkerHitChance: PACING.quakeWalkerHitChance,
@@ -167,37 +175,4 @@ function swamp(world: WorldState, tribe: TribeId, x: number, z: number, rng: () 
     emitEvent(world, { kind: 'swampCreated', tick: world.tick, tribe, x: sx, z: sz });
   }
   return true;
-}
-
-/**
- * Flood: the sea rises by one level, implemented as every vertex with height > WATER_LEVEL dropping by
- * exactly 1 (WATER_LEVEL is a constant, so we move the land instead of the sea). Land vertices are
- * lowered through terrain.lower; a vertex already pulled down by step-rule propagation is skipped, so
- * the result is a uniform -1 on land and water vertices are untouched. Target coordinates are ignored
- * beyond validation (the flood is global). No-op (returns false) if there is no land. House plots and yards that
- * flood or tilt become repair jobs (`recordRepairJobs`).
- */
-function flood(world: WorldState): boolean {
-  const t = world.terrain;
-  const n = t.size + 1;
-  const before = Float32Array.from(t.heights);
-  // Repair jobs (#98) for house plots and yards that go under or tilt: the flat tiles in each house's 3x3.
-  const seen = new Set<number>();
-  const yards: RepairTile[] = [];
-  for (const h of world.houses) {
-    const hx = Math.floor(h.x), hz = Math.floor(h.z);
-    for (const c of flatTilesIn(world, hx - 1, hz - 1, hx + 1, hz + 1)) {
-      if (!seen.has(c.z * t.size + c.x)) { seen.add(c.z * t.size + c.x); yards.push(c); }
-    }
-  }
-  let any = false;
-  for (let i = 0; i < before.length; i++) {
-    const h = before[i]!;
-    if (h <= WATER_LEVEL) continue;
-    any = true;
-    if (t.heights[i] !== h) continue; // already lowered by propagation from a neighbour
-    t.lower(i % n, Math.floor(i / n));
-  }
-  if (any) recordRepairJobs(world, yards);
-  return any;
 }

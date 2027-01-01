@@ -48,7 +48,7 @@ describe('rival AI grace period and provocation', () => {
     expect(w.actions[i - 1]).toMatchObject({ kind: 'placeBanner', tribe: 1 }); // atomic banner + stance order
   });
 
-  it('a player power counts as provocation only near rival houses (Flood always)', () => {
+  it('a player power counts as provocation only near rival houses', () => {
     const w = strongRival();
     w.mana[0] = 1000;
     queueAction(w, { kind: 'power', tribe: 0, power: 'swamp', x: 6, z: 12 }); // far from the rival cottage
@@ -57,12 +57,6 @@ describe('rival AI grace period and provocation', () => {
     queueAction(w, { kind: 'power', tribe: 0, power: 'swamp', x: 25.5 - PACING.aiProvokeRadius, z: 25.5 });
     applyQueuedActions(w, mulberry32(1));
     expect(isProvoked(w, 1)).toBe(true);
-
-    const f = strongRival();
-    f.mana[0] = 1000;
-    queueAction(f, { kind: 'power', tribe: 0, power: 'flood', x: 2, z: 2 });
-    applyQueuedActions(f, mulberry32(1));
-    expect(isProvoked(f, 1)).toBe(true);
   });
 
   it('burning a rival house provokes the rival', () => {

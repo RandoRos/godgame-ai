@@ -8,6 +8,7 @@ import { POWER_COST } from './powers';
 import { repairJobsOf } from './repair';
 import { hasHouse, syncIndex } from './spatial';
 import { isWaterTile, tileEditFootprint } from './terrain';
+import { openSeaMask, predictTsunami } from './tsunami';
 import { WATER_LEVEL, type House, type PowerId, type RepairTile, type TribeId, type WorldState } from './types';
 
 /** tickWorld runs the AI for AI_TRIBE every AI_PERIOD ticks. */
@@ -22,8 +23,8 @@ export const AI_MANA_SPARE_FACTOR = PACING.aiManaSpareFactor;
 /** Chebyshev radius (tiles) used to measure the opponent's density. */
 export const AI_DENSITY_RADIUS = 4;
 
-/** Powers the AI considers, best first. Flood is global and hurts the AI too, so it is never used. */
-const AI_POWERS: readonly PowerId[] = ['earthquake', 'swamp'];
+/** Powers the AI considers, best first. Tsunami needs a coastal player village (`tsunamiTarget`). */
+const AI_POWERS: readonly PowerId[] = ['tsunami', 'earthquake', 'swamp'];
 
 /**
  * One AI decision step for `tribe`:
@@ -32,8 +33,8 @@ const AI_POWERS: readonly PowerId[] = ['earthquake', 'swamp'];
  * 2. Stance: launch and end attack waves (see `stanceStep`): no wave during the grace period unless provoked,
  *    only when clearly stronger, sized by `PACING.musterShare`, with a cooldown between waves.
  * 3. Power (only when `allowPower`): with AI_POWER_CHANCE, if mana >= AI_MANA_SPARE_FACTOR * cost, queue the
- *    first affordable power in AI_POWERS (skipping earthquake when `allowEarthquake` is false) at the
- *    opponent's densest spot.
+ *    first affordable power in AI_POWERS (skipping earthquake when `allowEarthquake` is false). Tsunami goes to
+ *    `tsunamiTarget` and is skipped when there is none; the other powers go to the opponent's densest spot.
  */
 export function stepAI(
   world: WorldState,
@@ -48,14 +49,46 @@ export function stepAI(
   const mem = aiMemory(world);
   const quakeReady = allowEarthquake &&
     (mem.lastQuakeAt[tribe] < 0 || world.tick - mem.lastQuakeAt[tribe] >= PACING.aiEarthquakeCooldownTicks);
-  const power = AI_POWERS.find((p) =>
-    (quakeReady || p !== 'earthquake') && world.mana[tribe] >= POWER_COST[p] * AI_MANA_SPARE_FACTOR,
-  );
-  if (!power) return;
-  const target = densestSpot(world, tribe === 0 ? 1 : 0);
-  if (!target) return;
-  queueAction(world, { kind: 'power', tribe, power, x: target[0], z: target[1] });
-  if (power === 'earthquake') mem.lastQuakeAt[tribe] = world.tick;
+  for (const power of AI_POWERS) {
+    if ((!quakeReady && power === 'earthquake') || world.mana[tribe] < POWER_COST[power] * AI_MANA_SPARE_FACTOR) continue;
+    const target = power === 'tsunami' ? tsunamiTarget(world, tribe) : densestSpot(world, tribe === 0 ? 1 : 0);
+    if (!target) {
+      if (power === 'tsunami') continue;
+      return;
+    }
+    queueAction(world, { kind: 'power', tribe, power, x: target[0], z: target[1] });
+    if (power === 'earthquake') mem.lastQuakeAt[tribe] = world.tick;
+    return;
+  }
+}
+
+/**
+ * Tsunami target for `tribe` (#44): the opponent house whose tile centre, used as the target, gives the predicted wave
+ * (`predictTsunami`) that reaches the most opponent houses, and none of `tribe`'s own. Needs at least
+ * `PACING.aiTsunamiMinHouses`; ties go to the first house in world.houses. Null when no coastal village qualifies.
+ */
+export function tsunamiTarget(world: WorldState, tribe: TribeId): [number, number] | null {
+  const n = world.terrain.size;
+  let sea: Uint8Array | null = null;
+  const tried = new Set<number>();
+  let best: [number, number] | null = null;
+  let bestScore = PACING.aiTsunamiMinHouses - 1;
+  for (const h of world.houses) {
+    if (h.tribe === tribe) continue;
+    const tx = Math.floor(h.x), tz = Math.floor(h.z);
+    if (tried.has(tz * n + tx)) continue;
+    tried.add(tz * n + tx);
+    const plan = predictTsunami(world, tx + 0.5, tz + 0.5, (sea ??= openSeaMask(world.terrain)));
+    if (!plan) continue;
+    const hit = new Set(plan.tiles.map((c) => c.z * n + c.x));
+    let theirs = 0, mine = 0;
+    for (const o of world.houses) {
+      if (!hit.has(Math.floor(o.z) * n + Math.floor(o.x))) continue;
+      if (o.tribe === tribe) mine++; else theirs++;
+    }
+    if (mine === 0 && theirs > bestScore) { bestScore = theirs; best = [tx + 0.5, tz + 0.5]; }
+  }
+  return best;
 }
 
 /** True on the ticks where tickWorld lets the AI consider a power: after the grace period, once per period. */

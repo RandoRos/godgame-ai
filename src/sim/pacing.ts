@@ -173,7 +173,7 @@ export const PACING = {
   territoryRadius: 4,
   /**
    * Mana per tick per person living in a house (#43 slower mana gathering): 10 people give 0.065 mana/s,
-   * so an early village affords Swamp (25) after ~5-7 min, Earthquake (60) after ~9-12 min, and Flood (300)
+   * so an early village affords Swamp (25) after ~5-7 min, Earthquake (60) after ~9-12 min, and Tsunami (300)
    * stays a true late-game miracle while terrain sculpting stays a meaningful mana choice.
    */
   manaPerPop: 0.00065,
@@ -215,7 +215,35 @@ export const PACING = {
    * Cooldown after a successful cast, per power, in ticks (both tribes). Earthquake: 1 game minute. The rival also waits
    * `aiEarthquakeCooldownTicks` between its own quakes. 0 = no cooldown.
    */
-  powerCooldownTicks: { swamp: 0, earthquake: 600, flood: 0 } as const,
+  powerCooldownTicks: { swamp: 0, earthquake: 600, tsunami: 0 } as const,
+  /** Tsunami (#44): the target must lie within this many tiles of open sea; the wave's direction is measured in it. */
+  tsunamiCoastRadius: 4,
+  /** Tsunami: half the width of the wave's band in tiles (3.5 = about 7 tiles wide). */
+  tsunamiHalfWidth: 3.5,
+  /** Tsunami: how far inland the wave runs, in tiles (d < reach). */
+  tsunamiReach: 8,
+  /** Tsunami: the wave only enters tiles whose highest corner is at most this many levels above WATER_LEVEL. */
+  tsunamiMaxHeight: 2,
+  /** Tsunami: step cost on river and lake tiles (below 1, so rivers carry the wave a little further inland). */
+  tsunamiRiverCost: 0.7,
+  /** Tsunami: ticks from the cast to landfall (3 s), while the wave rolls in from the sea. */
+  tsunamiTravelTicks: 30,
+  /** Tsunami: ticks the front needs per tile inland (8 tiles = 2.4 s). */
+  tsunamiTicksPerTile: 3,
+  /** Tsunami: ticks the water takes to drain back after the last tile (the wave stays in world.tsunamis until then). */
+  tsunamiRecedeTicks: 40,
+  /** Tsunami: the wave rises this many tiles out to sea from the sea centroid near the target (render origin). */
+  tsunamiOffshore: 8,
+  /** Tsunami: chance a walker in the path is hit, [at full reach, at the coast]. */
+  tsunamiWalkerHitChance: [0.4, 0.8] as const,
+  /** Tsunami: people (strength) a hit walker loses, [min, max]. */
+  tsunamiWalkerLoss: [1, 4] as const,
+  /** Tsunami: share of a house's people who die, [at full reach, at the coast]; the house is then destroyed. */
+  tsunamiHouseLossShare: [0.3, 0.6] as const,
+  /** Tsunami: cap on people killed per hit batch, as a share of the people on the tiles hit that tick. */
+  tsunamiMaxKillShare: 0.5,
+  /** Rival AI casts Tsunami only at a target whose predicted path holds at least this many player houses. */
+  aiTsunamiMinHouses: 3,
 
   // ------------------------------------------------------- rivers & bridges
   /** Minimum river flow that blocks walkers unless bridged (shallow mountain streams below this act as fords). */
@@ -266,7 +294,7 @@ export const PACING = {
   /**
    * Grace period in ticks (8 min at 1x): the rival launches no attack wave before this tick unless the
    * player provoked it first (an attack order, burning a rival house under an Attack order, or a power cast within
-   * aiProvokeRadius of a rival house; Flood always provokes).
+   * aiProvokeRadius of a rival house; a Tsunami also when its path reaches a rival house).
    */
   aiAttackGraceTicks: 8 * 600,
   /** Chebyshev radius in tiles around a rival house inside which a player power counts as provocation. */
