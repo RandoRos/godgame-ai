@@ -468,6 +468,30 @@ function levelFor(world: WorldState, ix: SimIndex, tx: number, tz: number): numb
   return landSupport(world, ix, tx, tz).level;
 }
 
+/**
+ * Memo of levelFor for the walker pass of stepPeople (#114): siteStamp[t] === siteGen means siteLvl[t] is valid.
+ * A new generation starts with each pass and whenever a walker founds a house or triggers a swamp in it.
+ */
+let siteGen = 0;
+let siteStamp = new Int32Array(0);
+let siteLvl = new Uint8Array(0);
+
+/** Start a new site-level memo generation sized for `ix`. */
+function newSitePass(ix: SimIndex): void {
+  const n = ix.size * ix.size;
+  if (siteStamp.length < n) { siteStamp = new Int32Array(n); siteLvl = new Uint8Array(n); siteGen = 0; }
+  siteGen++;
+}
+
+/** levelFor, memoised for the current site pass (only call inside stepPeople's walker loop). */
+function siteLevel(world: WorldState, ix: SimIndex, tx: number, tz: number): number {
+  const t = tz * ix.size + tx;
+  if (siteStamp[t] === siteGen) return siteLvl[t]!;
+  const l = levelFor(world, ix, tx, tz);
+  siteStamp[t] = siteGen; siteLvl[t] = l;
+  return l;
+}
+
 const yardScratch: number[] = [];
 
 /**
@@ -1208,7 +1232,8 @@ function chooseStep(world: WorldState, ix: SimIndex, w: Walker, tx: number, tz: 
     if (stance === 'settle') {
       // Flat land only attracts where a house could go (#114): a flat area with no free site left (yards, spacing,
       // fires) scores like any other ground, so settlers drift off it toward free land instead of pacing on it.
-      if (canSettle(world, ix, nx, nz)) score += 3;
+      // A building site scores by the level its land supports, so walkers prefer land with room to grow.
+      if (canSettle(world, ix, nx, nz)) score += PACING.settleSiteScore[siteLevel(world, ix, nx, nz)]!;
       // Bonus for free flat sites next to the target: drifts toward larger free areas.
       for (const [ex, ez] of DIRS) if (siteFree(world, ix, nx + ex, nz + ez)) score += 0.4;
       // Gentle attraction to fertile/moist soil near rivers.
@@ -1253,6 +1278,8 @@ function release(world: WorldState, h: HouseState, popOut: number, raider = fals
   return strength;
 }
 
+const tribeHouseScratch: [number, number] = [0, 0];
+
 /** Advance all people by one tick. */
 export function stepPeople(world: WorldState, rng: () => number): void {
   removeInvalidHouses(world); // also syncs the spatial index
@@ -1265,6 +1292,10 @@ export function stepPeople(world: WorldState, rng: () => number): void {
   indexPeople(ix, world);
   const leaveGrid = (k: Walker) => moveWalkerTile(ix, k.tribe, tileIndex(ix, k.x, k.z), -1);
 
+  const tribeHouses = tribeHouseScratch;
+  tribeHouses[0] = 0; tribeHouses[1] = 0;
+  for (const h of world.houses) tribeHouses[h.tribe]!++;
+  newSitePass(ix);
   // 1. Walkers: drown, settle, or wander. Dead walkers are flagged by array index and compacted after.
   const walkers = world.walkers;
   const n = walkers.length;
@@ -1293,7 +1324,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       tx = spot[0]; tz = spot[1]; w.x = tx + 0.5; w.z = tz + 0.5;
       moveWalkerTile(ix, w.tribe, from, tileIndex(ix, w.x, w.z));
     }
-    if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; continue; }
+    if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; siteGen++; continue; }
     const stance = stanceOf(world, w);
     if (stance !== 'attack' && (w as WalkerState).raider) (w as WalkerState).raider = false; // the wave is over
     if (stance !== 'settle' || world.banners[w.tribe] === null) {
@@ -1308,21 +1339,31 @@ export function stepPeople(world: WorldState, rng: () => number): void {
     const expBanner = stance === 'settle' && world.stances[w.tribe] === 'settle' ? world.banners[w.tribe] : null;
     const expandingAway = expBanner !== null && isExpandPioneer(world, w) &&
       Math.abs(expBanner.x - tx) + Math.abs(expBanner.z - tz) > PACING.expandSettleRadius;
-    if (stance === 'settle' && !fighting && !recalling && !expandingAway && canSettle(world, ix, tx, tz)) {
-      // Waiting on a building site: settle with settleChance per tick, otherwise stay put.
-      if (rng() >= PACING.settleChance) continue;
-      const pop = Math.min(w.strength, houseCapacity(1));
-      const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0, age: 0 };
-      world.houses.push(h);
-      addHouseTile(ix, h.x, h.z);
-      addTribeHouseTile(ix, h.tribe, tileIndex(ix, h.x, h.z));
-      emitEvent(world, { kind: 'houseBuilt', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
-      w.strength -= pop; // people beyond the tent's capacity keep walking
-      setVeteran(w, 0); // the veteran bonus is combat-only and ends when the walker settles (#58)
-      if (w.strength <= 0) { leaveGrid(w); dead[i] = 1; anyDead = true; }
-      continue;
+    const seeking = stance === 'settle' && !fighting && !recalling && !expandingAway;
+    if (seeking && canSettle(world, ix, tx, tz)) {
+      // On a building site: settle with settleChance scaled by the level the land supports (#114), less so while the
+      // tribe is young. A walker waits on a site with the full chance and walks on from a cramped one when the roll fails.
+      const owned = tribeHouses[w.tribe]!;
+      const young = owned < PACING.settleChoosyHouses ? 1 - owned / PACING.settleChoosyHouses : 0;
+      const base = PACING.settleSiteChance[siteLevel(world, ix, tx, tz)]!;
+      const siteChance = base + (1 - base) * young;
+      if (rng() < PACING.settleChance * siteChance) {
+        tribeHouses[w.tribe]!++;
+        siteGen++; // the new house changes the land support around it
+        const pop = Math.min(w.strength, houseCapacity(1));
+        const h: HouseState = { id: allocId(world), tribe: w.tribe, x: tx + 0.5, z: tz + 0.5, level: 1, pop, build: 0, decay: 0, age: 0 };
+        world.houses.push(h);
+        addHouseTile(ix, h.x, h.z);
+        addTribeHouseTile(ix, h.tribe, tileIndex(ix, h.x, h.z));
+        emitEvent(world, { kind: 'houseBuilt', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
+        w.strength -= pop; // people beyond the tent's capacity keep walking
+        setVeteran(w, 0); // the veteran bonus is combat-only and ends when the walker settles (#58)
+        if (w.strength <= 0) { leaveGrid(w); dead[i] = 1; anyDead = true; }
+        continue;
+      }
+      if (siteChance >= 1) continue; // wait on a roomy site
     }
-    const baseMovePeriod = (stance === 'settle' && !fighting && !recalling && !expandingAway) ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
+    const baseMovePeriod = seeking ? PACING.walkerMoveTicks : PACING.marchMoveTicks;
     const movePeriod = isRoadTile(world, tx, tz) ? Math.max(4, Math.round(baseMovePeriod * 0.75)) : baseMovePeriod;
     if ((world.tick + w.id) % movePeriod !== 0) continue;
     if (tryBuildBridge(world, ix, w, tx, tz, rng)) continue;
@@ -1332,7 +1373,7 @@ export function stepPeople(world: WorldState, rng: () => number): void {
       tx += DIRS[d]![0]; tz += DIRS[d]![1]; w.x = tx + 0.5; w.z = tz + 0.5;
       moveWalkerTile(ix, w.tribe, from, tileIndex(ix, w.x, w.z));
       recordRoadStep(world, tx, tz);
-      if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; }
+      if (triggerSwamp(world, ix, w, tx, tz)) { leaveGrid(w); dead[i] = 1; anyDead = true; siteGen++; }
     }
   }
   if (anyDead) compactMarked(walkers, dead);
