@@ -225,7 +225,10 @@ export function createInputController(deps: InputControllerDeps): InputControlle
 
 export interface InputOptions {
   onHover?: (pick: PickResult | null, screen?: ScreenPos | null) => void;
+  /** Milliseconds between repeated raise/lower once auto-repeat has started. Default HOLD_REPEAT_MS. */
   intervalMs?: number;
+  /** Milliseconds a raise/lower must be held on one tile before auto-repeat starts. Default HOLD_DELAY_MS. */
+  holdDelayMs?: number;
 }
 
 export interface BrushHandle { dispose(): void }
@@ -249,6 +252,7 @@ export function attachInput(
     powers,
     onHover: opts.onHover,
     intervalMs: opts.intervalMs,
+    holdDelayMs: opts.holdDelayMs,
   });
 
   let rightDown: ScreenPos | null = null;

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlayerAction, PowerId } from '../src/sim/types';
 import {
-  createInputController, DRAG_DEADZONE_PX, HOLD_DELAY_MS, HOLD_REPEAT_MS, type PointerLike, type RepeatTimers,
+  attachInput, createInputController, DRAG_DEADZONE_PX, HOLD_DELAY_MS, HOLD_REPEAT_MS, type PointerLike, type RepeatTimers,
 } from '../src/ui/brush';
 import {
   actionFor, canAfford, decideInputMode, matchHotkey, toggleSelection, toggleTerrainMode, type TerrainMode,
@@ -365,5 +365,41 @@ describe('inspectTile hover info (#35)', () => {
       expect(wk.veteran).toBe(2);
       expect(walkerStrengthLabel(wk)).toBe('Str 3 (+2)');
     }
+  });
+});
+
+describe('attachInput options (#116 review)', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  /** Minimal EventTarget stand-in: attachInput only adds/removes listeners and captures the pointer. */
+  const fakeTarget = () => {
+    const ls = new Map<string, Set<(e: unknown) => void>>();
+    return {
+      addEventListener: (k: string, f: (e: unknown) => void) => { if (!ls.has(k)) ls.set(k, new Set()); ls.get(k)!.add(f); },
+      removeEventListener: (k: string, f: (e: unknown) => void) => { ls.get(k)?.delete(f); },
+      setPointerCapture: () => {},
+      fire: (k: string, e: unknown) => { for (const f of ls.get(k) ?? []) f(e); },
+    };
+  };
+
+  it('forwards holdDelayMs and intervalMs to the controller', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    vi.stubGlobal('window', fakeTarget());
+    const dom = fakeTarget();
+    const emitted: PlayerAction[] = [];
+    const pick = (p: ScreenPos): PickResult => ({
+      tile: { x: p.clientX, z: p.clientY }, vertex: { x: p.clientX, z: p.clientY }, point: { x: 0, z: 0 },
+    });
+    const handle = attachInput(dom as unknown as HTMLElement, { pick } as never, { selected: () => null, terrainMode: () => 'raise' },
+      (a) => emitted.push(a), { holdDelayMs: 1000, intervalMs: 500 });
+    dom.fire('pointerdown', { clientX: 2, clientY: 2, pointerId: 1, button: 0, shiftKey: false, ctrlKey: false });
+    expect(emitted).toHaveLength(1);
+    vi.advanceTimersByTime(HOLD_DELAY_MS + 100); // the default delay has passed, the custom one hasn't
+    expect(emitted).toHaveLength(1);
+    vi.advanceTimersByTime(1000 - HOLD_DELAY_MS); // t = 1100: first repeat
+    expect(emitted).toHaveLength(2);
+    vi.advanceTimersByTime(500); // t = 1600: second repeat after intervalMs
+    expect(emitted).toHaveLength(3);
+    handle.dispose();
   });
 });
