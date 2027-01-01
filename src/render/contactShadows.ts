@@ -217,6 +217,9 @@ export class ContactSkirts {
       extras: { aSkirt: 4 }, dynamic: o.dynamic ?? false,
     });
     // Ground decals draw before the other transparent objects (water, smoke, overlays).
+    // A Group's renderOrder becomes the groupOrder of every mesh under it, and three sorts transparent items by
+    // groupOrder first (StandardDrawingPipeline.project, RenderList reversePainterSortStable), so -1 draws the
+    // skirts before water, smoke and other overlays at group order 0.
     this.layer.group.renderOrder = -1;
   }
 

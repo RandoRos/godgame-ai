@@ -851,12 +851,12 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
   let version = 0;
   const warned = { houses: false, walkers: false };
 
-  function putWalker(x: number, y: number, z: number, yaw: number, sc: number, tribe: 0 | 1, phase: number, amount: number, variant: number, groundAt: number): void {
+  function putWalker(x: number, y: number, z: number, yaw: number, sc: number, tribe: 0 | 1, phase: number, amount: number, variant: number, groundAt: number, skirt = true): void {
     const v = variant % WV;
     if (perVariant[v] >= maxWalkers) return;
     perVariant[v]++;
     const r = WALKER_SKIRT[0] * sc;
-    walkerSkirts.add(x, groundAt, z, 0, r, r, walkerShape);
+    if (skirt) walkerSkirts.add(x, groundAt, z, 0, r, r, walkerShape);
     p.set(x, y, z);
     q.setFromAxisAngle(up, yaw);
     s.set(sc, sc, sc);
@@ -987,7 +987,8 @@ export function createEntityLayer(scene: THREE.Scene, maxHouses: number, maxWalk
           }
         }
       }
-      putWalker(v.x, wy + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant, wy);
+      // On a bridge deck there is no ground to darken: the skirt would drape onto the bank or bed below (review on #113).
+      putWalker(v.x, wy + bobY, v.z, v.yaw, sc, w.tribe, v.phase, v.bob, variant, wy, wy <= gy + 1e-3);
     }
     if (vis.size > wc) for (const [id, v] of vis) if (v.seen !== frame) vis.delete(id);
 
