@@ -21,12 +21,12 @@ Plants keep clear of houses by tier: [`CLEAR_BIG`](../../src/render/vegetation.t
 
 ## Layer: `createVegetationLayer(scene)` → [`VegetationLayer`](../../src/render/vegetation.ts#L687)
 
-[`createVegetationLayer`](../../src/render/vegetation.ts#L731) makes one `ChunkedInstances` per kind (`veg-conifer`, `veg-oak`, ..., 16-tile chunks).
+[`createVegetationLayer`](../../src/render/vegetation.ts#L733) makes one `ChunkedInstances` per kind (`veg-conifer`, `veg-oak`, ..., 16-tile chunks).
 
 | Symbol | Value | Meaning |
 |---|---|---|
-| [`VEG_LOD_DISTANCE`](../../src/render/vegetation.ts#L712) | 26 | Trees and bushes switch to low-poly beyond this. |
-| [`GRASS_RADIUS`](../../src/render/vegetation.ts#L713) | 34 | Tufts and flowers are hidden beyond this. |
+| [`VEG_LOD_DISTANCE`](../../src/render/vegetation.ts#L714) | 26 | Trees and bushes switch to low-poly beyond this. |
+| [`GRASS_RADIUS`](../../src/render/vegetation.ts#L715) | 34 | Tufts and flowers are hidden beyond this. |
 | Wind | `windPosition(time, { amp: 0.03, flutter: 0.004 })` trees, `(0.022, 0.003)` tufts | Sway amplitudes in the vertex shader ([`foliage.ts`](../../src/render/foliage.ts)). |
 | Tuft normals for GTAO | `tuftMaterial(...)`, `mrtNode = geometricNormalMRT()` | Tufts shade with a world-up normal on both faces like the ground (before #104 the DoubleSide back-face flip made them read as dark spikes), but write their facet normals to the scene pass normal attachment, so GTAO doesn't turn them black ([scene normals](post-pipeline.md#scene-normals-mrt)). |
 
@@ -38,7 +38,7 @@ the kind's canopy radius × `PLANT_SKIRTS[kind][0]` × the instance scale. Recor
 `SkirtCells`; a chunk re-scatter refills its cell and rebuilds only the skirt chunks covering it. `stats()` adds `skirts`.
 
 Wind sway runs in `positionNode`, which in three r188 runs after the instance matrix is applied. The per-plant phase therefore
-reads the instance's own origin through [`instanceOrigin()`](../../src/render/propsKit.ts#L785) (column 3 of `instanceMatrix`, no extra
+reads the instance's own origin through [`instanceOrigin()`](../../src/render/propsKit.ts#L788) (column 3 of `instanceMatrix`, no extra
 vertex buffer); before this every plant in a chunk swayed in lockstep.
 
 ## Foliage materials (#104)
@@ -82,9 +82,9 @@ A full rebuild runs only on the first build, a map size change or a density chan
 
 | Constant | Value | Meaning |
 |---|---|---|
-| [`VEG_CHUNK`](../../src/render/vegetation.ts#L715) | 16 tiles | Instancing chunk size and unit of re-scatter. |
-| [`VEG_BUDGET_MS`](../../src/render/vegetation.ts#L717) | 1 ms | Per-`update` CPU budget for the scan plus chunk re-scatters. |
-| [`VEG_SCAN_INTERVAL_MS`](../../src/render/vegetation.ts#L719) | 100 ms | Minimum time between change scans; a terrain change scans at once. |
+| [`VEG_CHUNK`](../../src/render/vegetation.ts#L717) | 16 tiles | Instancing chunk size and unit of re-scatter. |
+| [`VEG_BUDGET_MS`](../../src/render/vegetation.ts#L719) | 1 ms | Per-`update` CPU budget for the scan plus chunk re-scatters. |
+| [`VEG_SCAN_INTERVAL_MS`](../../src/render/vegetation.ts#L721) | 100 ms | Minimum time between change scans; a terrain change scans at once. |
 
 1. `update` sets a "scan wanted" flag when terrain changed, houses/swamps changed (`stateChanged`, or the state hash without
    events), or `ecology.ecoVersion` / `hydroVersion` changed.
