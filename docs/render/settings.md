@@ -1,7 +1,7 @@
 # Render settings and presets (`src/render/settings.ts`)
 
 **Purpose.** The contract between the settings panel and the renderer. [`RenderSettings`](../../src/render/settings.ts#L7) lists every
-graphics option; [`PRESETS`](../../src/render/settings.ts#L82) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L91) is `PRESETS.high`.
+graphics option; [`PRESETS`](../../src/render/settings.ts#L84) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L93) is `PRESETS.high`.
 The file has no three.js import, so the docs page and tests can import it.
 
 Apply with `view.applySettings(partialSettings)`; every field is safe to change at runtime.

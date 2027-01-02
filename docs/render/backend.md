@@ -15,7 +15,7 @@ TSL (Three Shading Language) node materials, which three compiles to WGSL for We
 | Dithering | `renderer.dithering = true`, applied in the post pipeline's output transform on both backends |
 | Shadows | `shadowMap.enabled = true`, `PCFShadowMap`, with a CSM shadow node on the sun ([sky, light, shadows](sky-light-shadows.md)) |
 
-`WebGPURenderer` needs an async `init()`. [`WorldView.ready`](../../src/render/worldView.ts#L869) is that promise; `main.ts` and the preview start
+`WebGPURenderer` needs an async `init()`. [`WorldView.ready`](../../src/render/worldView.ts#L868) is that promise; `main.ts` and the preview start
 their loops only after it resolves. `render()` and `resize()` do nothing until then.
 
 ## `detectGpuCapabilities(renderer)`

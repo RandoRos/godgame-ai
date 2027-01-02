@@ -1,7 +1,7 @@
 # World view (`src/render/worldView.ts`)
 
-**Purpose.** The only render entry point used by `main.ts`, the previews and the UI. [`createWorldView`](../../src/render/worldView.ts#L114)
-builds the renderer, scene, camera and every render layer, and returns a [`WorldView`](../../src/render/worldView.ts#L34). It reads
+**Purpose.** The only render entry point used by `main.ts`, the previews and the UI. [`createWorldView`](../../src/render/worldView.ts#L115)
+builds the renderer, scene, camera and every render layer, and returns a [`WorldView`](../../src/render/worldView.ts#L35). It reads
 `WorldState` and never writes it.
 
 ## The `WorldView` interface
@@ -26,14 +26,14 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 
 | Symbol | Value | Meaning |
 |---|---|---|
-| [`MAX_HOUSES`](../../src/render/worldView.ts#L85) | 2048 | House instance capacity passed to the entity layer. |
-| [`MAX_WALKERS`](../../src/render/worldView.ts#L86) | 4096 | Walker instance capacity. |
-| [`MAX_SWAMPS`](../../src/render/worldView.ts#L87) | 4096 | Swamps beyond this are not drawn (one console warning). |
-| [`WATER_Y`](../../src/render/worldView.ts#L93) | `WATER_LEVEL + 0.2` | Water surface height, slightly above the sim water level so flat tiles at 0 read as shallow water. |
-| [`FOG_DENSITY`](../../src/render/worldView.ts#L105) | 0.0024 | `FogExp2` density, multiplied by `fogDensity`. |
-| [`TERRAIN_PIXEL_ERROR`](../../src/render/worldView.ts#L107) | 2 | Terrain LOD target error in drawing-buffer pixels. |
-| [`SUN_AZIMUTH`](../../src/render/worldView.ts#L110), [`SUN_ELEVATION`](../../src/render/worldView.ts#L111) | 2.0 rad, 38° | Initial sun angles before settings apply (settings default: 2.0 and 0.66 rad, about 38°). |
-| [`SUN_DISTANCE`](../../src/render/worldView.ts#L112) | 120 | Sun distance from its target, used to place the light. |
+| [`MAX_HOUSES`](../../src/render/worldView.ts#L86) | 2048 | House instance capacity passed to the entity layer. |
+| [`MAX_WALKERS`](../../src/render/worldView.ts#L87) | 4096 | Walker instance capacity. |
+| [`MAX_SWAMPS`](../../src/render/worldView.ts#L88) | 4096 | Swamps beyond this are not drawn (one console warning). |
+| [`WATER_Y`](../../src/render/worldView.ts#L94) | `WATER_LEVEL + 0.2` | Water surface height, slightly above the sim water level so flat tiles at 0 read as shallow water. |
+| [`FOG_DENSITY`](../../src/render/worldView.ts#L106) | 0.0024 | `FogExp2` density, multiplied by `fogDensity`. |
+| [`TERRAIN_PIXEL_ERROR`](../../src/render/worldView.ts#L108) | 2 | Terrain LOD target error in drawing-buffer pixels. |
+| [`SUN_AZIMUTH`](../../src/render/worldView.ts#L111), [`SUN_ELEVATION`](../../src/render/worldView.ts#L112) | 2.0 rad, 38° | Initial sun angles before settings apply (settings default: 2.0 and 0.66 rad, about 38°). |
+| [`SUN_DISTANCE`](../../src/render/worldView.ts#L113) | 120 | Sun distance from its target, used to place the light. |
 | [`OCEAN_KEYS`](../../src/render/worldView.ts#L84) | 8 keys | Settings forwarded to the ocean, freshwater and terrain seabed mode. |
 
 Scene and renderer defaults set here: fog colour `(0.62, 0.7, 0.78)`; `scene.environmentIntensity` from the
