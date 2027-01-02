@@ -28,7 +28,7 @@ import {
   CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NU_MAX, GRID_NV, LINGER_TICKS, SEA_Y,
   buildWaveField, createWaveField, fallAxis, fallNoise, fallStrength,
   FALL_FREQ, SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase, wreckBudget,
-  waveClock,
+  waveClock, waveStartTick,
   type TsunamiFxSource, type WaveClock, type WaveField,
   WRECK_STRAND,
 } from './tsunamiFxLogic';
@@ -698,9 +698,11 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   /** Stateless spray: every particle is a hash of (wave, emitter, index) and the wave's timeline. */
   function emitSpray(slot: Slot, now: number, ground: (x: number, z: number) => number): void {
     const w = slot.wave!, f = slot.field, fr = f.frame, id = w.id;
+    const start = waveStartTick(w);
+    if (now < start) return;
     const halfW = GRID_HALF_W - 1.2;
     const S = sprayScale;
-    const travel = Math.max(1, w.landfallTick - w.castTick);
+    const travel = Math.max(1, w.landfallTick - start);
     const spd = Math.max(0.5, fr.uCoast) / travel;
     /** Crest height at (u, v) at tick t: taper across, and the shoaling / breaking against a dry shore. */
     const crestAt = (t: number, u: number, v: number): number => {
@@ -712,10 +714,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // A1. Whitewater riding the lip: dense, sunlit clumps along the crest, thrown forward with the lip.
     if (now < w.landfallTick + 3.5) {
       const rate = 46 * S * CREST_K, life = 3.4;
-      span(now, rate, life, w.castTick + 2, w.landfallTick + 3);
+      span(now, rate, life, start + 2, w.landfallTick + 3);
       const uNow = crestU(w, fr, now);
       for (let j = j0; j <= j1 && uNow > -1e9; j++) {
-        const b = w.castTick + 2 + j / rate, age = now - b;
+        const b = start + 2 + j / rate, age = now - b;
         if (age < 0 || age > life) continue;
         const h1 = hash2(id * 13 + 1, j), h2 = hash2(id * 13 + 2, j), h3 = hash2(id * 13 + 3, j);
         const v = (h1 - 0.5) * 2 * halfW;
@@ -739,9 +741,9 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // A2. Spindrift torn off the crest and blown up and back in streaky plumes.
     {
       const rate = 13 * S * CREST_K, life = 8;
-      span(now, rate, life, w.castTick + 5, w.landfallTick + 1);
+      span(now, rate, life, start + 5, w.landfallTick + 1);
       for (let j = j0; j <= j1; j++) {
-        const b = w.castTick + 5 + j / rate, age = now - b;
+        const b = start + 5 + j / rate, age = now - b;
         if (age < 0 || age > life) continue;
         const h1 = hash2(id * 13 + 4, j), h2 = hash2(id * 13 + 5, j), h3 = hash2(id * 13 + 6, j);
         const v = (h1 - 0.5) * 2 * halfW;
@@ -762,9 +764,9 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // A3. Mist blown off the back of the crest by the wind, drifting back and to one side as it spreads and thins.
     {
       const rate = 5 * S * CREST_K, life = 12;
-      span(now, rate, life, w.castTick + 8, w.landfallTick + 2);
+      span(now, rate, life, start + 8, w.landfallTick + 2);
       for (let j = j0; j <= j1; j++) {
-        const b = w.castTick + 8 + j / rate, age = now - b;
+        const b = start + 8 + j / rate, age = now - b;
         if (age < 0 || age > life) continue;
         const h1 = hash2(id * 13 + 17, j), h2 = hash2(id * 13 + 18, j), h3 = hash2(id * 13 + 19, j);
         const v = (h1 - 0.5) * 2 * (halfW - 1);
@@ -1147,6 +1149,11 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const n = terrain.size * terrain.size;
         if (tileTick.length < n) { tileTick = new Float32Array(n); tileD = new Float32Array(n); }
         buildWaveField(slot.wave, terrain, ground, slot.field, tileTick, tileD);
+      }
+      // During the pre-wave warning lead (castTick .. waveStartTick), keep the sea calm and free of draws.
+      if (now < waveStartTick(slot.wave)) {
+        slot.mesh.visible = false;
+        continue;
       }
       writeSheet(slot, now);
       slot.mesh.visible = true;

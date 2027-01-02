@@ -86,6 +86,17 @@ export const SEA_Y = WATER_LEVEL + 0.2;
 
 export type TsunamiFxPhase = 'incoming' | 'landed' | 'receding' | 'linger' | 'done';
 
+/**
+ * Ticks before landfall during which the visible wave wall rises offshore and rolls into the coast (3.5 s).
+ * When `tsunamiTravelTicks` is longer (7 s), the earlier half is the warning lead before the wave appears on the horizon.
+ */
+export const WAVE_APPROACH_TICKS = 35;
+
+/** Tick the visible swell leaves its offshore origin (`castTick` for short waves, `landfallTick - WAVE_APPROACH_TICKS` for longer warnings). */
+export function waveStartTick(w: TsunamiFxSource): number {
+  return Math.max(w.castTick, w.landfallTick - WAVE_APPROACH_TICKS);
+}
+
 /** Phase of the visual at fractional tick `now`. 'linger' = after the sim removed the wave, wet ground fading. */
 export function fxPhase(w: TsunamiFxSource, now: number): TsunamiFxPhase {
   if (now < w.landfallTick) return 'incoming';
@@ -294,7 +305,8 @@ export function buildWaveField(
     tileTick[t.z * n + t.x] = t.tick - ARRIVAL_LEAD;
     tileD[t.z * n + t.x] = t.d;
   }
-  const travel = Math.max(1, w.landfallTick - w.castTick);
+  const start = waveStartTick(w);
+  const travel = Math.max(1, w.landfallTick - start);
   const uc = Math.max(0.5, f.uCoast);
   // Arrival and d of tile (tx, tz), or NaN when the wave never reaches it (dry land outside the plan).
   let outD = 0;
@@ -302,7 +314,7 @@ export function buildWaveField(
   // tiles along a coast the wave never floods don't drape a curtain or sawtooth up the shore.
   let onLand = false;
   const seaTimeline = (u: number): number =>
-    u <= uc ? w.castTick + travel * u / uc : w.landfallTick + (u - uc) * 3 - ARRIVAL_LEAD;
+    u <= uc ? start + travel * u / uc : w.landfallTick + (u - uc) * 3 - ARRIVAL_LEAD;
   const tileArrival = (tx: number, tz: number): number => {
     const cx = tx + 0.5, cz = tz + 0.5;
     const u = (cx - f.ox) * f.dx + (cz - f.oz) * f.dz; // u from the grid origin
@@ -553,10 +565,12 @@ export interface WaveClock {
 }
 
 export function waveClock(w: TsunamiFxSource, now: number, dMax: number, out: WaveClock, uCoast = 9): WaveClock {
-  const travel = Math.max(1, w.landfallTick - w.castTick);
-  const prog = Math.min(1, Math.max(0, (now - w.castTick) / travel));
-  // Rises out of the sea quickly, then keeps growing as it shoals toward the coast.
-  const grow = 0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8);
+  const start = waveStartTick(w);
+  const travel = Math.max(1, w.landfallTick - start);
+  const prog = Math.min(1, Math.max(0, (now - start) / travel));
+  // Rises out of the sea quickly once the approach begins, then keeps growing as it shoals toward the coast.
+  const rise = now < start ? 0 : start > w.castTick ? smooth(start, start + 3, now) : 1;
+  const grow = rise * (0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8));
   // The crest collapses into the land bore over the first ticks after landfall.
   const collapse = 1 - smooth(w.landfallTick + COLLAPSE_HOLD, w.landfallTick + COLLAPSE_TICKS, now);
   out.speed = Math.max(0.5, uCoast) / travel;
@@ -577,9 +591,11 @@ export function waveClock(w: TsunamiFxSource, now: number, dMax: number, out: Wa
 
 /** Sea crest height (before the across taper) at tick `t`, as waveClock computes it. */
 export function crestHeightAt(w: TsunamiFxSource, t: number): number {
-  const travel = Math.max(1, w.landfallTick - w.castTick);
-  const prog = Math.min(1, Math.max(0, (t - w.castTick) / travel));
-  const grow = 0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8);
+  const start = waveStartTick(w);
+  const travel = Math.max(1, w.landfallTick - start);
+  const prog = Math.min(1, Math.max(0, (t - start) / travel));
+  const rise = t < start ? 0 : start > w.castTick ? smooth(start, start + 3, t) : 1;
+  const grow = rise * (0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8));
   return CREST_HEIGHT * grow * (1 - smooth(w.landfallTick + COLLAPSE_HOLD, w.landfallTick + COLLAPSE_TICKS, t));
 }
 
@@ -727,9 +743,10 @@ export function sampleWater(
 
 /** Crest position along the wave (tiles from the grid origin) at `now` while incoming; -Infinity otherwise. */
 export function crestU(w: TsunamiFxSource, f: WaveFrame, now: number): number {
-  if (now < w.castTick || now >= w.landfallTick + 3.5) return -Infinity;
-  const travel = Math.max(1, w.landfallTick - w.castTick);
-  return Math.max(0.5, f.uCoast) * Math.min(1.05, (now - w.castTick) / travel);
+  const start = waveStartTick(w);
+  if (now < start || now >= w.landfallTick + 3.5) return -Infinity;
+  const travel = Math.max(1, w.landfallTick - start);
+  return Math.max(0.5, f.uCoast) * Math.min(1.05, (now - start) / travel);
 }
 
 /** Deterministic hash of two integers to [0, 1). */
