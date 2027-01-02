@@ -63,7 +63,55 @@ export interface Fire {
   stageTicks: number;
 }
 
-export type PowerId = 'earthquake' | 'swamp' | 'flood';
+export type PowerId = 'earthquake' | 'swamp' | 'tsunami';
+
+/** One land tile a Tsunami reaches (#44), integer tile coords. */
+export interface TsunamiTile {
+  x: number;
+  z: number;
+  /** Distance the wave ran inland to reach the tile, in tiles (0 = first land; river tiles count less). */
+  d: number;
+  /** Tick the wave front reaches the tile. */
+  tick: number;
+}
+
+/**
+ * A Tsunami in flight (#44). Created by the cast, advanced by tickWorld, dropped at `recedeTick`. Plain data.
+ * Phases: 'incoming' (castTick..landfallTick, rolling in from `origin`), 'landed' (tiles are hit in order until
+ * endTick), 'receding' (endTick..recedeTick, the water drains back). Terrain is never changed.
+ */
+export interface Tsunami {
+  id: number;
+  /** Caster. */
+  tribe: TribeId;
+  /** Target point (world coords). */
+  x: number;
+  z: number;
+  /** Where the wave rises at sea at castTick (world coords). */
+  originX: number;
+  originZ: number;
+  /** Unit travel direction on the ground plane, from the sea inland. */
+  dirX: number;
+  dirZ: number;
+  castTick: number;
+  /** Tick the front reaches the first land tile (`tsunamiHit`). */
+  landfallTick: number;
+  /** Tick the last tile is reached (`tsunamiEnded`). */
+  endTick: number;
+  /** Tick the water has drained back; the wave is removed from `world.tsunamis` then. */
+  recedeTick: number;
+  phase: 'incoming' | 'landed' | 'receding';
+  /** Land tiles reached, in hit order (tick, then d, then row-major). */
+  tiles: TsunamiTile[];
+  /** Sim bookkeeping: index of the next tile to hit. */
+  next: number;
+  /** Sim bookkeeping: walkers already hit (each walker is hit once per wave). */
+  hitWalkers: number[];
+  /** People killed so far, per tribe. */
+  killed: [number, number];
+  /** Houses destroyed so far, per tribe. */
+  housesDestroyed: [number, number];
+}
 
 /** Tribe-wide behaviour directive (Populous-style). */
 export type TribeStance = 'settle' | 'gather' | 'attack';
@@ -180,12 +228,18 @@ export type SimEvent =
   | { kind: 'ruinCleared'; tick: number; id: number; tribe: TribeId; x: number; z: number; level: number }
   | { kind: 'walkerSpawned'; tick: number; id: number; tribe: TribeId; x: number; z: number; strength: number; reason: 'release' | 'evict' }
   | { kind: 'walkerMerged'; tick: number; survivorId: number; absorbedId: number; tribe: TribeId; x: number; z: number; strength: number }
-  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' | 'combat' | 'quake' }
+  | { kind: 'walkerDied'; tick: number; id: number; tribe: TribeId; x: number; z: number; cause: 'drown' | 'swamp' | 'combat' | 'quake' | 'tsunami' }
   | { kind: 'combatHit'; tick: number; attackerId: number; defenderId: number; attackerTribe: TribeId; x: number; z: number; damage: number; highGround: boolean }
   | { kind: 'swampCreated'; tick: number; tribe: TribeId; x: number; z: number }
   | { kind: 'swampConsumed'; tick: number; tribe: TribeId; x: number; z: number; reason: 'triggered' | 'flooded' }
-  /** A disaster (Earthquake) killed people at (x, z): `killed[tribe]` = people lost (walker strength + house population). */
-  | { kind: 'disasterCasualties'; tick: number; cause: 'quake'; x: number; z: number; killed: [number, number] }
+  /** A disaster (Earthquake, Tsunami) killed people at (x, z): `killed[tribe]` = people lost (walker strength + house population). */
+  | { kind: 'disasterCasualties'; tick: number; cause: 'quake' | 'tsunami'; x: number; z: number; killed: [number, number] }
+  /** A Tsunami was cast (#44); it reaches land at `landfallTick`. Full state in `world.tsunamis` (same `id`). */
+  | { kind: 'tsunamiIncoming'; tick: number; id: number; tribe: TribeId; x: number; z: number; landfallTick: number }
+  /** A Tsunami reached land (at its landfall tick). (x, z) is the target. */
+  | { kind: 'tsunamiHit'; tick: number; id: number; tribe: TribeId; x: number; z: number }
+  /** A Tsunami reached its last tile; it drains back until its `recedeTick`. Totals for the whole wave. */
+  | { kind: 'tsunamiEnded'; tick: number; id: number; tribe: TribeId; x: number; z: number; killed: [number, number]; housesDestroyed: [number, number] }
   | { kind: 'riversUpdated'; tick: number }
   | { kind: 'gameOver'; tick: number; winner: TribeId };
 
@@ -248,4 +302,6 @@ export interface WorldState {
   repairs?: RepairJob[];
   /** Per tribe, the tick from which each power can be cast again (`PACING.powerCooldownTicks`). Missing = ready. */
   powerReadyAt?: [Partial<Record<PowerId, number>>, Partial<Record<PowerId, number>>];
+  /** Tsunamis in flight (#44), in cast order. Optional for hand-built worlds; undefined = none. */
+  tsunamis?: Tsunami[];
 }

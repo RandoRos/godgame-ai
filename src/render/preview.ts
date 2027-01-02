@@ -7,7 +7,9 @@ import type { RiverFixture } from './freshwaterFixture';
 import { forestCanopy, packVillages, pickFires } from './previewLayout';
 import type { QualityPreset } from './settings';
 import { WATER_LEVEL } from '../sim/types';
-import type { Fire, FireStage, Terrain, TribeId, WorldState } from '../sim/types';
+import type { Fire, FireStage, House, Terrain, TribeId, Tsunami, Walker, WorldState } from '../sim/types';
+import { predictTsunami } from '../sim/tsunami';
+import { PACING } from '../sim/pacing';
 
 const SIZE = 64;
 const N = SIZE + 1;
@@ -89,6 +91,8 @@ const QS = new URLSearchParams(typeof location === 'undefined' ? '' : location.s
 /** scale=endgoal: the end-goal stress preset (implies perf=1). */
 const ENDGOAL = QS.get('scale') === 'endgoal';
 const PERF = QS.get('perf') === '1' || ENDGOAL;
+/** view=tsunami&terrace=1: a terraced south coast for the Tsunami (cascades over two steps). */
+const TERRACE_FIX = QS.get('view') === 'tsunami' && QS.get('terrace') === '1' && !ENDGOAL;
 /** The end-goal preset's world: the river fixture (rivers, falls, lake, delta) with villages and a forest. */
 const ENDGOAL_FIXTURE: RiverFixture | null = ENDGOAL ? createRiverFixture() : null;
 export const PREVIEW_HOUSES: PreviewHouse[] = buildHouses(PERF, ENDGOAL_FIXTURE);
@@ -114,6 +118,13 @@ class FakeTerrain implements Terrain {
       }
     }
     for (let i = 0; i < h.length; i++) this.propagate(i);
+    // view=tsunami&terrace=1 (#44): terrace the south coast (x 13..31) so the default wave there climbs two steps,
+    // pours down into a level-1 trough and climbs again: rows z 60..51 get levels 0 1 1 2 2 1 1 2 2 3.
+    if (TERRACE_FIX) {
+      const rows: Record<number, number> = { 60: 0, 59: 1, 58: 1, 57: 2, 56: 2, 55: 1, 54: 1, 53: 2, 52: 2, 51: 3 };
+      for (let z = 51; z <= 60; z++) for (let x = 13; x <= 31; x++) h[z * N + x] = rows[z]!;
+      for (let z = 51; z <= 60; z++) for (let x = 13; x <= 31; x++) this.propagate(z * N + x);
+    }
     // Flat village plateaus (level 2) with a raised castle terrace (level 3).
     const flatten = (x0: number, z0: number, x1: number, z1: number, lvl: number): void => {
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) h[z * N + x] = lvl;
@@ -172,6 +183,11 @@ class FakeTerrain implements Terrain {
  * view=fire (#77): the house of `tier` (default 3; red=1 for the rival's) burns at stage=1|2|3 (ignition, engulfed,
  * ruin; default 2), p=0..1 progress through the stage (default 0.5), cycle=1 plays ignition -> engulfed -> ruin in a
  * loop (PREVIEW_FIRE_TICKS), fires=all sets every house of the framed village on fire at mixed stages (perf check).
+ * view=tsunami (#44): a Tsunami from the sim's predictor (`predictTsunami`) aimed at tx,tz (default the blue village's
+ * west coast) frozen tt ticks after the cast (fractions allowed; default 12 ticks before landfall; 70 = landfall), or tt=loop to play it;
+ * houses and walkers on tiles the wave has reached are gone, as in the sim. With scale=endgoal (perf), tx,tz default
+ * to the east coast below the red village (51.5,43.5: ~60 lowland tiles flooded). terrace=1 terraces the south coast
+ * (levels 0 1 1 2 2 1 1 2 2 3 inland) and aims there (22.5,60.5), so the flood crosses steps and cascades.
  */
 export interface PreviewOptions {
   /** Called every frame after `view.update` (previewMain.ts wires the fire audio here). */
@@ -205,7 +221,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     world.walkers.push({ id: 100 + i, tribe: a.tribe, x: a.x + 0.5, z: a.z + 0.5, strength: 1 + (i % 5) });
   }
   // A 3x3 swamp patch (south-west on the island, on free lowland east of the red village in the end-goal preset).
-  const [swx, swz] = ENDGOAL ? [48, 49] : [27, 54];
+  const [swx, swz] = ENDGOAL ? [48, 49] : TERRACE_FIX ? [40, 57] : [27, 54];
   if (!riverView) for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: swx + dx, z: swz + dz, tribe: 1 });
   // scale=endgoal: ENDGOAL_FIRES houses spread over both villages burn at stages 1, 2, 3 (halfway through each).
   if (ENDGOAL && qs.get('view') !== 'fire') {
@@ -241,6 +257,54 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     world.fires = fires;
   }
 
+  // view=tsunami: one wave built like castTsunami (castTick 0), frozen or looped by `tt`.
+  const tsuView = qs.get('view') === 'tsunami';
+  let tsuWave: Tsunami | null = null;
+  const tsuHouses: House[] = world.houses.slice();
+  const tsuWalkers: Walker[] = world.walkers.slice();
+  const ttQ = qs.get('tt') ?? String(Math.max(0, PACING.tsunamiTravelTicks - 12));
+  if (tsuView) {
+    const [dx, dz] = ENDGOAL ? [51.5, 43.5] : TERRACE_FIX ? [22.5, 60.5] : [4.5, 16.5];
+    let tx = Number(qs.get('tx') ?? dx), tz = Number(qs.get('tz') ?? dz);
+    let plan = predictTsunami(world, tx, tz);
+    // No coast in reach of the target: take the nearest target (rings of 1..16 tiles, fixed order) that has one.
+    for (let r = 1; !plan && r <= 16; r++) {
+      for (let a = 0; !plan && a < 8 * r; a++) {
+        const ang = (a / (8 * r)) * Math.PI * 2;
+        const x = Math.floor(tx + Math.cos(ang) * r) + 0.5, z = Math.floor(tz + Math.sin(ang) * r) + 0.5;
+        plan = predictTsunami(world, x, z);
+        if (plan) { tx = x; tz = z; }
+      }
+    }
+    if (plan) {
+      const landfallTick = PACING.tsunamiTravelTicks;
+      const tiles = plan.tiles.map((c) => ({ ...c, tick: landfallTick + Math.round(c.d * PACING.tsunamiTicksPerTile) }));
+      tiles.sort((a, b) => a.tick - b.tick || a.d - b.d || a.z - b.z || a.x - b.x);
+      const endTick = tiles[tiles.length - 1]!.tick;
+      tsuWave = {
+        id: 9001, tribe: 1, x: tx, z: tz, originX: plan.originX, originZ: plan.originZ, dirX: plan.dirX, dirZ: plan.dirZ,
+        castTick: 0, landfallTick, endTick, recedeTick: endTick + PACING.tsunamiRecedeTicks, phase: 'incoming',
+        tiles, next: 0, hitWalkers: [], killed: [0, 0], housesDestroyed: [0, 0],
+      };
+    } else console.warn(`[preview] view=tsunami: no wave for target ${tx},${tz}`);
+  }
+  const tsuHitTick = new Map<number, number>();
+  if (tsuWave) for (const c of tsuWave.tiles) tsuHitTick.set(c.z * SIZE + c.x, c.tick);
+  const tsuHit = (x: number, z: number, tick: number): boolean => (tsuHitTick.get(Math.floor(z) * SIZE + Math.floor(x)) ?? Infinity) <= tick;
+  /** Sets world.tick, world.tsunamis, houses and walkers for `tt` ticks after the cast; returns the sub-tick fraction. */
+  const applyTsunami = (tt: number): number => {
+    const w = tsuWave!;
+    const tick = Math.floor(tt);
+    world.tick = tick;
+    w.phase = tick < w.landfallTick ? 'incoming' : tick < w.endTick ? 'landed' : 'receding';
+    world.tsunamis = tick < w.recedeTick ? [w] : [];
+    world.houses = tsuHouses.filter((h) => !tsuHit(h.x, h.z, tick));
+    world.walkers = tsuWalkers.filter((p) => !tsuHit(p.x, p.z, tick));
+    return tt - tick;
+  };
+  let tsuAlpha = 0;
+  if (tsuWave && ttQ !== 'loop') tsuAlpha = applyTsunami(Number(ttQ) || 0);
+
   let raf = 0;
   let hq = true;
   const onKey = (e: KeyboardEvent): void => {
@@ -275,7 +339,17 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     delta: [1.95, 11, 9, 54, 33, 0.8],
   };
   const shot = riverView || (ENDGOAL && q.has('shot')) ? RIVER_SHOTS[q.get('shot') ?? 'wide'] ?? RIVER_SHOTS.wide! : undefined;
-  const cam = shot
+  // view=tsunami: the default game camera's pitch (~45°), standing inland to the side of the wave's path, looking
+  // back out to sea over the target so the swell, the landfall and the run over the village all fit. Framed for the
+  // 14-tile band (about 30 tiles of swell with its tapered ends): a little farther back (dist 17, height 18) and
+  // looking 2 tiles inland of the target (was 15, 16 and 4 for the 7-tile band).
+  const tsuCam = tsuWave
+    ? (() => {
+      const w = tsuWave, lx = w.x + w.dirX * 2, lz = w.z + w.dirZ * 2;
+      return { angle: num('angle', Math.atan2(w.dirZ, w.dirX) + 0.55), dist: num('dist', 17), height: num('height', 18), x: num('x', lx), z: num('z', lz), lookY: num('lookY', 1.2) };
+    })()
+    : undefined;
+  const cam = tsuCam ?? (shot
     ? { angle: num('angle', shot[0]), dist: num('dist', shot[1]), height: num('height', shot[2]), x: num('x', shot[3]), z: num('z', shot[4]), lookY: num('lookY', shot[5]) }
     : vo
     ? { angle: q.has('angle') ? Number(q.get('angle')) : vo[2] ? -1.9 : 1.25, dist: num('dist', 13), height: num('height', vy + 13), x: num('x', vo[0] + 10), z: num('z', vo[1] + 9.5), lookY: num('lookY', vy) }
@@ -288,7 +362,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
       x: num('x', focus ? focus.x + 0.5 : 32),
       z: num('z', focus ? focus.z + 0.5 : 32),
       lookY: num('lookY', focus ? fy + 0.25 + tier * 0.05 + (fireView ? 0.6 + tier * 0.12 : 0) : 7),
-    };
+    });
   // Debug: hide=veg,houses,walkers hides layers by mesh name prefix.
   const hide = (q.get('hide') ?? '').split(',').filter(Boolean);
   // Debug probe for screenshot reviews: __probe(u, v) -> what is under normalised screen point (u, v).
@@ -296,6 +370,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   Object.assign(window as object, {
     __view: view,
     __world: world,
+    __tsunami: () => tsuWave,
     __probe: (u: number, v: number) => {
       rc.setFromCamera(new THREE.Vector2(u * 2 - 1, 1 - v * 2), view.camera);
       const hit = rc.intersectObjects(view.scene.children.filter((o) => o.visible && o.name !== ''), false)[0]
@@ -353,7 +428,10 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
       while (stage < 3 && k >= PREVIEW_FIRE_TICKS[stage]) { k -= PREVIEW_FIRE_TICKS[stage]; stage = (stage + 1) as FireStage; }
       for (const f of world.fires) { f.stage = stage; f.stageTicks = PREVIEW_FIRE_TICKS[stage]; f.ticksLeft = f.stageTicks - k; }
     }
-    world.walkers.forEach((w, i) => {
+    if (tsuWave && ttQ === 'loop') tsuAlpha = applyTsunami((t * 10) % (tsuWave.recedeTick + 40));
+    const live = tsuWave ? new Set(world.walkers) : null;
+    (tsuWave ? tsuWalkers : world.walkers).forEach((w, i) => {
+      if (live && !live.has(w)) return;
       const [a, b] = routes[i];
       // Ping-pong along the route at ~0.6 tiles/s, offset sideways so walkers do not stack.
       const ax = a.x + 0.5 + 0.9, az = a.z + 0.5 + 0.9, bx = b.x + 0.5 + 0.9, bz = b.z + 0.5 + 0.9;
@@ -370,7 +448,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     view.camera.position.set(cx, Math.max(cam.height, groundY(terrain, cx, cz) + 0.8), cz);
     view.camera.lookAt(cam.x, cam.lookY, cam.z);
     const upd = (): void => {
-      view.update(world);
+      view.update(world, undefined, tsuAlpha);
       opts.onFrame?.(view);
       if (hide.length) view.scene.traverse((o) => { if (hide.some((h) => o.name.startsWith(h))) o.visible = false; });
     };
@@ -386,6 +464,13 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     if (PERF) {
       probe = createPerfProbe(view.renderer, view.scene, view.camera);
       Object.assign(window as object, { __perf: probe });
+    }
+    // view=tsunami with a frozen tt: show the layer the cast first (tick 0, every house standing), as the game does,
+    // so it records the houses on the wave's tiles and draws their wreckage at tt.
+    if (tsuWave && ttQ !== 'loop') {
+      applyTsunami(0);
+      view.update(world, undefined, 0);
+      tsuAlpha = applyTsunami(Number(ttQ) || 0);
     }
     loop();
   });

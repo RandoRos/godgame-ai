@@ -29,7 +29,7 @@ export const LOAD_STAGES: readonly LoadStage[] = [
 /** Tip lines. `[[k]]` marks a key cap. */
 export const LOAD_TIPS: readonly string[] = [
   'Press [[1]] to raise land and [[2]] to lower it. Followers only settle on flat ground.',
-  'Divine powers: [[3]] Swamp, [[4]] Earthquake, [[5]] Flood. Each one costs mana.',
+  'Divine powers: [[3]] Swamp, [[4]] Earthquake, [[5]] Tsunami. Each one costs mana.',
   'Orders: [[Q]] recall home, [[F]] expand village, [[E]] defend, [[R]] attack, [[X]] cancel.',
   'Press [[F2]] to open the visual settings and pick a quality preset.',
   'Press [[`]] to open the debug panel with speed, pause and step controls.',

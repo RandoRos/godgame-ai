@@ -8,10 +8,10 @@ and [water barriers and bridges](bridges-and-pathfinding.md).
 
 ## House tiers
 
-[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L298)). Names come from
+[`HOUSE_LEVELS`](../../src/sim/types.ts#L31) = 5 (also [`MAX_HOUSE_LEVEL`](../../src/sim/pacing.ts#L326)). Names come from
 [`HOUSE_LEVEL_NAMES`](../../src/ui/debugPanelLogic.ts#L12) in the UI.
 
-| Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L356)) | Capacity | Build time from previous | Growth per person |
+| Level | Name | Land needed ([`houseLevelFor`](../../src/sim/people.ts#L372)) | Capacity | Build time from previous | Growth per person |
 |---|---|---|---|---|---|
 | 1 | Tent | The tile itself is flat. | 3 | (founded) | 600 ticks (60 s) |
 | 2 | Hut | ≥ `hutFree3x3` (7) free tiles in the 3×3. | 5 | 450 (45 s) | 500 (50 s) |
@@ -27,19 +27,20 @@ All numbers come from [`PACING`](../../src/sim/pacing.ts#L6); see [pacing](pacin
 
 | Symbol | Signature / value | Notes |
 |---|---|---|
-| [`stepPeople`](../../src/sim/people.ts#L1284) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
-| [`houseLevelFor`](../../src/sim/people.ts#L356) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
+| [`stepPeople`](../../src/sim/people.ts#L1300) | `(world, rng) => void` | Called by `tickWorld` once per tick. |
+| [`houseLevelFor`](../../src/sim/people.ts#L372) | `(world, tx, tz) => 0..5` | Highest level the land supports (0 if the tile isn't flat). |
 | [`housePopulation`](../../src/sim/people.ts#L59) | `(house) => number` | Whole persons (floor of the fractional `pop`). |
 | [`houseCapacity`](../../src/sim/people.ts#L80) | `(level) => number` | `PACING.capacity[level]`, level clamped to 1..5. |
 | [`houseBuildProgress`](../../src/sim/people.ts#L85) | `(house) => [0, 1)` | Progress toward the next level. |
 | [`tribePopulation`](../../src/sim/people.ts#L92) | `(world, tribe) => number` | House population plus walker strength. Used by the HUD and AI. |
 | [`addWalker`](../../src/sim/people.ts#L244) | `(world, tribe, tx, tz, strength = 1) => Walker` | Spawns at the tile centre. |
 | [`allocId`](../../src/sim/people.ts#L233) | `(world) => number` | Id counter kept in a `WeakMap`, seeded from existing ids. |
-| [`houseUpgradeInfo`](../../src/sim/people.ts#L419) | `(world, house) => HouseUpgradeInfo` | Read-only snapshot for the [inspect tooltip](../ui/inspect-tooltip.md): level, supported level, population, capacity, progress, `remainingTicks`, free tiles in the 3×3/5×5 and what the next tier needs, timber and fertility multipliers, `downgrading`, veteran bonus and time to the next one. |
+| [`houseUpgradeInfo`](../../src/sim/people.ts#L435) | `(world, house) => HouseUpgradeInfo` | Read-only snapshot for the [inspect tooltip](../ui/inspect-tooltip.md): level, supported level, population, capacity, progress, `remainingTicks`, free tiles in the 3×3/5×5 and what the next tier needs, timber and fertility multipliers, `downgrading`, veteran bonus and time to the next one. |
 | [`houseStrengthBonus`](../../src/sim/people.ts#L52) | `(house) => number` | [Veteran](veterans-and-soldiers.md) strength bonus. |
 | [`isRaider`](../../src/sim/people.ts#L124), [`isSoldier`](../../src/sim/people.ts#L129), [`isPioneer`](../../src/sim/people.ts#L162) | `(walker) => boolean` | Sim-private walker flags: drafted into a partial wave, released by a castle, sent to an Expand banner. |
 | [`removeInvalidHouses`](../../src/sim/people.ts#L284) | `(world) => number[]` | Destroys houses on tiles that are no longer flat or that carry river or lake water; returns their ids. |
-| [`combatPower`](../../src/sim/people.ts#L838) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
+| [`destroyHouse`](../../src/sim/people.ts#L326) | `(world, house) => Walker[]` | Destroys one house at once (Tsunami, #44) and releases its people the same way; returns the new walkers. |
+| [`combatPower`](../../src/sim/people.ts#L854) | `(strength, dh) => number` | `strength × (1 + clamp(dh × highGroundBonus, −0.25, 0.5))`. |
 | [`swampAt`](../../src/sim/people.ts#L257) | `(world, tx, tz) => Swamp \| undefined` | Linear search; hot paths use the spatial index first. |
 | [`MAX_STRENGTH`](../../src/sim/people.ts#L21) | 8 | `PACING.maxStrength`. |
 | [`damageHouse`](../../src/sim/people.ts#L67) | `(house, lost, levels) => number` | Disaster damage (#99): up to `lost` people die (at least one stays) and the house drops `levels` levels (not below tent; build progress and decay reset). Returns the people killed; the caller emits events. Used by [`applyDisasterCasualties`](powers.md#earthquake-casualties). |
@@ -123,7 +124,7 @@ cooldown went away with capture in #77: a house that falls burns down, see
 - Reads [`PACING`](../../src/sim/pacing.ts#L6), the [spatial index](spatial-index.md), [`isWaterTile`](../../src/sim/terrain.ts#L68),
   [`fertilityMultiplier`](../../src/sim/hydrology.ts#L627)/[`isRiverTile`](../../src/sim/hydrology.ts#L638), the bridge helpers
   ([`isWaterBlocked`](../../src/sim/hydrology.ts#L674), [`findBridgeSpan`](../../src/sim/hydrology.ts#L702), [`buildBridgeSpan`](../../src/sim/hydrology.ts#L766), [`bridgeAxisAt`](../../src/sim/hydrology.ts#L648)),
-  the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L52): wave draft, recall window), and
+  the AI memory ([`aiMemory`](../../src/sim/aiState.ts#L53): wave draft, recall window), and
   [`timberMultiplier`](../../src/sim/ecology.ts#L182)/[`isRoadTile`](../../src/sim/ecology.ts#L172)/[`recordRoadStep`](../../src/sim/ecology.ts#L142).
 - Emits house and walker events ([events](events.md)) that render uses to rebuild houses and spawn effects.
 

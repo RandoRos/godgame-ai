@@ -1,8 +1,8 @@
 // UI showcase: real sim world + render view with every HUD widget wired, for screenshot loops.
 // Open /ui-preview.html. URL params (all optional):
 //   ticks=N   pre-run N sim ticks (default 1200)      mana=N   set player mana
-//   demo=raise|lower|swamp|earthquake|flood            pin the brush feedback next to the player village
-//   tip=<id>  show the power bar tooltip for a button   (raise, lower, swamp, earthquake, flood, volcano...)
+//   demo=raise|lower|swamp|earthquake|tsunami          pin the brush feedback next to the player village
+//   tip=<id>  show the power bar tooltip for a button   (raise, lower, swamp, earthquake, tsunami, volcano...)
 //   dist=N    camera distance                           open=1   expand the debug panel
 //   settings=1  open the visual settings panel           fresh=1  ignore stored render settings
 import { createTerrain, createWorld, tickWorld, mulberry32, queueAction, POWER_COST, createQueuedHeights } from '../sim';
@@ -14,8 +14,9 @@ import { DEFAULT_LOOK } from '../render/look';
 import {
   createCameraController, createPicker, attachInput, createHud, createPowerBar, createDebugPanel,
   advanceClock, createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel,
-  SETTINGS_STORAGE_KEY, LOOK_STORAGE_KEY, isLookEnabled,
+  SETTINGS_STORAGE_KEY, LOOK_STORAGE_KEY, isLookEnabled, createTsunamiPreviewCache,
 } from './index';
+import type { Tile } from './picking';
 
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d);
@@ -50,7 +51,7 @@ const cursor = applyGodCursor(container);
 const powers: { id: PowerId; label: string; key: string }[] = [
   { id: 'swamp', label: 'Swamp', key: '3' },
   { id: 'earthquake', label: 'Earthquake', key: '4' },
-  { id: 'flood', label: 'Flood', key: '5' },
+  { id: 'tsunami', label: 'Tsunami', key: '5' },
 ];
 const powerBar = createPowerBar(container, {
   powers: powers.map((p) => ({ ...p, cost: POWER_COST[p.id] })),
@@ -69,7 +70,7 @@ const emit = (a: PlayerAction): void => {
 const queuedHeights = createQueuedHeights();
 const input = attachInput(dom, picker, powerBar, emit, {
   cornerHeights: (x, z) => queuedHeights.cornerHeights(world, x, z),
-  onHover: (p) => { if (!demo) brush.setPick(p); },
+  onHover: (p) => { if (!demo) { hover = p?.tile ?? null; brush.setPick(p); } },
 });
 const hud = createHud(container);
 const minimap = createMinimap(container, { onNavigate: (x, z) => camCtl.focus(x, z) });
@@ -78,6 +79,8 @@ let speed = 1;
 let paused = false;
 let fps = 60;
 const clock = { acc: 0 };
+let hover: Tile | null = null;
+const tsunamiPreview = createTsunamiPreviewCache();
 if (q.get('open') === '1') localStorage.setItem('gg.debugPanel', JSON.stringify({ open: true, speed: 1 }));
 // applySettings is being added to WorldView concurrently; call it only if present.
 const applySettings = (patch: Partial<RenderSettings>): void => {
@@ -112,6 +115,7 @@ if (demo) {
   const tx = Math.floor(home.x + num('dx', 2));
   const tz = Math.floor(home.z + num('dz', 1));
   brush.setPick({ vertex: { x: tx, z: tz }, tile: { x: tx, z: tz }, point: { x: tx + 0.5, z: tz + 0.5 } });
+  hover = { x: tx, z: tz };
 }
 const tip = q.get('tip');
 if (tip) {
@@ -140,7 +144,9 @@ view.renderer.setAnimationLoop((now: number) => {
   camCtl.update(dt / 1000);
   view.update(world);
   const mode = brushModeOf(powerBar, false, input.levelOp());
-  brush.setMode(mode);
+  const wave = mode.kind === 'power' && mode.power === 'tsunami' ? tsunamiPreview.evaluate(world, hover) : null;
+  brush.setTsunamiPlan(wave);
+  brush.setMode(mode.kind === 'power' && mode.power === 'tsunami' ? { ...mode, invalid: wave === null } : mode);
   cursor.set(mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
   brush.update(dt / 1000);
   powerBar.update(world);

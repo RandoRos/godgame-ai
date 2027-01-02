@@ -22,6 +22,6 @@ The docs page ([`docs.html`](../../docs.html)) uses `acquireTheme` and `createPa
 
 ## `icons.ts`
 
-[`ICONS`](../../src/ui/icons.ts#L15): 64×64 SVGs for `raise`, `lower`, `swamp`, `earthquake`, `flood`, `volcano`, `knight`, `armageddon`, `mana`,
+[`ICONS`](../../src/ui/icons.ts#L15): 64×64 SVGs for `raise`, `lower`, `swamp`, `earthquake`, `tsunami` (a curling wave with foam over a cottage on the shore), `volcano`, `knight`, `armageddon`, `mana`,
 and small 24×24 `lock`, `person`, `drop`, `house`. Every shape has a dark outline so it reads on any plate.
-[`PLATES`](../../src/ui/icons.ts#L92): button plate colour per id (e.g. raise `#2f7a3a`, flood `#1d5f96`). [`iconSvg`](../../src/ui/icons.ts#L103)`(id)` looks one up.
+[`PLATES`](../../src/ui/icons.ts#L96): button plate colour per id (e.g. raise `#2f7a3a`, tsunami `#1a6a86`). [`iconSvg`](../../src/ui/icons.ts#L107)`(id)` looks one up.

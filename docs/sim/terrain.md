@@ -120,7 +120,7 @@ The player and AI never call these directly; they queue `raise`/`lower` actions 
 ## How it connects
 
 - [actions.ts](actions.md) applies queued `raise`/`lower` via `raiseTile`/`lowerTile` and recomputes hydrology.
-- [powers.ts](powers.md) uses `t.raise`/`t.lower` per vertex for Earthquake and Flood.
+- [powers.ts](powers.md) uses `t.raise`/`t.lower` per vertex for Earthquake (Tsunami leaves terrain alone).
 - [people.ts](people-and-houses.md) uses `isFlat` and `isWaterTile` for settling, drowning and evictions.
 - Render rebuilds the mesh from `heights` ([render/terrain](../render/terrain.md)).
 

@@ -11,7 +11,7 @@ import {
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel, isLookEnabled,
   createCommandBar, createGameOverOverlay, createAlertFeed,
   createLoadingScreen, nextPaint, createInspectTooltip, createAudio, createFireAudio,
-  createEditWarningCache, effectiveTerrainOp,
+  createEditWarningCache, effectiveTerrainOp, createTsunamiPreviewCache,
   type PowerSource, type PickResult,
 } from './ui';
 
@@ -66,7 +66,7 @@ async function boot(): Promise<void> {
     powers: [
       { id: 'swamp', label: 'Swamp', cost: POWER_COST.swamp, key: '3' },
       { id: 'earthquake', label: 'Earthquake', cost: POWER_COST.earthquake, key: '4' },
-      { id: 'flood', label: 'Flood', cost: POWER_COST.flood, key: '5' },
+      { id: 'tsunami', label: 'Tsunami', cost: POWER_COST.tsunami, key: '5' },
     ],
     terrain: { raiseKey: '1', lowerKey: '2', cost: SCULPT_COST, onMode: (m) => { if (m !== null) disarmOrder(); } },
     locked: [
@@ -211,6 +211,7 @@ async function boot(): Promise<void> {
   let last = performance.now();
   const housesByLevel = [0, 0, 0, 0, 0];
   const editWarnings = createEditWarningCache(); // #115: warn (never block) before an edit costs the player houses
+  const tsunamiPreview = createTsunamiPreviewCache(); // #44: the predicted wave under the cursor
   view.renderer.setAnimationLoop((now: number) => {
     const dt = Math.max(0, Math.min(now - last, 250));
     last = now;
@@ -227,7 +228,7 @@ async function boot(): Promise<void> {
       housesByLevel, mana: [world.mana[0], world.mana[1]],
     });
     camCtl.update(dt / 1000);
-    view.update(world, events);
+    view.update(world, events, clock.acc / TICK_MS); // sub-tick fraction for interpolating effects (Tsunami, #44)
     fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
@@ -238,7 +239,9 @@ async function boot(): Promise<void> {
     const editCheck = op !== null && level !== 'level' && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
     const warning = op !== null && level !== 'level' && lastPick && editCheck?.ok ? editWarnings.evaluate(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
     const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level, warning !== null);
-    brush.setMode(mode);
+    const wave = mode.kind === 'power' && mode.power === 'tsunami' ? tsunamiPreview.evaluate(world, lastPick?.tile ?? null) : null;
+    brush.setTsunamiPlan(wave);
+    brush.setMode(mode.kind === 'power' && mode.power === 'tsunami' ? { ...mode, invalid: wave === null } : mode);
     brush.setWarnTiles(warning?.tiles ?? null);
     cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
     brush.update(dt / 1000);
