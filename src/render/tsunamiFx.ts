@@ -187,8 +187,11 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     };
     const sT = nrm(q0.mul(0.29)).mul(w0).add(nrm(q1.mul(0.29)).mul(w1)).mul(0.6)
       .add(nrm(q0.mul(0.67).add(0.3)).mul(w0).add(nrm(q1.mul(0.67).add(0.3)).mul(w1)).mul(0.4))
-      .mul(float(0.13).add(foamA.mul(0.2)).add(sea.mul(0.06)).add(land.mul(0.2)));
-    const pw = across.mul(sT.x).add(dir.mul(sT.y));
+      .mul(float(0.13).add(foamA.mul(0.2)).add(sea.mul(0.06)).add(land.mul(0.2))).mul(float(1.0).sub(gap.mul(0.6)));
+    // The swell's smooth back and foot at sea is seen at a grazing angle, where the sky Fresnel turns the tiled ripple
+    // normals into a regular lattice of glints ahead of the plume: keep only a faint ripple there (the face keeps its).
+    const seaCalm = sea.mul(float(1.0).sub(smoothstep(0.2, 0.55, face)));
+    const pw = across.mul(sT.x).add(dir.mul(sT.y)).mul(mix(float(1.0), float(0.28), seaCalm));
     const N = normalize(Ng.add(vec3(pw.x, 0.0, pw.y)));
     const NdV = clamp(dot(N, V), 0.04, 1.0);
     // Turbulent land water scatters more than it mirrors: a weaker sky reflection than the smooth sea face.
@@ -686,7 +689,13 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const x = fr.ox + fr.dx * u + fr.px * v, z = fr.oz + fr.dz * u + fr.pz * v;
         const y = SEA_Y + H * (0.8 + 0.16 * h3) + age * 0.09;
         const sz = (0.55 + 0.8 * h2) * (0.45 + 0.55 * H / CREST_HEIGHT) * (1 + age * 0.35);
-        pushSpray(x, y - sz * 0.4, z, sz * 1.35, sz, 0, 0, 0, 0.95 * fade(age / life), h3 > 0.6 ? 2 : 0, h1, age / life, 1, SEA_Y);
+        // Soft alpha ramp on the crest height (sheet height under the clump this frame: crest ends sink before crestAt
+        // says so) and on the sheet's own lip foam, so no clump floats as a round disc over a sinking, foamless crest end.
+        const kS = vertexAtUV(f, u, v);
+        const Hs = kS >= 0 ? surfaceAt(slot, kS) - SEA_Y : H;
+        const fS = kS >= 0 ? slot.tsu[kS * 4]! : 1;
+        const onLip = smooth01((Math.min(H, Hs) - 0.4) / (0.4 * CREST_HEIGHT)) * smooth01((fS - 0.1) / 0.4);
+        pushSpray(x, y - sz * 0.4, z, sz * 1.35, sz, 0, 0, 0, 0.95 * onLip * fade(age / life), h3 > 0.6 ? 2 : 0, h1, age / life, 1, SEA_Y);
       }
     }
     // A2. Spindrift torn off the crest and blown up and back in streaky plumes.
