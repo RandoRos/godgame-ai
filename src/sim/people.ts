@@ -314,22 +314,38 @@ export function removeInvalidHouses(world: WorldState): number[] {
     }
   }
   const ix = syncIndex(world);
-  if (evict) {
-    for (const h of evict) {
-      emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
-      const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z), HOUSE_EVICT_RADIUS);
-      // Everyone gets out (#99): one walker per MAX_STRENGTH people, so nobody above the cap is lost.
-      for (let left = Math.max(1, housePopulation(h)); spot && left > 0;) {
-        const strength = Math.min(MAX_STRENGTH, left);
-        left -= strength;
-        const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
-        setVeteran(w, houseStrengthBonus(h)); // combat-only (#58): evicted people don't multiply
-        if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
-        emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
-      }
-    }
-  }
+  if (evict) for (const h of evict) evictHouse(world, ix, h);
   return removed;
+}
+
+/**
+ * Destroy house `h` at once (Tsunami, #44): remove it from world.houses and release its people like
+ * `removeInvalidHouses` does (`houseDestroyed`, then walkers on the nearest land tile, or none if there is no land).
+ * Returns the released walkers. No-op (empty list) when `h` is not in world.houses.
+ */
+export function destroyHouse(world: WorldState, h: House): Walker[] {
+  const i = world.houses.indexOf(h);
+  if (i < 0) return [];
+  world.houses.splice(i, 1);
+  return evictHouse(world, syncIndex(world), h);
+}
+
+/** Emit `houseDestroyed` for a house already removed from world.houses and release its people as walkers. */
+function evictHouse(world: WorldState, ix: SimIndex, h: House): Walker[] {
+  const out: Walker[] = [];
+  emitEvent(world, { kind: 'houseDestroyed', tick: world.tick, id: h.id, tribe: h.tribe, x: h.x, z: h.z, level: h.level });
+  const spot = nearestLand(world, ix, Math.floor(h.x), Math.floor(h.z), HOUSE_EVICT_RADIUS);
+  // Everyone gets out (#99): one walker per MAX_STRENGTH people, so nobody above the cap is lost.
+  for (let left = Math.max(1, housePopulation(h)); spot && left > 0;) {
+    const strength = Math.min(MAX_STRENGTH, left);
+    left -= strength;
+    const w = addWalker(world, h.tribe, spot[0], spot[1], strength);
+    setVeteran(w, houseStrengthBonus(h)); // combat-only (#58): evicted people don't multiply
+    if (h.level >= MAX_HOUSE_LEVEL) (w as WalkerState).soldier = true;
+    emitEvent(world, { kind: 'walkerSpawned', tick: world.tick, id: w.id, tribe: w.tribe, x: w.x, z: w.z, strength: w.strength, reason: 'evict' });
+    out.push(w);
+  }
+  return out;
 }
 
 /** Nearest dry tile (no sea, river, lake or house) within Chebyshev `radius` of (tx, tz): rings outward, row-major. */

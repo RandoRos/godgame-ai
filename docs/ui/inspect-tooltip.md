@@ -13,7 +13,7 @@ element shows a short red warning when the hovered tile can't be sculpted.
 - Clicking the active Raise/Lower button or pressing its key again ([`toggleTerrainMode`](../../src/ui/inputLogic.ts#L68)),
   `Esc`, and a quick right-click (moved less than 5 px between press and release, in [`attachInput`](../../src/ui/brush.ts#L311))
   all return to it. Right-drag still rotates the camera.
-- [`brushModeOf`](../../src/ui/brushFeedback.ts#L59) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
+- [`brushModeOf`](../../src/ui/brushFeedback.ts#L64) returns `{ kind: 'none' }`, so no brush feedback is drawn, and the cursor is
   the plain gold `pointer`.
 
 ## Pure logic: `inspectLogic.ts`
@@ -21,7 +21,7 @@ element shows a short red warning when the hovered tile can't be sculpted.
 [`inspectTile`](../../src/ui/inspectLogic.ts#L87)`(world, tx, tz)` returns a [`TileInspect`](../../src/ui/inspectLogic.ts#L63), checking in order:
 
 1. A house on the tile → [`HouseInspect`](../../src/ui/inspectLogic.ts#L11), built from the sim's read-only
-   [`houseUpgradeInfo`](../../src/sim/people.ts#L419).
+   [`houseUpgradeInfo`](../../src/sim/people.ts#L435).
 2. Otherwise a fire or ruin on the tile (#77) → [`FireInspect`](../../src/ui/inspectLogic.ts#L48) from
    [`inspectFire`](../../src/ui/inspectLogic.ts#L66): `name` ("Burning Cottage", "Cottage ruin", "Forest fire"), `stageName`
    (Ignition, Engulfed, Ruin), `timeLabel` ("Burns down in m:ss" while burning, from

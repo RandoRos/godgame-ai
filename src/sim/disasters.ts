@@ -1,4 +1,4 @@
-// Disaster casualties (#99): people killed by Earthquake (and later Tsunami, #44). Pure TS, deterministic given the rng.
+// Disaster casualties (#99): people killed by Earthquake and Tsunami (#44). Pure TS, deterministic given the rng.
 import { emitEvent } from './events';
 import { damageHouse, housePopulation } from './people';
 import type { House, TribeId, Walker, WorldState } from './types';
@@ -6,7 +6,7 @@ import type { House, TribeId, Walker, WorldState } from './types';
 /** How hard a disaster hits people. Pairs are [at the edge of the area, at its centre], linear in between. */
 export interface CasualtyParams {
   /** Cause reported in `walkerDied` and `disasterCasualties` events. */
-  cause: 'quake';
+  cause: 'quake' | 'tsunami';
   /** Chance a walker in the area is hit. */
   walkerHitChance: readonly [number, number];
   /** People (strength) a hit walker loses, [min, max], uniform whole people. */
@@ -30,11 +30,12 @@ const lerp = (p: readonly [number, number], k: number) => p[0] + (p[1] - p[0]) *
  * the edge is spared. Each walker rolls the rng once to be hit (and once more for its loss); houses use no rng.
  * Flat houses also drop `houseLevelDrop` levels. Emits `walkerDied` (cause), `houseDamaged`, `houseDowngraded` and,
  * when anyone died, one `disasterCasualties` at (cx, cz). Dead walkers are removed from `world.walkers`.
+ * Walkers whose id is in `spare` are skipped (a Tsunami hits each walker once, #44).
  * Returns the people killed per tribe.
  */
 export function applyDisasterCasualties(
   world: WorldState, cx: number, cz: number, intensity: (x: number, z: number) => number, p: CasualtyParams,
-  rng: () => number,
+  rng: () => number, spare?: ReadonlySet<number>,
 ): [number, number] {
   const victims: Victim[] = [];
   let people = 0;
@@ -43,6 +44,7 @@ export function applyDisasterCasualties(
     if (k >= 0) { victims.push({ house, k: Math.min(1, k) }); people += housePopulation(house); }
   }
   for (const walker of world.walkers) {
+    if (spare?.has(walker.id)) continue;
     const k = intensity(walker.x, walker.z);
     if (k >= 0) { victims.push({ walker, k: Math.min(1, k) }); people += walker.strength; }
   }

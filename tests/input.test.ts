@@ -23,7 +23,7 @@ describe('decideInputMode', () => {
     expect(decideInputMode(btn(0), null, 'lower')).toEqual({ kind: 'lower' });
     expect(decideInputMode(btn(0, false, true), null, 'lower')).toEqual({ kind: 'raise' });
     expect(decideInputMode(btn(1), null, 'raise')).toBeNull();
-    expect(decideInputMode(btn(2), 'flood')).toBeNull();
+    expect(decideInputMode(btn(2), 'tsunami')).toBeNull();
   });
   it('a selected power wins over terrain editing on left click', () => {
     expect(decideInputMode(btn(0), 'swamp', 'raise')).toEqual({ kind: 'power', power: 'swamp' });
@@ -53,9 +53,9 @@ describe('power bar logic', () => {
     expect(canAfford(9.99, 10)).toBe(false);
   });
   it('toggleSelection', () => {
-    expect(toggleSelection(null, 'flood')).toBe('flood');
-    expect(toggleSelection('flood', 'flood')).toBeNull();
-    expect(toggleSelection('swamp', 'flood')).toBe('flood');
+    expect(toggleSelection(null, 'tsunami')).toBe('tsunami');
+    expect(toggleSelection('tsunami', 'tsunami')).toBeNull();
+    expect(toggleSelection('swamp', 'tsunami')).toBe('tsunami');
   });
   it('matchHotkey maps keys, Esc clears, modifiers are ignored', () => {
     const powers = [{ id: 'earthquake' as PowerId, key: '1' }, { id: 'swamp' as PowerId, key: '2' }];
@@ -173,9 +173,9 @@ describe('createInputController', () => {
   });
 
   it('a selected power casts once on click and starts no repeat', () => {
-    const s = setup({ selected: 'flood' });
+    const s = setup({ selected: 'tsunami' });
     expect(s.ctl.down(s.ev(3, 4))).toBe(false);
-    expect(s.emitted).toEqual([{ kind: 'power', tribe: 0, power: 'flood', x: 3, z: 4 }]);
+    expect(s.emitted).toEqual([{ kind: 'power', tribe: 0, power: 'tsunami', x: 3, z: 4 }]);
     expect(s.t.live.size).toBe(0);
   });
 

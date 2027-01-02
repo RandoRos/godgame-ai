@@ -6,6 +6,7 @@ export * from './world';
 export * from './actions';
 export * from './editRisk';
 export * from './powers';
+export * from './tsunami';
 export * from './ai';
 export * from './aiState';
 export * from './pacing';

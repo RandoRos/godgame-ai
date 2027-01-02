@@ -112,11 +112,11 @@ Pages served by the dev server:
 | Page | Entry | Purpose |
 |---|---|---|
 | `/` (`index.html`) | [`src/main.ts`](../src/main.ts) | The game. |
-| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L181) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
+| `/preview.html` | [`src/render/previewMain.ts`](../src/render/previewMain.ts) → [`startPreview`](../src/render/preview.ts#L197) | Render-only preview with a fake world (two villages, walkers, a swamp). No sim. |
 | `/ui-preview.html` | [`src/ui/previewMain.ts`](../src/ui/previewMain.ts) | Real sim world with every HUD widget, for screenshots. |
 | `/docs.html` | [`src/docs/main.ts`](../src/docs/main.ts) | Interactive live reference (no three.js, no game). |
 
-`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L181):
+`preview.html` URL parameters, read in [`startPreview`](../src/render/preview.ts#L197):
 
 | Param | Effect |
 |---|---|
@@ -126,6 +126,7 @@ Pages served by the dev server:
 | `view=village` / `view=red` | High three-quarter view over the blue / red village. |
 | `view=river` | The freshwater fixture map ([rivers](render/rivers.md#fixture-and-preview)) instead of the village world. |
 | `shot=wide\|falls\|lake\|meander\|delta` | With `view=river`: framed camera on the whole map, the tiered cascade, the lake, the meander or the braided delta. Camera params override it. |
+| `view=tsunami` | A deterministic Tsunami on the village island (or the end-goal map with `scale=endgoal`). `tt=<ticks since cast>` (default 12 ticks before landfall, landfall at 70), `tt=loop` to replay, `tt=-1` idle; `tx`, `tz` set the target; `terrace=1` terraces the south coast so the flood crosses two steps with cascades. See [Tsunami layer](render/effects.md#tsunami-layer-tsunamifxts). |
 | `walkers=N` | Number of preview walkers (default 80, 240 with `perf=1`). |
 | `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). The sun is frozen at `t = 0` unless `sunT` is given. |
 | `scale=endgoal` | End-goal stress preset (#109, implies `perf=1`): river fixture with 180 houses, 30 fires, 250 walkers and a dense forest, fixed camera (`angle=orbit` to orbit). See [perf harness](render/perf-harness.md#end-goal-stress-preset-scaleendgoal). |
@@ -136,7 +137,7 @@ Pressing `q` in the preview toggles between the `high` and `low` presets. The pr
 `window.__view`, `__world`, `__probe(u, v)`, `__labels(cols, rows)` and `__presets` for screenshot reviews.
 
 `ui-preview.html` URL parameters (documented at the top of [`src/ui/previewMain.ts`](../src/ui/previewMain.ts#L1)):
-`ticks=N` (pre-run N sim ticks, default 1200), `mana=N` (player mana), `demo=raise|lower|swamp|earthquake|flood`
+`ticks=N` (pre-run N sim ticks, default 1200), `mana=N` (player mana), `demo=raise|lower|swamp|earthquake|tsunami`
 (pin the brush feedback near the player village), `tip=<id>` (show a power bar tooltip), `dist=N` (camera distance),
 `open=1` (expand the debug panel), `settings=1` (open the settings panel), `fresh=1` (ignore stored render settings).
 
@@ -152,7 +153,7 @@ and does not start the game. Sections (each has a `#hash` URL):
 | `#tunables` | Search and filter every constant: value, unit, time at 1×, description (from the doc comment), GitHub source line, Markdown page. Values marked "parsed" are module-private and read from the source text. | [`allTunables`](../src/docs/data.ts#L279), [`renderTunables`](../src/docs/tunables.ts#L14) |
 | `#calculator` | Sliders for game speed, frame rate, fertility, timber bonus and housed population; shows real-time durations for walker steps, upgrades, growth, mana, combat, AI and ecology, including the `MAX_STEPS_PER_FRAME` cap. | [`renderCalculator`](../src/docs/calculator.ts#L76) |
 | `#presets` | `RenderSettings` across low/medium/high/ultra with differences highlighted, settings-panel ranges and hints, and your stored `gg.renderSettings` if present. | [`renderPresets`](../src/docs/presets.ts#L10) |
-| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L193) |
+| `#modules` | SVG map of every source file. Click a module for its purpose, exports (with line links), imports and importers; search by export name. Checks the AGENTS.md import rules live. | [`renderModules`](../src/docs/modules.ts#L196) |
 | `#keys` | Controls, each verified against a pattern in the source. | [`renderKeys`](../src/docs/keys.ts#L48) |
 
 To extend it: add rows in `src/docs/data.ts` (exported values are imported, private ones use `constNumber`/`matchNumber`),
