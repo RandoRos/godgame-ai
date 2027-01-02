@@ -423,29 +423,32 @@ export function createOcean(hf: TerrainUniforms, waterY: number, opts: OceanOpti
         const vDepth = refr.vertDepth;
         const depthTint = select(refr.isBg, depth, vDepth);
 
-        const deepAlb = mix(jadeShallow, uDeepCol, smoothstep(0.22, 2.9, depthTint));
+        // Luminous crystal-aqua tint in 0.05..0.8 shallows transitioning smoothly into coastal jade-teal & deep ocean.
+        const crystalShallow = jadeShallow.mul(mix(vec3(1.12, 1.18, 1.14), vec3(1.0), smoothstep(0.12, 1.2, depthTint)));
+        const deepAlb = mix(crystalShallow, uDeepCol, smoothstep(0.24, 2.9, depthTint));
         const scatter = deepAlb.mul(light).add(sss);
 
-        // Sun-projected 3D caustics in clear coastal shallows (0.04..1.5), fading silkily deeper down
-        // and at oblique/distant views so mid-depth wave troughs never speckle.
+        // Sun-projected 3D caustics crisp in 0.04..1.0 shallows & sandbars, fading cleanly past vDepth ~ 1.25
+        // so mid/deep ocean wave troughs stay clean, deep, and glassy without stippling.
         const cauProj = refr.bedWorld.xz.sub(L.xz.div(max(L.y, 0.25)).mul(refr.bedWorld.y));
         const cauLod = clamp(log2(max(foot.mul(80.0), 1.0)), 0.0, 3.0);
         const cauA = foamTexNode.sample(cauProj.mul(0.34).add(vec2(t.mul(0.032), t.mul(0.018)))).level(cauLod).b;
         const cauB = foamTexNode.sample(vec2(cauProj.y, cauProj.x.negate()).mul(0.27).add(vec2(t.mul(-0.024), t.mul(0.031))).add(0.41)).level(cauLod).b;
-        const cauFade = exp(vDepth.mul(-1.5))
-          .mul(smoothstep(0.02, 0.14, vDepth))
-          .mul(smoothstep(2.1, 0.65, vDepth))
-          .mul(smoothstep(0.18, 0.55, NdV))
-          .mul(smoothstep(48.0, 14.0, dist))
+        const cauFade = exp(vDepth.mul(-2.2))
+          .mul(smoothstep(0.02, 0.1, vDepth))
+          .mul(smoothstep(1.35, 0.35, vDepth))
+          .mul(smoothstep(0.2, 0.58, NdV))
+          .mul(smoothstep(44.0, 14.0, dist))
           .mul(sunUp).mul(smoothstep(0.06, 0.3, L.y))
           .mul(select(refr.isBg, float(0.0), float(1.0)));
-        const cau = cauA.mul(cauB).mul(2.6).add(cauA.add(cauB).mul(0.09)).mul(cauFade);
+        const cau = cauA.mul(cauB).mul(2.8).add(cauA.add(cauB).mul(0.1)).mul(cauFade);
 
         // Apply caustics to the underwater scene BEFORE RGB Beer-Lambert absorption so they tint with depth.
-        const litScene = refr.sceneCol.add(sunIrr.mul(cau).mul(refr.sceneCol.mul(0.8).add(0.15)).mul(0.7));
-        // Natural red-first Beer-Lambert absorption from depth 0 so shallow sandbars read as sparkling
-        // crystal-aqua glass over golden wet sand and deepen smoothly into jade-teal with no grey shelf.
-        const pathLen = optDepth.add(0.12).mul(mix(float(0.84), float(1.0), cosT));
+        const litScene = refr.sceneCol.add(sunIrr.mul(cau).mul(refr.sceneCol.mul(0.82).add(0.16)).mul(0.75));
+        // Natural red-first Beer-Lambert absorption with a gentle shallow optical bridge so 10-40 cm
+        // sandbars read as sparkling crystal-aqua and transition seamlessly over shelf drop-offs.
+        const smoothDepth = optDepth.add(smoothstep(0.02, 0.55, optDepth).mul(0.22));
+        const pathLen = smoothDepth.add(0.1).mul(mix(float(0.84), float(1.0), cosT));
         const coastFade = float(1.0).sub(smoothstep(2.9, 4.15, depth));
         const Tv = exp(uAbsorb.negate().mul(pathLen)).mul(select(refr.isBg, float(0.0), coastFade));
         underwater.assign(litScene.mul(Tv).add(scatter.mul(float(1.0).sub(Tv))));

@@ -267,14 +267,14 @@ export function makeTerrainSurfaceMaterial(
       Lc.mulAssign(mix(1.0, 0.76, rBank));
       Lr.assign(mix(Lr, 0.3, rBank));
       // Sandbars: inside of bends, delta bars and pool shores (B of the freshwater splat).
+      // Soaked darkening & gloss right near the waterline are applied once by `band` below (no double-darkening).
       const bar = smoothstep(0.25, 0.6, fresh.b.add(m3.sub(0.5).mul(0.35)).add(Lh.sub(0.5).mul(0.2)))
         .mul(float(1.0).sub(smoothstep(0.22, 0.42, slope))).mul(float(1.0).sub(smoothstep(0.35, 0.6, fDepth)));
-      const barWet = smoothstep(-0.38, 0.02, fDepth.add(m3.sub(0.5).mul(0.08)));
-      const barC = mix(Sc.mul(vec3(1.02, 0.98, 0.9)), Sc.mul(vec3(0.58, 0.54, 0.47)), barWet);
+      const barC = Sc.mul(vec3(1.0, 0.96, 0.88));
       Lc.assign(mix(Lc, barC, bar));
       Lh.assign(mix(Lh, S.h, bar));
       Ln.assign(mix(Ln, S.n, bar));
-      Lr.assign(mix(Lr, mix(S.r, 0.2, barWet), bar));
+      Lr.assign(mix(Lr, S.r, bar));
 
       const topN = normalize(vec3(Ln.x.add(Ng.x), Ng.y, Ln.y.add(Ng.z))).toVar();
       const lipN = normalize(Ng.add(vec3(0.0, 1.6, 0.0)));
@@ -341,13 +341,15 @@ export function makeTerrainSurfaceMaterial(
       Lc.assign(mix(Lc, mix(bedC, Lc.mul(0.64), max(cliff, tr).mul(0.85)).mul(bedTint), fUnder));
       Lr.assign(mix(Lr, 0.24, fUnder));
 
-      // Wet riverbank & lake-shore collar (noisy dark glossy band just above freshwater waterlines).
-      const riverSwash = n1.mul(0.16).add(m3.sub(0.5).mul(0.08));
-      const band = smoothstep(float(-0.38).add(riverSwash), 0.02, fDepth)
+      // Wet riverbank & lake-shore soaking collar: noisy dark glossy band (~0.40..0.56 vertical reach
+      // on banks, cliffs & sandy lake rims, fading naturally before dry upland grass).
+      const riverSwash = n1.mul(0.18).add(m3.sub(0.5).mul(0.1));
+      const nearFreshShore = max(smoothstep(0.02, 0.28, fresh.g), bar.mul(0.85));
+      const band = smoothstep(float(-0.56).add(riverSwash), 0.04, fDepth)
         .mul(float(1.0).sub(fUnder))
-        .mul(smoothstep(0.04, 0.36, fresh.g));
-      Lc.mulAssign(mix(1.0, 0.56, band));
-      Lr.assign(mix(Lr, 0.16, band));
+        .mul(nearFreshShore);
+      Lc.mulAssign(mix(1.0, 0.52, band));
+      Lr.assign(mix(Lr, 0.14, band));
 
       // Cliff under-lip shadow & foot crevice.
       Lc.mulAssign(float(1.0).sub(cliff.mul(under.mul(0.35).add(foot.mul(0.3)))));
@@ -355,11 +357,11 @@ export function makeTerrainSurfaceMaterial(
       // Coastal wet shoreline swash collar (applies to sandy beaches AND coastal cliff bases alike!)
       // + underwater seabed (natural warm wet sand when refractive ocean is active; legacy teal dye on `low`).
       const depth = W.sub(P.y);
-      const coastSwashNoise = n1.mul(0.16).add(m3.sub(0.5).mul(0.08));
-      const wCoastSwash = float(1.0).sub(smoothstep(W.sub(0.04), W.add(0.34).add(coastSwashNoise), P.y))
+      const coastSwashNoise = n1.mul(0.18).add(m3.sub(0.5).mul(0.1));
+      const wCoastSwash = float(1.0).sub(smoothstep(W.sub(0.04), W.add(0.48).add(coastSwashNoise), P.y))
         .mul(smoothstep(W.sub(0.45), W.sub(0.02), P.y));
-      Lc.mulAssign(mix(1.0, 0.54, wCoastSwash));
-      Lr.assign(mix(Lr, 0.16, wCoastSwash));
+      Lc.mulAssign(mix(1.0, 0.5, wCoastSwash));
+      Lr.assign(mix(Lr, 0.14, wCoastSwash));
 
       const subMask = smoothstep(0.0, 0.3, depth);
       // Refractive mode: warm sunlit wet golden sand transitioning into coastal silt/rock so natural
