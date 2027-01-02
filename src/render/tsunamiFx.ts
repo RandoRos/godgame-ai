@@ -282,18 +282,24 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const dry = float(1.0).sub(a1);
     // As it dries, a noisy drying front eats in from the outline, so the wet patch breaks up instead of fading as a block.
     const dryFront = smoothstep(0.0, 0.3, wn.mul(0.9).add(eW.mul(0.45)).sub(float(1.0).sub(wet).mul(1.15)));
-    const wetA = wet.mul(0.62).mul(float(0.6).add(wn.mul(0.55))).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
+    const wetA = wet.mul(0.8).mul(float(0.7).add(wn.mul(0.4))).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
     const sheen = wet.mul(wet);
-    const siltW = lin(vec3(0.33, 0.26, 0.17));
-    const wetCol = siltW.mul(lit).mul(0.62).add(reflSky.mul(F).mul(sheen).mul(0.6)).add(spec.mul(sheen).mul(0.5));
-    // Puddles: low ground stays wet longest; a flat dark mirror that shrinks as the ground dries.
+    // Silt film (~#6b5a3a): a lighter warm brown than the soil, so it reads as mud laid over the grass, not as shade.
+    const siltW = lin(vec3(0.42, 0.35, 0.23));
+    const wetCol = siltW.mul(lit).mul(0.85).add(reflSky.mul(F.add(0.05)).mul(sheen).mul(0.7)).add(spec.mul(sheen).mul(0.8));
+    // Puddles: low ground stays wet longest; a mirror of the sky over a dark silt bed, shrinking as the ground dries.
     const pud = smoothstep(0.45, 0.62, low.add(wn.sub(0.5).mul(0.3))).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
     const Fp = float(0.04).add(pow(float(1.0).sub(clamp(V.y, 0.0, 1.0)), 5.0).mul(0.9));
-    const pudCol = lin(vec3(0.12, 0.11, 0.08)).mul(lit).mul(0.45).add(reflSky.mul(Fp.add(0.1)).mul(lin(vec3(0.75, 0.72, 0.62)))).add(spec.mul(0.6));
-    // Tideline: broken scum on the outer rim of the wet ground.
-    const tide = smoothstep(0.02, 0.1, eW).mul(float(1.0).sub(smoothstep(0.14, 0.3, eW)));
-    const scum = smoothstep(0.42, 0.62, lace2.mul(0.6).add(bub.mul(0.5)).add(wn.mul(0.2))).mul(tide).mul(smoothstep(0.05, 0.4, wet)).mul(dry).mul(land);
-    const scumCol = lin(vec3(0.8, 0.78, 0.7)).mul(lit);
+    // The sky seen in a puddle from the game camera: mostly the pale haze low in the sky, not the zenith blue.
+    const pudSky = mix(uHorizon.mul(1.05), reflSky, 0.35);
+    const pudCol = mix(lin(vec3(0.24, 0.2, 0.14)).mul(lit).mul(0.7), pudSky, Fp.mul(0.4).add(0.42)).add(spec.mul(0.7));
+    // Tideline: a broken line of foam scum and flotsam along the outer rim of the wet ground, wide enough to read at
+    // the game camera (~0.5 tiles), drying out with the film.
+    const tide = smoothstep(0.0, 0.08, eW).mul(float(1.0).sub(smoothstep(0.3, 0.6, eW)));
+    // Broken into lengths along the rim by a broad noise, so it never reads as a chalk outline.
+    const tideBrk = smoothstep(0.22, 0.5, foamNode.sample(P.xz.mul(0.21).add(0.37)).g);
+    const scum = smoothstep(0.3, 0.5, lace2.mul(0.6).add(bub.mul(0.5)).add(wn.mul(0.25))).mul(tide).mul(tideBrk).mul(smoothstep(0.05, 0.35, wet)).mul(dry).mul(land);
+    const scumCol = lin(vec3(0.86, 0.84, 0.76)).mul(lit);
     const wetAll = wetA.mul(float(1.0).sub(pud.mul(0.85)));
     const col = col1.add(wetCol.mul(wetAll)).add(pudCol.mul(pud.mul(0.85))).mul(float(1.0).sub(scum.mul(0.9))).add(scumCol.mul(scum.mul(0.9)));
     const alpha = clamp(mix(a1.add(wetAll).add(pud.mul(0.85)), float(1.0), scum.mul(0.9)), 0.0, 1.0);
