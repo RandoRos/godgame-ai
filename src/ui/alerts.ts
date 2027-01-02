@@ -55,7 +55,7 @@ export function createAlertFeed(container: HTMLElement, opts: AlertFeedOptions):
   acquireTheme();
   const style = injectCss(CSS);
   const root = document.createElement('div');
-  root.className = 'gg-alerts';
+  root.className = 'gg-ui gg-alerts';
   root.setAttribute('role', 'status');
   root.setAttribute('aria-live', 'polite');
   container.append(root);
