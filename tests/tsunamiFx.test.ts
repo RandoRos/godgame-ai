@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   ARRIVAL_LEAD, COLLAPSE_TICKS, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
-  CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
-  crestHeightAt, crestLag, crestTaper, fallAxis, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, WRECK_STRAND, wreckBudget, wreckPieces, COLLAPSE_HOLD, CREST_END_W, type WaveClock, type WaveField,
+  CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, WAVE_APPROACH_TICKS, buildWaveField, createWaveField,
+  crestHeightAt, crestLag, crestTaper, fallAxis, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, waveStartTick, type TsunamiFxSource, WRECK_STRAND, wreckBudget, wreckPieces, COLLAPSE_HOLD, CREST_END_W, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
 import { createTsunamiLayer, MAX_WRECK } from '../src/render/tsunamiFx';
 import { PACING } from '../src/sim/pacing';
@@ -357,6 +357,30 @@ describe('tsunami render layer', () => {
     const visible = [0, 1, 2].filter((i) => scene.getObjectByName(`vfx-tsunami-${i}`)!.visible).length;
     expect(visible).toBe(3);
     expect(scene.getObjectByName('vfx-tsunami-3')).toBeUndefined();
+    fx.dispose();
+  });
+
+  it('with a longer warning delay (tsunamiTravelTicks = 70), stays hidden during the warning lead and rises over the final WAVE_APPROACH_TICKS', () => {
+    const landfallTick = PACING.tsunamiTravelTicks;
+    const w: TsunamiFxSource = {
+      ...wave(9, 0),
+      landfallTick,
+      endTick: landfallTick + 15,
+      recedeTick: landfallTick + 55,
+      tiles: wave(9, 0).tiles.map((t) => ({ ...t, tick: landfallTick + t.d * 3 })),
+    };
+    expect(waveStartTick(w)).toBe(landfallTick - WAVE_APPROACH_TICKS);
+    expect(crestHeightAt(w, 0)).toBe(0);
+    expect(crestHeightAt(w, waveStartTick(w) - 1)).toBe(0);
+    expect(crestHeightAt(w, landfallTick - 1)).toBeGreaterThan(0.9 * CREST_HEIGHT);
+    const scene = new THREE.Scene();
+    const fx = createTsunamiLayer(scene);
+    // Warning window: wave is slotted, sea stays calm (0 draws).
+    fx.update([w], 10, 0, terrain, ground, cam, false);
+    expect(fx.stats().waves).toBe(0);
+    // Approach window: wave rises and draws.
+    fx.update([w], landfallTick - 10, 0, terrain, ground, cam, false);
+    expect(fx.stats().waves).toBe(1);
     fx.dispose();
   });
 

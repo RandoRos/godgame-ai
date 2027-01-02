@@ -125,7 +125,7 @@ Tsunami tuning (#44). Pairs are [at full reach, at the coast], linear in the dis
 | [`tsunamiReach`](../../src/sim/pacing.ts#L224) | 8 | tiles | How far inland the wave runs on plain land. |
 | [`tsunamiMaxHeight`](../../src/sim/pacing.ts#L226) | 2 | levels | The wave enters only tiles whose highest corner is at most this far above `WATER_LEVEL`. |
 | [`tsunamiRiverCost`](../../src/sim/pacing.ts#L228) | 0.7 | × step | Step cost on river and lake tiles, so rivers carry the wave about 11 tiles instead of 8. |
-| [`tsunamiTravelTicks`](../../src/sim/pacing.ts#L230) | 30 | ticks | Cast to landfall (3 s); the warning alert shows during this time. |
+| [`tsunamiTravelTicks`](../../src/sim/pacing.ts#L230) | 70 | ticks | Cast/warning to landfall (7 s); the warning alert shows immediately and the visible wave rolls in over the final 3.5 s. |
 | [`tsunamiTicksPerTile`](../../src/sim/pacing.ts#L232) | 3 | ticks | Time per tile inland (8 tiles = 2.4 s). |
 | [`tsunamiRecedeTicks`](../../src/sim/pacing.ts#L234) | 40 | ticks | The wave stays in `world.tsunamis` this long after its last tile, for the drain-back visual. |
 | [`tsunamiOffshore`](../../src/sim/pacing.ts#L236) | 8 | tiles | How far out at sea the wave rises (its `origin`, for the renderer). |

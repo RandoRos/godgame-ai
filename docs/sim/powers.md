@@ -86,7 +86,7 @@ the sim):
 |---|---|
 | `id`, `tribe`, `x`, `z` | Wave id (same as in its events), caster, target. |
 | `originX`, `originZ`, `dirX`, `dirZ` | Where it rises at sea, and its unit direction inland. |
-| `castTick`, `landfallTick`, `endTick`, `recedeTick` | Cast; first land (`castTick + tsunamiTravelTicks`, 30 = 3 s); last tile; drained and removed (`endTick + tsunamiRecedeTicks`, 40). |
+| `castTick`, `landfallTick`, `endTick`, `recedeTick` | Cast; first land (`castTick + tsunamiTravelTicks`, 70 = 7 s); last tile; drained and removed (`endTick + tsunamiRecedeTicks`, 40). |
 | `phase` | `'incoming'` until landfall, `'landed'` while tiles are hit, `'receding'` after the last tile. |
 | `tiles` | `{ x, z, d, tick }[]` in hit order: `tick = landfallTick + round(d × tsunamiTicksPerTile)` (3 per tile). |
 | `next`, `hitWalkers` | Sim bookkeeping: next tile index, walkers already hit. |

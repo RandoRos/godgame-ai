@@ -126,7 +126,7 @@ Pages served by the dev server:
 | `view=village` / `view=red` | High three-quarter view over the blue / red village. |
 | `view=river` | The freshwater fixture map ([rivers](render/rivers.md#fixture-and-preview)) instead of the village world. |
 | `shot=wide\|falls\|lake\|meander\|delta` | With `view=river`: framed camera on the whole map, the tiered cascade, the lake, the meander or the braided delta. Camera params override it. |
-| `view=tsunami` | A deterministic Tsunami on the village island (or the end-goal map with `scale=endgoal`). `tt=<ticks since cast>` (default 12, landfall at 30), `tt=loop` to replay, `tt=-1` idle; `tx`, `tz` set the target; `terrace=1` terraces the south coast so the flood crosses two steps with cascades. See [Tsunami layer](render/effects.md#tsunami-layer-tsunamifxts). |
+| `view=tsunami` | A deterministic Tsunami on the village island (or the end-goal map with `scale=endgoal`). `tt=<ticks since cast>` (default 12 ticks before landfall, landfall at 70), `tt=loop` to replay, `tt=-1` idle; `tx`, `tz` set the target; `terrace=1` terraces the south coast so the flood crosses two steps with cascades. See [Tsunami layer](render/effects.md#tsunami-layer-tsunamifxts). |
 | `walkers=N` | Number of preview walkers (default 80, 240 with `perf=1`). |
 | `perf=1` | Four villages, 60 houses, 240 walkers, and `window.__perf` (see [perf harness](render/perf-harness.md)). The sun is frozen at `t = 0` unless `sunT` is given. |
 | `scale=endgoal` | End-goal stress preset (#109, implies `perf=1`): river fixture with 180 houses, 30 fires, 250 walkers and a dense forest, fixed camera (`angle=orbit` to orbit). See [perf harness](render/perf-harness.md#end-goal-stress-preset-scaleendgoal). |

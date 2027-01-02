@@ -226,8 +226,8 @@ export const PACING = {
   tsunamiMaxHeight: 2,
   /** Tsunami: step cost on river and lake tiles (below 1, so rivers carry the wave a little further inland). */
   tsunamiRiverCost: 0.7,
-  /** Tsunami: ticks from the cast to landfall (3 s), while the wave rolls in from the sea. */
-  tsunamiTravelTicks: 30,
+  /** Tsunami: ticks from the cast/warning to landfall (7 s), giving the player time to react before the wave hits. */
+  tsunamiTravelTicks: 70,
   /** Tsunami: ticks the front needs per tile inland (8 tiles = 2.4 s). */
   tsunamiTicksPerTile: 3,
   /** Tsunami: ticks the water takes to drain back after the last tile (the wave stays in world.tsunamis until then). */

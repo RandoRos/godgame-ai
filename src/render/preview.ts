@@ -184,7 +184,7 @@ class FakeTerrain implements Terrain {
  * ruin; default 2), p=0..1 progress through the stage (default 0.5), cycle=1 plays ignition -> engulfed -> ruin in a
  * loop (PREVIEW_FIRE_TICKS), fires=all sets every house of the framed village on fire at mixed stages (perf check).
  * view=tsunami (#44): a Tsunami from the sim's predictor (`predictTsunami`) aimed at tx,tz (default the blue village's
- * west coast) frozen tt ticks after the cast (fractions allowed; default 12; 30 = landfall), or tt=loop to play it;
+ * west coast) frozen tt ticks after the cast (fractions allowed; default 12 ticks before landfall; 70 = landfall), or tt=loop to play it;
  * houses and walkers on tiles the wave has reached are gone, as in the sim. With scale=endgoal (perf), tx,tz default
  * to the east coast below the red village (51.5,43.5: ~60 lowland tiles flooded). terrace=1 terraces the south coast
  * (levels 0 1 1 2 2 1 1 2 2 3 inland) and aims there (22.5,60.5), so the flood crosses steps and cascades.
@@ -262,7 +262,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   let tsuWave: Tsunami | null = null;
   const tsuHouses: House[] = world.houses.slice();
   const tsuWalkers: Walker[] = world.walkers.slice();
-  const ttQ = qs.get('tt') ?? '12';
+  const ttQ = qs.get('tt') ?? String(Math.max(0, PACING.tsunamiTravelTicks - 12));
   if (tsuView) {
     const [dx, dz] = ENDGOAL ? [51.5, 43.5] : TERRACE_FIX ? [22.5, 60.5] : [4.5, 16.5];
     let tx = Number(qs.get('tx') ?? dx), tz = Number(qs.get('tz') ?? dz);
