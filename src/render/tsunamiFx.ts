@@ -313,31 +313,40 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // of foam scum at the furthest reach. Its outline is the flood's own (edge), so it is never a rectangle.
     const wn = foamNode.sample(P.xz.mul(0.083).add(0.5)).g;
     const eW = edge.add(brkE.sub(0.5).mul(0.35));
-    const wetEdge = smoothstep(0.02, 0.35, eW);
+    // Faded out over the outline's last half tile, so the wet patch never ends in a hard rim.
+    const wetEdge = smoothstep(0.02, 0.6, eW);
     const dry = float(1.0).sub(a1);
     // As it dries, a noisy drying front eats in from the outline, so the wet patch breaks up instead of fading as a block.
     const dryFront = smoothstep(0.0, 0.3, wn.mul(0.9).add(eW.mul(0.45)).sub(float(1.0).sub(wet).mul(1.15)));
-    const wetA = wet.mul(0.8).mul(float(0.7).add(wn.mul(0.4))).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
+    // A translucent film (~0.4), varied at two scales, so the grass shows through as muddy grass, not a khaki decal.
+    const wn2 = foamNode.sample(P.xz.mul(0.37).add(0.21)).g;
+    const wetA = wet.mul(float(0.4).add(wn.sub(0.5).mul(0.25)).add(wn2.sub(0.5).mul(0.2))).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
     const sheen = wet.mul(wet);
     // Silt film (~#6b5a3a): a lighter warm brown than the soil, so it reads as mud laid over the grass, not as shade.
     const siltW = lin(vec3(0.42, 0.35, 0.23));
     const wetCol = siltW.mul(lit).mul(0.85).add(reflSky.mul(F.add(0.05)).mul(sheen).mul(0.7)).add(spec.mul(sheen).mul(0.8));
     // Puddles: low ground stays wet longest; a mirror of the sky over a dark silt bed, shrinking as the ground dries.
-    const pud = smoothstep(0.45, 0.62, low.add(wn.sub(0.5).mul(0.3))).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
-    const Fp = float(0.04).add(pow(float(1.0).sub(clamp(V.y, 0.0, 1.0)), 5.0).mul(0.9));
-    // The sky seen in a puddle from the game camera: mostly the pale haze low in the sky, not the zenith blue.
-    const pudSky = mix(uHorizon.mul(1.05), reflSky, 0.35);
-    const pudCol = mix(lin(vec3(0.24, 0.2, 0.14)).mul(lit).mul(0.7), pudSky, Fp.mul(0.4).add(0.42)).add(spec.mul(0.7));
+    // More, smaller pools: a finer noise (~1.5 tiles) breaks the low ground into separate puddles.
+    const pn2 = foamNode.sample(P.xz.mul(0.71).add(0.43)).g;
+    const pudM = low.add(wn.sub(0.5).mul(0.2)).add(pn2.sub(0.5).mul(0.55));
+    const pud = smoothstep(0.5, 0.6, pudM).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
+    const pudRing = smoothstep(0.42, 0.5, pudM).mul(float(1.0).sub(smoothstep(0.5, 0.56, pudM))).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
+    const Fp = float(0.03).add(pow(float(1.0).sub(clamp(V.y, 0.0, 1.0)), 5.0).mul(0.97));
+    // The sky in a puddle: the real Fresnel over a dark silt bed, the reflected sky varying from the pale horizon to the
+    // zenith blue with the ripple noise, so the pools are not one flat paint colour.
+    const pudSky = mix(uHorizon, uZenith, wn2.mul(0.6).add(0.15));
+    const pudCol = mix(lin(vec3(0.24, 0.2, 0.14)).mul(lit).mul(0.42), pudSky, Fp.mul(0.75).add(0.24)).add(spec.mul(0.7));
     // Tideline: a broken line of foam scum and flotsam along the outer rim of the wet ground, wide enough to read at
     // the game camera (~0.5 tiles), drying out with the film.
-    const tide = smoothstep(0.0, 0.08, eW).mul(float(1.0).sub(smoothstep(0.3, 0.6, eW)));
-    // Broken into lengths along the rim by a broad noise, so it never reads as a chalk outline.
-    const tideBrk = smoothstep(0.22, 0.5, foamNode.sample(P.xz.mul(0.21).add(0.37)).g);
+    const tide = smoothstep(0.0, 0.06, eW).mul(float(1.0).sub(smoothstep(0.14, 0.34, eW)));
+    // Broken into short lengths along the rim by a broad noise, so it never reads as a chalk outline.
+    const tideBrk = smoothstep(0.4, 0.62, foamNode.sample(P.xz.mul(0.21).add(0.37)).g);
     const scum = smoothstep(0.3, 0.5, lace2.mul(0.6).add(bub.mul(0.5)).add(wn.mul(0.25))).mul(tide).mul(tideBrk).mul(smoothstep(0.05, 0.35, wet)).mul(dry).mul(land);
     const scumCol = lin(vec3(0.86, 0.84, 0.76)).mul(lit);
-    const wetAll = wetA.mul(float(1.0).sub(pud.mul(0.85)));
-    const col = col1.add(wetCol.mul(wetAll)).add(pudCol.mul(pud.mul(0.85))).mul(float(1.0).sub(scum.mul(0.9))).add(scumCol.mul(scum.mul(0.9)));
-    const alpha = clamp(mix(a1.add(wetAll).add(pud.mul(0.85)), float(1.0), scum.mul(0.9)), 0.0, 1.0);
+    const wetAll = max(wetA, pudRing.mul(0.6).mul(dry)).mul(float(1.0).sub(pud.mul(0.85)));
+    const scA = scum.mul(0.6);
+    const col = col1.add(wetCol.mul(wetAll)).add(pudCol.mul(pud.mul(0.85))).mul(float(1.0).sub(scA)).add(scumCol.mul(scA));
+    const alpha = clamp(mix(a1.add(wetAll).add(pud.mul(0.85)), float(1.0), scA), 0.0, 1.0);
     return vec4(col.div(max(alpha, 0.02)), alpha);
   })();
   const sheetMat = new MeshBasicNodeMaterial();
