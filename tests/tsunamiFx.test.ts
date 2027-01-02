@@ -99,7 +99,10 @@ describe('tsunami visual timeline', () => {
     const t = w.tiles.find((q) => q.d === 3 && q.z === 8)!;
     expect(waterAt(w, f, t.x + 0.5, t.z + 0.5, t.tick)[0]).toBeGreaterThan(0.05);
     expect(waterAt(w, f, t.x + 2.5, t.z + 0.5, t.tick)[0]).toBe(0);
-    expect(waterAt(w, f, t.x + 0.5, t.z + 0.5, t.tick - 2)[0]).toBe(0);
+    // Drawn ARRIVAL_LEAD ticks early (the water is already running inland at landfall), but never earlier.
+    expect(waterAt(w, f, t.x + 0.5, t.z + 0.5, t.tick - ARRIVAL_LEAD - 0.6)[0]).toBe(0);
+    // Lead plus the fingered front stay within about one tile (the sim hits a tile every 3 ticks).
+    expect(ARRIVAL_LEAD + FRONT_JITTER).toBeLessThanOrEqual(3);
   });
 
   it('dry land outside the plan never gets water', () => {
