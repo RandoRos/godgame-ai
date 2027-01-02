@@ -14,7 +14,7 @@ at [`GRID_S0`](../../src/render/ocean.ts#L88) = 0.22 units and grows by `GRID_A`
 Shader features (from the file header and code):
 - **Waves & normals**: 12 Gerstner components with per-vertex and per-pixel LOD, analytic normals, Jacobian whitecaps,
   shore-parallel breakers from a signed distance-to-shore field, and three scrolling detail normal layers.
-- **Screen-space refraction & Beer–Lambert optics** (since #126): when a shared [`WaterViewport`](../../src/render/waterViewport.ts#L20)
+- **Screen-space refraction & Beer–Lambert optics** (since #126): when a shared [`WaterViewport`](../../src/render/waterViewport.ts#L42)
   is passed via `opts.viewport` (enabled on `medium` / `high` / `ultra`; bypassed on `low` with zero framebuffer copy), the
   shader refracts the opaque seabed, submerged cliffs, rocks and piers through [`sampleRefractedScene`](../../src/render/waterViewport.ts#L74),
   attenuates the refracted scene by wavelength-dependent RGB Beer–Lambert transmittance `exp(-uAbsorb × optDepth)`, and blends
@@ -83,7 +83,7 @@ band sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with 
 | `waveChoppiness` | Clamped 0..2; horizontal Gerstner displacement. |
 | `waterClarity` | Absorption scaled by `lerp(1.85, 0.55, clarity)` around the palette's adaptive RGB coefficients: higher clarity = see deeper. |
 | `foam` | Foam amount, clamped 0..2. |
-| `refraction` / `dispersion` | Preset-driven in `worldView.ts`: off on `low` (zero-copy height-field fallback), on for `medium`/`high`, plus subtle chromatic dispersion on `ultra`. Rebuilds the ocean and freshwater node graphs only when toggled. |
+| `refraction` / `dispersion` | Resolved via [`resolveWaterFeatures`](../../src/render/waterViewport.ts#L26): refraction follows `RenderSettings.waterRefraction` (off on `low` -> zero-copy height-field fallback; on for `medium`/`high`/`ultra`); Ultra chromatic dispersion enables when refraction, reflections and `reflectionScale >= 0.9` are active. Rebuilds the ocean and freshwater node graphs only when toggled. |
 
 ## Constants worth knowing
 

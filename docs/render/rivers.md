@@ -54,7 +54,7 @@ A `MeshBasicNodeMaterial` (`renderOrder = 2`) lit in the shader with the ocean's
 waters match. It compiles to WGSL and GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed, kind
 `0` river / `1` lake / `2` veil sheet / `3` plunge-pool ring, flow dir).
 
-- **Depth & screen-space refraction** (since #126): when the shared [`WaterViewport`](../../src/render/waterViewport.ts#L20) is
+- **Depth & screen-space refraction** (since #126): when the shared [`WaterViewport`](../../src/render/waterViewport.ts#L42) is
   active (`medium` / `high` / `ultra`), river and lake surfaces sample [`sampleRefractedScene`](../../src/render/waterViewport.ts#L74)
   to distort the real pebble bed, boulders and bridge piers underneath, apply RGB Beer–Lambert transmittance over the refracted
   background, and project 3D Voronoi caustics onto `bedWorld`. Lake basins deepen optical thickness slightly so central pools

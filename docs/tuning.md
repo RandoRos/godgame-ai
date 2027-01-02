@@ -137,8 +137,8 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | What | Where | Current | Notes |
 |---|---|---|---|
 | Field list | [`RenderSettings`](../src/render/settings.ts#L7) | 26 fields | Contract owned by the orchestrator. |
-| Presets | [`PRESETS`](../src/render/settings.ts#L82) | low / medium / high / ultra | Overrides of `BASE`. See [render settings](render/settings.md). |
-| Default | [`DEFAULT_SETTINGS`](../src/render/settings.ts#L91) | `PRESETS.high` | Stored settings in `gg.renderSettings` override it on load. |
+| Presets | [`PRESETS`](../src/render/settings.ts#L84) | low / medium / high / ultra | Overrides of `BASE`. See [render settings](render/settings.md). |
+| Default | [`DEFAULT_SETTINGS`](../src/render/settings.ts#L93) | `PRESETS.high` | Stored settings in `gg.renderSettings` override it on load. |
 | UI ranges and grouping | [`SETTING_SPECS`](../src/ui/settingsPanelLogic.ts#L38) | | `tests/settingsPanelLogic.test.ts` requires presets to stay within these ranges and be distinct. |
 | Fog baseline | [`FOG_DENSITY`](../src/render/worldView.ts#L105) | 0.0024 | `fogDensity` multiplies it. |
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L107) | 2 px | Lower = more triangles. |

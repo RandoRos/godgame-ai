@@ -34,7 +34,7 @@ builds the renderer, scene, camera and every render layer, and returns a [`World
 | [`TERRAIN_PIXEL_ERROR`](../../src/render/worldView.ts#L107) | 2 | Terrain LOD target error in drawing-buffer pixels. |
 | [`SUN_AZIMUTH`](../../src/render/worldView.ts#L110), [`SUN_ELEVATION`](../../src/render/worldView.ts#L111) | 2.0 rad, 38° | Initial sun angles before settings apply (settings default: 2.0 and 0.66 rad, about 38°). |
 | [`SUN_DISTANCE`](../../src/render/worldView.ts#L112) | 120 | Sun distance from its target, used to place the light. |
-| [`OCEAN_KEYS`](../../src/render/worldView.ts#L83) | 6 keys | Settings forwarded to the ocean. |
+| [`OCEAN_KEYS`](../../src/render/worldView.ts#L84) | 8 keys | Settings forwarded to the ocean, freshwater and terrain seabed mode. |
 
 Scene and renderer defaults set here: fog colour `(0.62, 0.7, 0.78)`; `scene.environmentIntensity` from the
 `environmentIntensity` setting (default 0.55, was a fixed 0.75 before #81); `AgXToneMapping` with exposure 1.0 (setting

@@ -69,6 +69,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
 
   { key: 'reflections', label: 'Reflections', group: 'Water', kind: 'toggle' },
   { key: 'reflectionScale', label: 'Reflection resolution', group: 'Water', kind: 'range', min: 0.25, max: 1, step: 0.05, unit: '%', dep: 'reflections' },
+  { key: 'waterRefraction', label: 'Refraction & caustics', group: 'Water', kind: 'toggle', hint: 'Screen-space refraction, scene-depth tinting and underwater caustics on sea and rivers.' },
   { key: 'waveHeight', label: 'Wave height', group: 'Water', kind: 'range', min: 0, max: 2, step: 0.01, unit: 'x' },
   { key: 'waveChoppiness', label: 'Choppiness', group: 'Water', kind: 'range', min: 0, max: 2, step: 0.01, unit: 'x' },
   { key: 'waterClarity', label: 'Clarity', group: 'Water', kind: 'range', min: 0, max: 1, step: 0.01, unit: '%' },
