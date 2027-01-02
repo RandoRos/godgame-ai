@@ -3,7 +3,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
   Fn, uniform, attribute, uv, vec2, vec3, vec4, float, floor, fract, dot, mix, smoothstep,
-  clamp, sin, cos, length, positionLocal,
+  clamp, sin, cos, length, positionLocal, positionWorld, cameraWorldMatrix, cameraPosition,
 } from 'three/tsl';
 import { FLOW_DIRS } from '../sim/hydrology';
 import { isWaterTile } from '../sim/terrain';
@@ -294,25 +294,40 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
   scene.add(veilMesh);
 
   // ---------------------------------------------------------------------------
-  // Animated waterfall plunge-mist plumes (1 draw call, pure TSL)
+  // Animated camera-facing waterfall plunge-mist plumes (1 draw call, pure TSL)
   // ---------------------------------------------------------------------------
-  const aMistPhase = attribute('aPhase', 'float');
+  const aMist = attribute('aPhase', 'vec2'); // x = cycle phase 0..1, y = puff diameter
   const mistPos = Fn(() => {
-    const cycle = fract(uTime.mul(0.32).add(aMistPhase));
-    const lift = cycle.mul(0.55);
-    const swayX = sin(uTime.mul(1.7).add(aMistPhase.mul(6.28))).mul(0.08).mul(cycle);
-    const swayZ = cos(uTime.mul(1.4).add(aMistPhase.mul(9.1))).mul(0.08).mul(cycle);
-    return positionLocal.add(vec3(swayX, lift, swayZ));
+    const ph = aMist.x;
+    const size = aMist.y;
+    const cycle = fract(uTime.mul(0.28).add(ph));
+    const lift = cycle.mul(0.32);
+    const swayX = sin(uTime.mul(1.35).add(ph.mul(6.28))).mul(0.08).mul(cycle);
+    const swayZ = cos(uTime.mul(1.15).add(ph.mul(9.1))).mul(0.08).mul(cycle);
+    // Game-zoom plume: puffs swell with camera distance so each fall foot reads as a white break (#132).
+    const farM = smoothstep(16.0, 40.0, length(cameraPosition.sub(positionLocal)));
+    const grow = float(0.65).add(cycle.mul(0.6)).mul(mix(float(1.0), float(1.8), farM));
+    const camRight = cameraWorldMatrix.mul(vec4(1.0, 0.0, 0.0, 0.0)).xyz;
+    const camUp = cameraWorldMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+    const off = uv().sub(vec2(0.5, 0.5)).mul(size).mul(grow);
+    return positionLocal.add(vec3(swayX, lift, swayZ)).add(camRight.mul(off.x)).add(camUp.mul(off.y));
   })();
 
   const mistCol = Fn(() => {
-    const d = length(uv().sub(vec2(0.5, 0.5))).mul(2.0);
-    const cycle = fract(uTime.mul(0.32).add(aMistPhase));
-    const life = smoothstep(0.0, 0.25, cycle).mul(float(1.0).sub(smoothstep(0.4, 1.0, cycle)));
-    const soft = float(1.0).sub(smoothstep(0.05, 1.0, d));
-    const n = rNoise(uv().mul(3.0).add(vec2(aMistPhase.mul(7.0), uTime.mul(-0.4))));
-    const a = soft.mul(soft).mul(soft).mul(life).mul(float(0.06).add(n.mul(0.12)));
-    return vec4(vec3(0.86, 0.91, 0.93), clamp(a, 0.0, 0.16));
+    const ph = aMist.x;
+    const puv = uv();
+    const d = length(puv.sub(vec2(0.5, 0.5))).mul(2.0);
+    const cycle = fract(uTime.mul(0.28).add(ph));
+    const life = smoothstep(0.0, 0.22, cycle).mul(float(1.0).sub(smoothstep(0.38, 1.0, cycle)));
+    const soft = float(1.0).sub(smoothstep(0.08, 1.0, d));
+    const n1 = rNoise(puv.mul(3.4).add(vec2(ph.mul(7.3), uTime.mul(-0.35))));
+    const n2 = rNoise(puv.mul(6.8).add(vec2(ph.mul(13.1), uTime.mul(-0.55))));
+    const billow = n1.mul(0.65).add(n2.mul(0.35));
+    const farM = smoothstep(16.0, 40.0, length(cameraPosition.sub(positionWorld)));
+    const a = soft.mul(soft).mul(life).mul(float(0.11).add(billow.mul(0.24))).mul(mix(float(1.0), float(2.1), farM));
+    // Sunlit warm-white puff crown over cool aqua-mist underside (tight localized base spray, #132).
+    const mistRgb = mix(vec3(0.74, 0.86, 0.91), vec3(0.99, 0.99, 0.98), clamp(puv.y.mul(0.7).add(billow.mul(0.4)), 0.0, 1.0));
+    return vec4(mistRgb, clamp(a, 0.0, mix(float(0.28), float(0.55), farM)));
   })();
 
   const mistMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
@@ -443,20 +458,22 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     };
 
     const addMistCluster = (cx: number, cy: number, cz: number, scale: number, seed: number): void => {
-      for (let q = 0; q < 3; q++) {
-        const ang = (q / 3) * Math.PI + seed * 2.1;
-        const ox = Math.cos(ang * 2.3) * scale * 0.25, oz = Math.sin(ang * 2.3) * scale * 0.25;
-        const dx = Math.cos(ang) * scale * 0.5, dz = Math.sin(ang) * scale * 0.5;
-        const h = scale * 0.8;
-        const ph = (seed + q * 0.33) % 1;
+      // 5 tight camera-facing spray puffs clustered right at the waterfall foot (zero edge-on slashes).
+      for (let q = 0; q < 5; q++) {
+        const ang = (q / 5) * Math.PI * 2 + seed * 3.7;
+        const rad = scale * (0.08 + (q % 2) * 0.14);
+        const px = cx + Math.cos(ang) * rad;
+        const pz = cz + Math.sin(ang) * rad;
+        const py = cy + 0.08 + (q % 3) * 0.04;
+        const puffSize = scale * (0.58 + (q % 3) * 0.14);
+        const ph = (seed + q * 0.2) % 1;
         const base = mPos.n / 3;
-        const y0 = cy - 0.05;
-        mPos.push3(cx + ox - dx, y0, cz + oz - dz);
-        mPos.push3(cx + ox + dx, y0, cz + oz + dz);
-        mPos.push3(cx + ox + dx, y0 + h, cz + oz + dz);
-        mPos.push3(cx + ox - dx, y0 + h, cz + oz - dz);
+        mPos.push3(px, py, pz);
+        mPos.push3(px, py, pz);
+        mPos.push3(px, py, pz);
+        mPos.push3(px, py, pz);
         mUv.push2(0, 0); mUv.push2(1, 0); mUv.push2(1, 1); mUv.push2(0, 1);
-        mPhase.push(ph, ph, ph, ph);
+        mPhase.push(ph, puffSize, ph, puffSize, ph, puffSize, ph, puffSize);
         mIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
     };
@@ -1032,7 +1049,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const mGeo = new THREE.BufferGeometry();
     mGeo.setAttribute('position', new THREE.BufferAttribute(mPos.view(), 3));
     mGeo.setAttribute('uv', new THREE.BufferAttribute(mUv.view(), 2));
-    mGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(mPhase, 1));
+    mGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(mPhase, 2));
     mGeo.setIndex(mIdx);
     mistMesh.geometry.dispose();
     mistMesh.geometry = mGeo;

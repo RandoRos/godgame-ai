@@ -351,6 +351,13 @@ export function makeTerrainSurfaceMaterial(
       Lc.mulAssign(mix(1.0, 0.52, band));
       Lr.assign(mix(Lr, 0.14, band));
 
+      // Dark wet cliff rock directly behind waterfalls so white foam ribbons pop cleanly (#132).
+      const wetFallCliff = max(cliff, tr)
+        .mul(smoothstep(0.08, 0.45, fresh.a))
+        .mul(smoothstep(-1.1, 0.18, fDepth));
+      Lc.mulAssign(mix(1.0, 0.42, wetFallCliff));
+      Lr.assign(mix(Lr, 0.15, wetFallCliff));
+
       // Cliff under-lip shadow & foot crevice.
       Lc.mulAssign(float(1.0).sub(cliff.mul(under.mul(0.35).add(foot.mul(0.3)))));
 

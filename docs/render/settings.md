@@ -1,7 +1,7 @@
 # Render settings and presets (`src/render/settings.ts`)
 
 **Purpose.** The contract between the settings panel and the renderer. [`RenderSettings`](../../src/render/settings.ts#L7) lists every
-graphics option; [`PRESETS`](../../src/render/settings.ts#L82) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L91) is `PRESETS.high`.
+graphics option; [`PRESETS`](../../src/render/settings.ts#L84) gives four quality levels; [`DEFAULT_SETTINGS`](../../src/render/settings.ts#L93) is `PRESETS.high`.
 The file has no three.js import, so the docs page and tests can import it.
 
 Apply with `view.applySettings(partialSettings)`; every field is safe to change at runtime.
@@ -27,6 +27,7 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 | `cloudShadowDarkness` | 0..1 | 0.45 | post | How much a cloud darkens the ground under it. |
 | `antialias` | bool | true | post | TRAA. |
 | `reflections`, `reflectionScale` | bool, 0.25..1 | true, 0.5 | ocean | Planar reflection and its resolution fraction. |
+| `waterRefraction` | bool | true | ocean, rivers, terrain | Screen-space refraction, scene-depth absorption and underwater caustics (off on Low -> fast heightfield fallback). |
 | `waveHeight`, `waveChoppiness` | 0..2 | 1, 1 | ocean | Wave amplitude and horizontal chop. |
 | `waterClarity` | 0..1 | 0.7 | ocean | How far you see into shallows. |
 | `foam` | 0..2 | 1 | ocean | Surf and whitecap amount. |
@@ -49,7 +50,7 @@ UI ranges come from [`SETTING_SPECS`](../../src/ui/settingsPanelLogic.ts#L38) in
 
 | Preset | Overrides from `BASE` |
 |---|---|
-| `low` | `renderScale 0.75`, `shadowMapSize 1024`, `ao false`, `contactShadows false`, `contactSkirts 0.9`, `bloom false`, `godRays false`, `cloudShadows false`, `reflections false`, `reflectionScale 0.25`, `vegetationDensity 0.5`, `grass false` |
+| `low` | `renderScale 0.75`, `shadowMapSize 1024`, `ao false`, `contactShadows false`, `contactSkirts 0.9`, `bloom false`, `godRays false`, `cloudShadows false`, `reflections false`, `reflectionScale 0.25`, `waterRefraction false`, `vegetationDensity 0.5`, `grass false` |
 | `medium` | `renderScale 1`, `shadowMapSize 2048`, `ao true`, `contactShadows true`, `contactSkirts 0.8`, `godRays false`, `reflectionScale 0.35`, `vegetationDensity 0.8` |
 | `high` | none (`BASE`) |
 | `ultra` | `shadowMapSize 4096`, `reflectionScale 1`, `vegetationDensity 1.3`, `aoIntensity 1.2` |

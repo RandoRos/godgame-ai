@@ -8,6 +8,28 @@ import {
 } from 'three/tsl';
 import { makeCloudDensityFn } from './envClouds';
 import type { CloudUniforms } from './envClouds';
+import type { RenderSettings } from './settings';
+
+/** Resolved water feature switches derived from `RenderSettings` (#134). */
+export interface WaterFeatureFlags {
+  refraction: boolean;
+  dispersion: boolean;
+  reflections: boolean;
+  clouds: boolean;
+}
+
+/**
+ * Pure mapping from `RenderSettings` to water shader features (#134).
+ * Refraction follows its own `waterRefraction` toggle (independent of AO/reflections);
+ * Ultra chromatic micro-dispersion enables when refraction + full-scale planar reflections are on.
+ */
+export function resolveWaterFeatures(
+  s: Pick<RenderSettings, 'waterRefraction' | 'reflections' | 'reflectionScale' | 'clouds'>,
+): WaterFeatureFlags {
+  const refraction = s.waterRefraction;
+  const dispersion = refraction && s.reflections && s.reflectionScale >= 0.9;
+  return { refraction, dispersion, reflections: s.reflections, clouds: s.clouds };
+}
 
 /**
  * Shared opaque-scene color and depth snapshots for refractive water (`ocean.ts` + `freshwater.ts`).
@@ -158,19 +180,20 @@ export function makeSkyCloudReflFn(
     const highXZ = P.xz.add(R.xz.mul(highT)).add(drift.mul(1.35));
     const w1 = foamTexNode.sample(highXZ.mul(0.011)).level(float(0)).g;
     const w2 = foamTexNode.sample(highXZ.mul(0.025).add(vec2(0.37, 0.61))).level(float(0)).g;
-    const highCld = smoothstep(0.46, 0.78, w1.mul(0.65).add(w2.mul(0.35)))
+    const highCld = smoothstep(0.54, 0.84, w1.mul(0.65).add(w2.mul(0.35)))
       .mul(smoothstep(0.04, 0.22, R.y))
-      .mul(float(1.0).sub(smoothstep(0.65, 0.96, R.y)));
+      .mul(float(1.0).sub(smoothstep(0.6, 0.92, R.y)));
 
-    const cld = clamp(max(ringCld, highCld.mul(0.75)), 0.0, 1.0)
+    const cld = clamp(max(ringCld, highCld.mul(0.55)), 0.0, 1.0)
       .mul(uCloudsOn)
       .mul(smoothstep(0.01, 0.12, R.y));
     const sunElev = smoothstep(0.0, 0.42, uSunDir.y);
+    // Keep reflected cloud luminance restrained (avoid >1.5 HDR white washout on calm lakes, #133).
     const cldCol = mix(
-      uHorizon.mul(0.85),
-      uHorizon.mul(0.6).add(uSunColor.mul(0.38)),
+      uHorizon.mul(0.82),
+      uHorizon.mul(0.54).add(uSunColor.mul(0.16)),
       sunElev,
     );
-    return mix(skyBase, cldCol, cld.mul(0.82));
+    return mix(skyBase, cldCol, cld.mul(0.65));
   });
 }

@@ -54,8 +54,8 @@ A `MeshBasicNodeMaterial` (`renderOrder = 2`) lit in the shader with the ocean's
 waters match. It compiles to WGSL and GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed, kind
 `0` river / `1` lake / `2` veil sheet / `3` plunge-pool ring, flow dir).
 
-- **Depth & screen-space refraction** (since #126): when the shared [`WaterViewport`](../../src/render/waterViewport.ts#L20) is
-  active (`medium` / `high` / `ultra`), river and lake surfaces sample [`sampleRefractedScene`](../../src/render/waterViewport.ts#L74)
+- **Depth & screen-space refraction** (since #126): when the shared [`WaterViewport`](../../src/render/waterViewport.ts#L42) is
+  active (`medium` / `high` / `ultra`), river and lake surfaces sample [`sampleRefractedScene`](../../src/render/waterViewport.ts#L96)
   to distort the real pebble bed, boulders and bridge piers underneath, apply RGB Beer–Lambert transmittance over the refracted
   background, and project 3D Voronoi caustics onto `bedWorld`. Lake basins deepen optical thickness slightly so central pools
   shift into rich teal depth while rocky rims stay clear. On `low` (or when no viewport is passed), depth falls back to the
@@ -65,7 +65,7 @@ waters match. It compiles to WGSL and GLSL. Inputs: `uv`, `aWater` (steep, foam,
   normal layers aligned along the channel, plus a 4th fine streamline layer; lakes drift gently with the wind. Phase rate is
   0.18, velocity scale 1.9, fall-face streaks 0.85 and 1.25; surface speed from steepness is
   `st × 1.6 + min(1, max(0, (st − 0.08) × 3.5))` in `buildSurfaceGrid`.
-- **Lighting**: sky + drifting cloud reflections ([`makeSkyCloudReflFn`](../../src/render/waterViewport.ts#L130)), bank occlusion
+- **Lighting**: sky + drifting cloud reflections ([`makeSkyCloudReflFn`](../../src/render/waterViewport.ts#L152)), bank occlusion
   (two steps along the reflected ray over the height field), restrained Fresnel on steep chutes so cascades show their foam
   threads rather than turning into sky mirrors, GGX sun glints, and Beer–Lambert body colour
   (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L279), live-overridable via `applyLook`).

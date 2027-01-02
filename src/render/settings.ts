@@ -41,6 +41,8 @@ export interface RenderSettings {
   /** Planar reflections on the sea. */
   reflections: boolean;
   reflectionScale: number; // 0.25..1, fraction of render size
+  /** Screen-space refraction, scene-depth absorption and underwater caustics on sea and freshwater. */
+  waterRefraction: boolean;
   waveHeight: number; // 0..2, 1 = default
   waveChoppiness: number; // 0..2
   waterClarity: number; // 0..1, how far you see into shallows
@@ -73,7 +75,7 @@ const BASE: RenderSettings = {
   renderScale: 1, shadows: true, shadowMapSize: 4096, ao: true, aoIntensity: 1, aoRadius: 2, aoSamples: 12,
   contactShadows: true, contactSkirts: 0.7, bloom: true, bloomStrength: 0.35, bloomThreshold: 1.1, bloomRadius: 0.55,
   godRays: true, godRayStrength: 1, clouds: true, cloudShadows: true, cloudShadowDarkness: 0.45,
-  antialias: true, reflections: true, reflectionScale: 0.5, waveHeight: 1,
+  antialias: true, reflections: true, reflectionScale: 0.5, waterRefraction: true, waveHeight: 1,
   waveChoppiness: 1, waterClarity: 0.7, foam: 1, vegetationDensity: 1, grass: true,
   props: true, terrainPhotoTextures: true, fogDensity: 1, exposure: 1.0, saturation: 1.1,
   environmentIntensity: 0.55, shadowTint: 1, highlightTint: 1, vignette: 0.22, sunAzimuth: 2.0, sunElevation: 0.66,
@@ -81,7 +83,7 @@ const BASE: RenderSettings = {
 
 export const PRESETS: Record<QualityPreset, RenderSettings> = {
   low: { ...BASE, renderScale: 0.75, shadowMapSize: 1024, ao: false, contactShadows: false, contactSkirts: 0.9, bloom: false, godRays: false,
-    cloudShadows: false, reflections: false, reflectionScale: 0.25, vegetationDensity: 0.5, grass: false },
+    cloudShadows: false, reflections: false, reflectionScale: 0.25, waterRefraction: false, vegetationDensity: 0.5, grass: false },
   medium: { ...BASE, renderScale: 1, shadowMapSize: 2048, ao: true, contactShadows: true, contactSkirts: 0.8, godRays: false,
     reflectionScale: 0.35, vegetationDensity: 0.8 },
   high: { ...BASE },

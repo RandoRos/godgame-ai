@@ -14,9 +14,9 @@ at [`GRID_S0`](../../src/render/ocean.ts#L88) = 0.22 units and grows by `GRID_A`
 Shader features (from the file header and code):
 - **Waves & normals**: 12 Gerstner components with per-vertex and per-pixel LOD, analytic normals, Jacobian whitecaps,
   shore-parallel breakers from a signed distance-to-shore field, and three scrolling detail normal layers.
-- **Screen-space refraction & Beer–Lambert optics** (since #126): when a shared [`WaterViewport`](../../src/render/waterViewport.ts#L20)
+- **Screen-space refraction & Beer–Lambert optics** (since #126): when a shared [`WaterViewport`](../../src/render/waterViewport.ts#L42)
   is passed via `opts.viewport` (enabled on `medium` / `high` / `ultra`; bypassed on `low` with zero framebuffer copy), the
-  shader refracts the opaque seabed, submerged cliffs, rocks and piers through [`sampleRefractedScene`](../../src/render/waterViewport.ts#L74),
+  shader refracts the opaque seabed, submerged cliffs, rocks and piers through [`sampleRefractedScene`](../../src/render/waterViewport.ts#L96),
   attenuates the refracted scene by wavelength-dependent RGB Beer–Lambert transmittance `exp(-uAbsorb × optDepth)`, and blends
   in scattered water body colour and subsurface wave-crest glow. On `ultra`, subtle chromatic micro-dispersion (±14% of the
   valid refraction offset, depth-guarded on the blue channel) is enabled.
@@ -24,7 +24,7 @@ Shader features (from the file header and code):
   `getViewPosition`, driving Voronoi/Worley caustics projected along the sun ray onto submerged sand and rocks, plus a
   scene-depth contact foam collar around submerged rocks and piers alongside the shore-distance surf breakers.
 - **Reflections & specular**: Schlick Fresnel, GGX sun specular, planar reflection with an oblique clip plane, and analytic
-  sky + drifting cloud reflection fallback ([`makeSkyCloudReflFn`](../../src/render/waterViewport.ts#L130)) when planar
+  sky + drifting cloud reflection fallback ([`makeSkyCloudReflFn`](../../src/render/waterViewport.ts#L152)) when planar
   reflections are off.
 - **Deep-ocean fast paths**: because `vp.color` and `vp.depth` have `generateMipmaps = false`, every sample uses explicit
   `.level(float(0))` so non-uniform `If(...)` branches stay WGSL- and WebGL2-legal. Open sea skips refraction and caustics
@@ -36,7 +36,7 @@ Shader features (from the file header and code):
 
 ## Shared viewport snapshot & r188 learnings (`waterViewport.ts`)
 
-[`createWaterViewport`](../../src/render/waterViewport.ts#L28) allocates one `FramebufferTexture` (`LinearFilter`,
+[`createWaterViewport`](../../src/render/waterViewport.ts#L50) allocates one `FramebufferTexture` (`LinearFilter`,
 `ClampToEdgeWrapping`, `generateMipmaps = false`) and wraps it in `viewportTexture(screenUV, null, fb)` +
 `viewportDepthTexture(screenUV)`. Both `ocean` (`renderOrder = 1`) and `freshwater` (`renderOrder = 2`) sample via
 `.sample(uv).level(float(0))` on those same two base nodes.
@@ -83,7 +83,7 @@ band sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with 
 | `waveChoppiness` | Clamped 0..2; horizontal Gerstner displacement. |
 | `waterClarity` | Absorption scaled by `lerp(1.85, 0.55, clarity)` around the palette's adaptive RGB coefficients: higher clarity = see deeper. |
 | `foam` | Foam amount, clamped 0..2. |
-| `refraction` / `dispersion` | Preset-driven in `worldView.ts`: off on `low` (zero-copy height-field fallback), on for `medium`/`high`, plus subtle chromatic dispersion on `ultra`. Rebuilds the ocean and freshwater node graphs only when toggled. |
+| `refraction` / `dispersion` | Resolved via [`resolveWaterFeatures`](../../src/render/waterViewport.ts#L26): refraction follows `RenderSettings.waterRefraction` (off on `low` -> zero-copy height-field fallback; on for `medium`/`high`/`ultra`); Ultra chromatic dispersion enables when refraction, reflections and `reflectionScale >= 0.9` are active. Rebuilds the ocean and freshwater node graphs only when toggled. |
 
 ## Constants worth knowing
 
@@ -108,7 +108,7 @@ Generated once on the CPU with fixed seeds: [`makeWaterNormalTexture`](../../src
 |---|---|
 | Wave size and chop at runtime | `waveHeight`, `waveChoppiness` settings. |
 | Wavelength range | `maxLen`/`minLen` defaults of `makeSpectrum`. |
-| Refraction / depth guard / dispersion | [`sampleRefractedScene`](../../src/render/waterViewport.ts#L74) in `waterViewport.ts`. |
+| Refraction / depth guard / dispersion | [`sampleRefractedScene`](../../src/render/waterViewport.ts#L96) in `waterViewport.ts`. |
 | Water colour | [`DEFAULT_LOOK`](../../src/render/look.ts#L99) / [`seaWaterPalette`](../../src/render/look.ts#L248) (or live via `ocean.applyLook`). |
 | What appears in reflections | `DEFAULT_REFLECTION_CULL`. |
 | Reflection cost | `reflectionScale`, or turn `reflections` off (the `low` preset does). |

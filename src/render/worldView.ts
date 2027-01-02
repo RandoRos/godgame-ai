@@ -5,7 +5,7 @@ import type { SimEvent, WorldState } from '../sim/types';
 import { createHeightField, HF_RES } from './heightField';
 import type { TerrainSurfaceMaterial, TerrainUniforms } from './terrainLook';
 import { createOcean } from './water';
-import { createWaterViewport } from './waterViewport';
+import { createWaterViewport, resolveWaterFeatures } from './waterViewport';
 import { createSkyEnvironment } from './envSky';
 import { createSunRig } from './envLight';
 import { createPostPipeline } from './postPipeline';
@@ -81,7 +81,7 @@ export interface WorldView {
 }
 
 /** Ocean/water fields of RenderSettings; forwarded to ocean, freshwater and terrain seabed mode. */
-const OCEAN_KEYS = ['reflections', 'reflectionScale', 'waveHeight', 'waveChoppiness', 'waterClarity', 'foam', 'ao', 'clouds'] as const;
+const OCEAN_KEYS = ['reflections', 'reflectionScale', 'waterRefraction', 'waveHeight', 'waveChoppiness', 'waterClarity', 'foam', 'clouds'] as const;
 
 const MAX_HOUSES = 2048;
 const MAX_WALKERS = 4096;
@@ -649,28 +649,26 @@ export function createWorldView(container: HTMLElement): WorldView {
 
   /** Hands water settings to ocean, freshwater, and terrain seabed mode. */
   function applyOceanSettings(s: RenderSettings): void {
-    // Low preset disables both AO and planar reflections -> fast uHeightTex fallback (zero framebuffer copy).
-    const refraction = s.ao || s.reflections;
-    const dispersion = refraction && s.reflectionScale >= 0.9;
+    const wf = resolveWaterFeatures(s);
     ocean.applySettings({
-      reflections: s.reflections,
+      reflections: wf.reflections,
       reflectionScale: s.reflectionScale,
       waveHeight: s.waveHeight,
       waveChoppiness: s.waveChoppiness,
       waterClarity: s.waterClarity,
       foam: s.foam,
-      refraction,
-      dispersion,
-      clouds: s.clouds,
+      refraction: wf.refraction,
+      dispersion: wf.dispersion,
+      clouds: wf.clouds,
     });
     rivers.applySettings({
       waterClarity: s.waterClarity,
       foam: s.foam,
-      refraction,
-      dispersion,
-      clouds: s.clouds,
+      refraction: wf.refraction,
+      dispersion: wf.dispersion,
+      clouds: wf.clouds,
     });
-    terrainSurfaceMat?.setWaterRefraction(refraction);
+    terrainSurfaceMat?.setWaterRefraction(wf.refraction);
   }
 
   function applySettings(patch: Partial<RenderSettings>): void {
