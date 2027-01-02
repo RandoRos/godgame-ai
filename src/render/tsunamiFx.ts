@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu';
 import {
-  Fn, attribute, cameraPosition, clamp, dot, float, floor, fract, length, max, min, mix, normalWorldGeometry, normalize, positionWorld,
+  Fn, attribute, cameraPosition, clamp, dot, float, floor, fract, fwidth, length, max, min, mix, normalWorldGeometry, normalize, positionWorld,
   pow, reference, reflect, smoothstep, sqrt, step, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { overlayMRT } from './sceneNormals';
@@ -351,13 +351,19 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   }
 
   // ---- Spray material ----------------------------------------------------------------------------------------------
-  // aSpray: x alpha, y atlas cell + seed (integer part = cell 0..3, fraction = seed), z lift x 8 (integer part,
-  // sunlit top) + age 0..1 (fraction), w ground height under the sprite (soft fade where it meets the ground).
+  // aSpray: x alpha, y atlas cell + seed (integer part = cell 0..3, or 4 = wind-blown mist; fraction = seed),
+  // z lift x 8 (integer part, sunlit top) + age 0..1 (fraction), w ground height under the sprite (soft fade where it
+  // meets the ground).
   const aSpray = attribute('aSpray', 'vec4');
-  const sprayAtlas = makeSprayAtlas(256, 44);
+  const sprayAtlas = makeSprayAtlas(512, 44);
   const atlasNode = texture(sprayAtlas);
+  // Camera right and up (world), set per frame: the sun's side of each camera-facing sprite in its own uv.
+  const uCamR = uniform(new THREE.Vector3(1, 0, 0));
+  const uCamU = uniform(new THREE.Vector3(0, 1, 0));
   const sprayShade = Fn(() => {
-    const cell = floor(aSpray.y);
+    const cellIn = floor(aSpray.y);
+    const mist = step(3.5, cellIn);
+    const cell = cellIn.sub(mist.mul(2.0)); // mist reads the droplet cell's faint mist, softened below
     const seed = fract(aSpray.y);
     const u0 = uv();
     // Mirror half the sprites so the four cells don't repeat visibly.
@@ -366,20 +372,35 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const at = atlasNode.sample(vec2(cx.add(ux), cy.add(float(1.0).sub(u0.y))).mul(0.5));
     const age = fract(aSpray.z);
     const lift = floor(aSpray.z).mul(0.125);
-    // Sharp clumps that erode into droplets as they age (threshold climbs with age), not soft fading puffs.
+    // Clumps that erode into droplets as they age (threshold climbs with age). The threshold edge is anti-aliased
+    // over the coverage's screen-space derivative, so magnified sprites never show stair-stepped rims.
     const thr = age.mul(age).mul(0.75);
+    const aw = max(fwidth(at.a).mul(1.2), 0.02);
     // Soft fade over the last half unit above the ground (no hard line where a sprite cuts into the grass).
     const soft = smoothstep(0.0, 0.55, positionWorld.y.sub(aSpray.w));
-    const a = smoothstep(thr, thr.add(0.22), at.a).mul(aSpray.x).mul(soft);
+    const clump = smoothstep(thr.sub(aw), thr.add(aw).add(0.06), at.a);
+    // Mist: a soft round puff (no droplet rims) broken up by the atlas coverage.
+    const r2 = dot(u0.sub(0.5), u0.sub(0.5)).mul(4.0);
+    const puff = pow(max(float(1.0).sub(r2), 0.0), 2.0).mul(float(0.45).add(at.a.mul(0.55)));
+    const a = mix(clump, puff, mist).mul(aSpray.x).mul(soft);
     const Ld = normalize(uSunDir);
     const sunIrr = uSunColor.mul(max(Ld.y, 0.0)).mul(0.3183);
     const ambient = mix(uZenith, uHorizon, 0.45).mul(0.9);
-    // Thick cores read a little cool (self-shadowed), the sprite's top and thin droplets catch the sun.
-    const top = uv().y;
-    const shade = mix(float(1.0), float(0.8), at.r.mul(float(1.0).sub(lift.mul(0.6))).mul(float(1.0).sub(top.mul(0.5))));
-    const tint = mix(vec3(0.8, 0.9, 0.95), vec3(1.0, 1.0, 1.0), float(1.0).sub(at.r).mul(0.5).add(lift.mul(0.3)).add(top.mul(0.2)));
-    const col = tint.mul(sunIrr.mul(float(0.7).add(lift.mul(0.35)).add(top.mul(0.25))).add(ambient)).mul(shade);
-    return vec4(col, clamp(a, 0.0, 1.0));
+    // Volume: thick cores on the side away from the sun fall into a cool grey-blue self-shadow, the sunward rim and
+    // thin droplets stay sunlit white. The sun's side in the sprite's uv comes from the camera basis.
+    const sunUV = normalize(vec2(dot(Ld, uCamR), dot(Ld, uCamU)).add(vec2(1e-4, 0.0)));
+    const side = dot(u0.sub(0.5).mul(2.0), sunUV); // -1 away from the sun .. +1 toward it
+    const top = u0.y;
+    const thick = smoothstep(0.15, 0.8, at.r).mul(float(1.0).sub(lift.mul(0.35)));
+    const shadow = thick.mul(smoothstep(0.35, -0.6, side)).mul(float(1.0).sub(top.mul(0.35)))
+      .add(float(1.0).sub(lift).mul(0.55).mul(float(0.4).add(thick.mul(0.6)))).min(1.0);
+    const shade = mix(float(1.0), float(0.55), shadow);
+    const tint = mix(vec3(1.0, 1.0, 1.0), vec3(0.6, 0.72, 0.82), shadow.add(thick.mul(0.25)).min(1.0));
+    const sunK = float(0.55).add(lift.mul(0.3)).add(top.mul(0.2)).add(smoothstep(-0.2, 0.9, side).mul(0.35));
+    const colS = tint.mul(sunIrr.mul(sunK).add(ambient)).mul(shade);
+    // Mist takes the sea haze's colour: the sky near the horizon, a little sun, no white core.
+    const colM = mix(uHorizon.mul(1.1), vec3(0.9, 0.95, 1.0).mul(sunIrr.mul(0.6).add(ambient)), 0.45);
+    return vec4(mix(colS, colM, mist), clamp(a, 0.0, 1.0));
   })();
   const sprayMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   sprayMat.name = 'tsunami-spray';
@@ -584,6 +605,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       return crestHeightAt(w, t) * crestTaper(v) * (k >= 0 ? f.shore[k]! : 1);
     };
     const cu = clock.curl;
+    const sd = L0.uSunDir.value, sl = Math.hypot(sd.x, sd.z) || 1, sunX = sd.x / sl, sunZ = sd.z / sl;
     // A1. Whitewater riding the lip: dense, sunlit clumps along the crest, thrown forward with the lip.
     if (now < w.landfallTick + 2) {
       const rate = 46 * S, life = 3.4;
@@ -648,7 +670,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const x = fr.ox + fr.dx * u + fr.px * vv, z = fr.oz + fr.dz * u + fr.pz * vv;
         const y = SEA_Y + H * (0.9 + 0.2 * h2) + 0.06 * age;
         const sz = (2.2 + 1.8 * h2) * (0.6 + 0.4 * H / CREST_HEIGHT) * (1 + a * 0.9);
-        pushSpray(x, y - sz * 0.1, z, sz * 1.5, sz, 0, 0, 0, 0.2 * fade(a), 2, h3, 0.3 + a * 0.5, 0.75, SEA_Y);
+        // Soft sea-tinted haze (cell 4), drawn out along the wind (back from the crest, rising a little).
+        pushSpray(x, y - sz * 0.1, z, sz * 0.95, sz * 2.3, -fr.dx, 0.18, -fr.dz, 0.1 * fade(a), 4, h3, 0.3 + a * 0.5, 0.75, SEA_Y);
       }
     }
     const nCoast = firstTileAt(w.tiles, w.landfallTick + 1);
@@ -656,7 +679,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       // B1. Landfall plumes: spray shot 1.5-3x the wave's height along the coast where it breaks, stretched along
       // their flight, drifting inland and sideways on the wind, then falling back as they thin.
       {
-        const rate = 32 * S, life = 26, b0 = w.landfallTick - 1.5, b1 = w.landfallTick + 3;
+        const rate = 26 * S, life = 19, b0 = w.landfallTick - 1.5, b1 = w.landfallTick + 3;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
@@ -675,7 +698,13 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           const sz = (0.8 + 1.1 * h4) * (1 + age * 0.07);
           const cell = h3 < 0.25 ? 3 : h3 < 0.7 ? 0 : 2;
           const a = age / life;
-          pushSpray(x, Math.max(gy - 0.2, y - sz * 0.5), z, sz, sz * (1 + sp * 2.4), fr.dx * vF, vy, fr.dz * vF, (0.6 + 0.35 * h2) * Math.pow(fade(a), 1.3), cell, h1, a, 1, gy);
+          // Plume-scale light: sprites high up and on the sun's side of the column are sunlit (lift 1), low ones and
+          // those on the far side sit in the column's own shade (lift 0, grey-blue cores), so the plume has volume.
+          const sideS = (jx * sunX + jz * sunZ) / 0.8 + (fr.dx * sunX + fr.dz * sunZ) * (vF * age - 0.8) * 0.4;
+          const litB = Math.min(1, Math.max(0, 0.15 + (y - gy) / 7 + 0.35 * sideS));
+          // Stretch along the flight capped at 2x (more smears the atlas), and a low alpha: ~150 sprites overlap here,
+          // so the plume builds up from layers of see-through spray instead of stacking to an opaque wall.
+          pushSpray(x, Math.max(gy - 0.2, y - sz * 0.5), z, sz, sz * Math.min(2, 1 + sp * 2.4), fr.dx * vF, vy, fr.dz * vF, (0.26 + 0.2 * h2) * Math.pow(fade(a), 1.5), cell, h1, a, litB, gy);
         }
       }
       // B2. Sheets of white water thrown up along the coast as the crest slams down.
@@ -691,7 +720,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
           const a = age / life;
           const hgt = (1.2 + 3.4 * Math.sqrt(a)) * (0.6 + 0.5 * h2);
-          pushSpray(x, gy - 0.15, z, (1.6 + 1.4 * h3) * (1 + a * 0.5), hgt, fr.dx * 0.25, 1, fr.dz * 0.25, (0.5 + 0.3 * h2) * fade(a), 1, h3, a, 1, gy);
+          pushSpray(x, gy - 0.15, z, (1.6 + 1.4 * h3) * (1 + a * 0.5), hgt, fr.dx * 0.25, 1, fr.dz * 0.25, (0.3 + 0.2 * h2) * fade(a), 1, h3, a, 1, gy);
         }
       }
       // B3. A low sheet of whitewater thrown 2-3 tiles inland on the landfall tick, ahead of the flood front.
@@ -712,7 +741,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           const gy = ground(x, z);
           const lift = 0.5 * Math.sin(Math.PI * Math.min(1, age / 5)) * (0.5 + h3);
           const sz = (0.9 + 0.9 * h3) * (1 + a * 0.6);
-          pushSpray(x, gy + lift - sz * 0.2, z, sz * 1.9, sz * 0.75, 0, 0, 0, 0.9 * fade(a), h1 > 0.5 ? 0 : 2, h2, a, 0.8, gy);
+          pushSpray(x, gy + lift - sz * 0.2, z, sz * 1.9, sz * 0.75, 0, 0, 0, 0.65 * fade(a), h1 > 0.5 ? 0 : 2, h2, a, 0.8, gy);
         }
       }
     }
@@ -756,15 +785,17 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const a = age / life;
         const x = hx + (h1 - 0.5) * 0.9 + fr.px * (h2 - 0.5) * 0.6, z = hz + (h3 - 0.5) * 0.9 + fr.pz * (h2 - 0.5) * 0.6;
         if (j % 3 === 0) {
-          const hgt = (1.2 + 2.2 * Math.sqrt(a)) * big * (0.7 + 0.5 * h2);
-          pushSpray(x, gy - 0.1, z, (0.8 + 0.6 * h3) * big * (1 + a * 0.4), hgt, fr.dx * 0.3, 1, fr.dz * 0.3, 0.85 * fade(a), 1, h3, a, 1, gy);
+          // Clumps fanned out from the impact (left, up, right over the seaward wall), lifted off the ground seam.
+          const fan = ((j / 3) % 3) - 1 + (h1 - 0.5) * 0.6;
+          const hgt = (0.9 + 1.5 * Math.sqrt(a)) * big * (0.7 + 0.5 * h2);
+          pushSpray(x, gy + 0.3, z, (0.7 + 0.5 * h3) * big * (1 + a * 0.5), hgt, fr.px * fan * 0.8 - fr.dx * 0.25, 1, fr.pz * fan * 0.8 - fr.dz * 0.25, 0.5 * fade(a), h3 < 0.5 ? 3 : 0, h3, a, 1, gy);
         } else {
           const vUp = (0.22 + 0.2 * h2) * big, g = 0.04;
           const y = gy + 0.2 + vUp * age - 0.5 * g * age * age;
           if (y < gy - 0.2) continue;
           const sz = (0.35 + 0.45 * h1) * big * (1 + a * 0.5);
           const vx = fr.dx * 0.04 + (h1 - 0.5) * 0.05, vz = fr.dz * 0.04 + (h3 - 0.5) * 0.05;
-          pushSpray(x + vx * age, y, z + vz * age, sz, sz * 1.6, vx, vUp - g * age, vz, 0.85 * fade(a), h2 > 0.5 ? 0 : 2, h1, a, 0.9, gy);
+          pushSpray(x + vx * age, y, z + vz * age, sz, sz * 1.6, vx, vUp - g * age, vz, 0.6 * fade(a), h2 > 0.5 ? 0 : 2, h1, a, 0.9, gy);
         }
       }
     }
@@ -930,6 +961,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     nSpray = 0;
     nWreck = 0;
     camera.matrixWorld.extractBasis(camR, camU, camB);
+    uCamR.value.copy(camR);
+    uCamU.value.copy(camU);
     for (const slot of slots) {
       const w = slot.wave;
       if (w && (fxPhase(w, now) === 'done' || tick < w.castTick)) slot.wave = null;

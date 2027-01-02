@@ -54,6 +54,11 @@ export const CREST_HEIGHT = 5.2;
 export const CREST_HALF_W = 5;
 /** Ticks the crest's ends lag its centre (the crest line bows toward the coast instead of running ruler-straight). */
 export const CREST_BOW = 4;
+/**
+ * Ticks after landfall until the crest has collapsed into the land bore. Long enough that the falling wave still shows
+ * behind the landfall plume for the first ticks, instead of the plume standing alone as a white wall.
+ */
+export const COLLAPSE_TICKS = 6;
 /** Most cascade points (terrace edges the flood pours over) a wave keeps for its white-water spray. */
 export const MAX_FALLS = 48;
 /** Sea surface the swell rises from (worldView WATER_Y). */
@@ -495,7 +500,7 @@ export function waveClock(w: TsunamiFxSource, now: number, dMax: number, out: Wa
   // Rises out of the sea quickly, then keeps growing as it shoals toward the coast.
   const grow = 0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8);
   // The crest collapses into the land bore over the first ticks after landfall.
-  const collapse = 1 - smooth(w.landfallTick - 0.5, w.landfallTick + 3.5, now);
+  const collapse = 1 - smooth(w.landfallTick - 0.5, w.landfallTick + COLLAPSE_TICKS, now);
   out.speed = Math.max(0.5, uCoast) / travel;
   out.curl = 0.45 + 0.55 * smooth(0.3, 0.95, prog);
   out.breaking = smooth(w.landfallTick - 2.5, w.landfallTick + 0.5, now);
@@ -517,7 +522,7 @@ export function crestHeightAt(w: TsunamiFxSource, t: number): number {
   const travel = Math.max(1, w.landfallTick - w.castTick);
   const prog = Math.min(1, Math.max(0, (t - w.castTick) / travel));
   const grow = 0.28 + 0.72 * Math.pow(smooth(0, 1, prog * 1.15), 0.8);
-  return CREST_HEIGHT * grow * (1 - smooth(w.landfallTick - 0.5, w.landfallTick + 3.5, t));
+  return CREST_HEIGHT * grow * (1 - smooth(w.landfallTick - 0.5, w.landfallTick + COLLAPSE_TICKS, t));
 }
 
 /** Across taper of the crest at `v` tiles from the centre line (1 inside CREST_HALF_W, 0 near GRID_HALF_W). */

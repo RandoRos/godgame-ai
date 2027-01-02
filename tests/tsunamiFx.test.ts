@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  ARRIVAL_LEAD, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
+  ARRIVAL_LEAD, COLLAPSE_TICKS, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
   CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
   crestHeightAt, crestLag, crestTaper, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
@@ -150,7 +150,8 @@ describe('tsunami wave shape (pass 1)', () => {
     expect(c(0)).toBeLessThan(0.35 * CREST_HEIGHT);
     expect(c(29)).toBeGreaterThan(0.9 * CREST_HEIGHT);
     expect(CREST_HEIGHT).toBeGreaterThan(3 * 1.2); // a cottage is ~1.2 tall
-    expect(c(w.landfallTick + 4)).toBe(0);
+    expect(c(w.landfallTick + COLLAPSE_TICKS)).toBe(0);
+    expect(c(w.landfallTick + 3)).toBeGreaterThan(0.2 * CREST_HEIGHT); // still behind the landfall plume
     for (const t of [0, 7.5, 20, 29.5, 31, 33]) expect(crestHeightAt(w, t)).toBeCloseTo(c(t), 6);
   });
 
