@@ -311,8 +311,8 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const life = smoothstep(0.0, 0.25, cycle).mul(float(1.0).sub(smoothstep(0.4, 1.0, cycle)));
     const soft = float(1.0).sub(smoothstep(0.05, 1.0, d));
     const n = rNoise(uv().mul(3.0).add(vec2(aMistPhase.mul(7.0), uTime.mul(-0.4))));
-    const a = soft.mul(soft).mul(soft).mul(life).mul(float(0.06).add(n.mul(0.12)));
-    return vec4(vec3(0.86, 0.91, 0.93), clamp(a, 0.0, 0.16));
+    const a = soft.mul(soft).mul(soft).mul(life).mul(float(0.11).add(n.mul(0.2)));
+    return vec4(vec3(0.9, 0.94, 0.96), clamp(a, 0.0, 0.28));
   })();
 
   const mistMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
@@ -586,13 +586,13 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
         }
 
         // Waterfall faces: veil sheets in front of the curtain, plunge mist, flanking boulders.
-        if (steep > 0.45 && fallStart < 0) fallStart = i;
-        const fallEnds = fallStart >= 0 && (steep <= 0.45 || i === n - 1);
+        if (steep > 0.34 && fallStart < 0) fallStart = i;
+        const fallEnds = fallStart >= 0 && (steep <= 0.34 || i === n - 1);
         if (fallEnds) {
           emitVeils(samples, yc, steepA, dist, fallStart, i, halfW);
           fallStart = -1;
         }
-        if (prevSteep > 0.45 && steep <= 0.32 && dist[i]! - (lastPlunge >= 0 ? dist[lastPlunge]! : -10) > 1.2 && yc[i]! > SEA_Y - 0.1) {
+        if (prevSteep > 0.34 && steep <= 0.28 && dist[i]! - (lastPlunge >= 0 ? dist[lastPlunge]! : -10) > 1.2 && yc[i]! > SEA_Y - 0.1) {
           lastPlunge = i;
           addMistCluster(p.x + tx * 0.15, yc[i]!, p.z + tz * 0.15, 0.6 + Math.min(0.6, halfW * 0.35), hash1(p.x, p.z, 7));
           emitPlungeRing(p.x + tx * 0.25, yc[i]!, p.z + tz * 0.25, 0.3 + halfW * 0.5, tx, tz);
@@ -704,7 +704,7 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const emitVeils = (samples: SplinePt[], yc: Float32Array, steepA: Float32Array, dist: Float32Array, i0: number, i1: number, halfW: number): void => {
       const a0 = Math.max(0, i0 - 1), a1 = Math.min(samples.length - 1, i1 + 1);
       if (a1 - a0 < 1) return;
-      for (const [off, wScale, lift] of [[0.07, 0.85, 0.03], [0.15, 0.6, 0.05]] as const) {
+      for (const [off, wScale, lift] of [[0.1, 0.88, 0.05], [0.2, 0.64, 0.08]] as const) {
         const base = veil.count;
         for (let i = a0; i <= a1; i++) {
           const p = samples[i]!;
@@ -727,10 +727,12 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
               const gs = gridAt(grid.steep, wx, wz);
               if (Number.isFinite(gy) && Number.isFinite(gs)) {
                 wy = gy;
-                end *= Math.min(1, Math.max(0, (gs - 0.18) / 0.2));
+                end *= Math.min(1, Math.max(0, (gs - 0.14) / 0.18));
               } else end = 0;
             }
-            veil.vert(wx, wy + lift + st * 0.06, wz, side, dist[i]! * (1 + off), st, 0, 0, end, 2, 2, tx, tz);
+            const gHere = groundY(t, wx, wz);
+            const yClear = Math.max(wy, gHere + 0.04) + lift + st * 0.08;
+            veil.vert(wx, yClear, wz, side, dist[i]! * (1 + off), st, 0, 0, end, 2, 2, tx, tz);
           }
         }
         for (let i = 0; i < a1 - a0; i++) {

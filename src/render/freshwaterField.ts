@@ -704,6 +704,26 @@ export function buildSurfaceGrid(
       steep[v] = Math.min(1, Math.hypot(gx, gz) * 0.55);
     }
   }
+  // Clear convex Hermite cliff faces on steep drops so terrain strata don't poke through waterfall ribbons (#132).
+  // Fade dry-touching bank edges on steep faces so coastal/terrace falls don't spill foam onto adjacent dry cliffs.
+  for (let b = 0; b < n; b++) {
+    for (let a = 0; a < n; a++) {
+      const v = b * n + a;
+      if (!touch[v] || steep[v]! <= 0.16) continue;
+      let wetN = 0;
+      const wx = a / sub, wz = b / sub;
+      for (const [ex, ez] of [[-1e-3, -1e-3], [1e-3, -1e-3], [-1e-3, 1e-3], [1e-3, 1e-3]] as const) {
+        if (wet(Math.floor(wx + ex), Math.floor(wz + ez))) wetN++;
+      }
+      if (wetN < 4 && steep[v]! > 0.25) {
+        fade[v] = Math.min(fade[v]!, Math.max(0, 1 - (steep[v]! - 0.25) / 0.25));
+      }
+      if (fade[v]! > 0.1) {
+        const clearance = ground(wx, wz) + 0.08 + steep[v]! * 0.16;
+        if (y[v]! < clearance) y[v] = clearance;
+      }
+    }
+  }
   // Churn: plunge pools below each steep face, a short lip above it; fast water on faces.
   const R = Math.ceil(1.4 * sub);
   for (let b = 0; b < n; b++) {
@@ -711,14 +731,14 @@ export function buildSurfaceGrid(
       const v = b * n + a;
       const st = steep[v]!;
       if (st > 0.06) speed[v] = speed[v]! + st * 1.6 + Math.min(1.0, Math.max(0, (st - 0.08) * 3.5));
-      if (st <= 0.45) continue;
+      if (st <= 0.34) continue;
       const yc = y[v]!;
       for (let db = -R; db <= R; db++) {
         for (let da = -R; da <= R; da++) {
           const aa = a + da, bb = b + db;
           if (aa < 0 || bb < 0 || aa >= n || bb >= n) continue;
           const u = bb * n + aa;
-          if (!touch[u] || steep[u]! > 0.45) continue;
+          if (!touch[u] || steep[u]! > 0.34) continue;
           const d = Math.hypot(da, db) * h;
           const below = y[u]! < yc;
           const f = below ? 0.55 * Math.exp(-d / 0.3) : d < 0.35 ? 0.45 * (1 - d / 0.35) : 0;
