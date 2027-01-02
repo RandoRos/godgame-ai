@@ -389,7 +389,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const lift = floor(aSpray.z).mul(0.125);
     // Clumps that erode into droplets as they age (threshold climbs with age). The threshold edge is anti-aliased
     // over the coverage's screen-space derivative, so magnified sprites never show stair-stepped rims.
-    const thr = age.mul(age).mul(0.75);
+    // The floor keeps the faint mist under the droplet cell from thresholding up into a solid square.
+    const thr = age.mul(age).mul(0.7).add(0.1);
     const aw = max(fwidth(at.a).mul(1.2), 0.02);
     // Soft fade over the last half unit above the ground (no hard line where a sprite cuts into the grass).
     const soft = smoothstep(0.0, 0.55, positionWorld.y.sub(aSpray.w));
