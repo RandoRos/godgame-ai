@@ -157,10 +157,16 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const t = uTime;
     const Ng = normalize(normalWorldGeometry); // unflipped: DoubleSide would turn the back-facing grid upside down
     // Cascade: land water on a steep slope (a terrace step or a sea cliff the flood pours over), not the rising face.
-    const fall0 = land.mul(smoothstep(0.8, 0.4, Ng.y)).mul(float(1.0).sub(smoothstep(0.05, 0.3, crest)));
-    // Separate falls along the lip (2-4 per terrace step) with clear, glassy water pouring between them.
+    // Only where the water runs down it: surging up a slope inland is a churned run-up, not a curtain of falls.
+    const downhill = smoothstep(0.0, 0.35, dot(Ng.xz, dir).div(max(length(Ng.xz), 1e-3)));
+    const steep = land.mul(smoothstep(0.8, 0.4, Ng.y)).mul(float(1.0).sub(smoothstep(0.05, 0.3, crest)));
+    const fall0 = steep.mul(downhill);
+    // Separate falls along the lip (2-4 per terrace step) with clear, darker water pouring between them: every white
+    // term on a steep face (falls, land foam, streaks, rim) is gated by the same fall noise, with no floor.
     const fallK = smoothstep(0.32, 0.6, fallNoiseNode(P.xz));
-    const fall = fall0.mul(fallK.mul(0.88).add(0.12));
+    const fall = fall0.mul(fallK);
+    const gap = fall0.mul(float(1.0).sub(fallK));
+    const gapK = float(1.0).sub(gap);
     // Flow-map advection along the wave (two cross-faded phases), fast and churning.
     const ph0 = fract(t.mul(0.55));
     const ph1 = fract(ph0.add(0.5));
@@ -220,8 +226,12 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       mix(mix(mix(uDeep.mul(0.8), faceDeep, smoothstep(0.02, 0.2, h)), faceMid, smoothstep(0.15, 0.6, face)), faceNavy, footW.mul(0.85)),
       faceTop, smoothstep(0.6, 0.92, face).mul(crest),
     ).mul(float(1.0).sub(lipSh.mul(0.55)));
-    const landDeep = smoothstep(0.08, 0.7, h);
-    const landBody = mix(mix(uShallow.mul(1.05), silt, crest.mul(0.9).add(0.08)), mix(uDeep, faceMid, 0.35), landDeep.mul(0.75));
+    // Land water: saturated turquoise (#3fb8b0) in the shallows to teal (#1f6f7a) where it runs deep, coming in early so
+    // even the thin sheet reads as water rather than frosted glass; silt-laden at the front; darker in the fall gaps.
+    const landDeep = smoothstep(0.03, 0.35, h);
+    const landSh = lin(vec3(0.25, 0.72, 0.69)), landDp = lin(vec3(0.12, 0.435, 0.48));
+    const landBody = mix(mix(landSh, silt, crest.mul(0.9).add(0.04)), landDp, landDeep.mul(0.85))
+      .mul(float(1.0).sub(gap.mul(0.35)));
     const body = mix(landBody, seaBody, sea);
     // At sea the sheet only shows where it stands clear of the ocean surface; on land even a film shows.
     // Ragged edges: break the tile-aligned outline of the flooded band with two scales of noise, and froth it.
@@ -237,7 +247,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Sun through the thin upper face: a bright green-cyan band below the lip, strongest against the light.
     const glow = smoothstep(0.38, 0.8, face).mul(crest).mul(float(1.0).sub(lipSh.mul(0.85)));
     const opac = mix(
-      mix(float(0.22), float(0.72), landDeep).add(fall.mul(0.3)),
+      mix(float(0.5), float(0.85), landDeep).add(fall.mul(0.3)).sub(gap.mul(0.2)),
       mix(float(0.9), float(0.97), smoothstep(0.1, 1.2, h)).sub(glow.mul(0.2)),
       sea,
     );
@@ -265,7 +275,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Lip foam broken along the crest into a few separate breaking sections (~6-10 tiles), with gaps and peaks.
     const sect = foamNode.sample(vec2(dot(P.xz, across).mul(0.07).add(0.17), 0.41)).g;
     const sectK = mix(float(1.0), smoothstep(0.25, 0.7, sect).mul(1.25).add(0.15), sea.mul(crest));
-    const cov = clamp(max(max(mix(min(foamA.mul(1.8), float(0.86)), foamA.mul(sectK), sea), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(uFoamAmt), 0.0, 1.0);
+    // Land white water is strong only near the running front and the band's edges; a faint churn in the core so it reads as clear water.
+    const nearEdge = max(max(float(1.0).sub(smoothstep(0.55, 1.0, edge)), smoothstep(0.02, 0.2, crest)), smoothstep(0.4, 0.75, foamA));
+    const landCov = mix(foamA.mul(0.7), min(foamA.mul(1.8), float(0.86)), nearEdge);
+    const cov = clamp(max(max(mix(landCov, foamA.mul(sectK), sea), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(gapK).mul(uFoamAmt), 0.0, 1.0);
     const foam = max(smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.14), pat), smoothstep(0.93, 1.0, cov)).mul(smoothstep(0.0, 0.08, cov))
       .mul(max(waterVis, wet.mul(0.9)));
     // Streaks of white water sliding down the wave face under the lip, and down cascades.
@@ -278,12 +291,12 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const stB = foamNode.sample(vec2(acF.mul(2.3).add(warp.mul(1.7)).add(0.4), P.y.mul(0.6).add(t.mul(0.45)))).r;
     const streak = stA.mul(0.65).add(stB.mul(0.5)).add(warp.mul(0.08));
     const faceFoam = smoothstep(0.72, 0.95, streak).mul(smoothstep(0.25, 0.7, face)).mul(float(1.0).sub(smoothstep(0.88, 1.0, face)))
-      .mul(float(1.0).sub(lipSh)).mul(0.5).mul(sea.add(land.mul(crest))).mul(waterVis);
+      .mul(float(1.0).sub(lipSh)).mul(0.5).mul(sea.add(land.mul(crest).mul(gapK))).mul(waterVis);
     const fallPat = foamNode.sample(vec2(dot(P.xz, tanF).mul(2.4), P.y.mul(0.42).add(t.mul(1.1)))).r;
     const fallFoam = fall.mul(smoothstep(0.15, 0.55, fallPat.add(0.25))).mul(waterVis).mul(uFoamAmt);
     // Churned streaks always present in the land body, drawn out along the flow, thinning in shallow water.
     const landStreak = land.mul(smoothstep(0.6, 0.82, str.mul(0.75).add(strN.mul(0.45)))).mul(smoothstep(0.02, 0.25, h))
-      .mul(0.75).mul(waterVis).mul(uFoamAmt);
+      .mul(mix(float(0.3), float(0.75), nearEdge)).mul(gapK).mul(waterVis).mul(uFoamAmt);
     const foamAll = clamp(max(max(max(foam, faceFoam), fallFoam), landStreak), 0.0, 1.0);
     // Foam shading: sunlit white, a cool blue-grey in its own thick folds (pattern lows) so it keeps texture.
     const fShade = mix(float(0.86), float(1.0), smoothstep(0.2, 0.8, pat));
@@ -539,7 +552,9 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         tsu[k * 4 + 2] = sample[0]!;
         // Land edge alpha squared at the fringe (cover < 0.5), so the outermost triangles fade out instead of half showing.
         const cvA = f.cover[k]!;
-        tsu[k * 4 + 3] = (sea ? f.taper[k]! : cvA * Math.min(1, cvA * 2) * sideFade[j]!) * fl;
+        // Sea: the edge alpha comes in faster than the taper lowers the swell (x2.5), so the sheet only fades out where the
+        // swell has already sunk to the sea surface; the raw taper cut a vertical wall through the swell's ends.
+        tsu[k * 4 + 3] = (sea ? Math.min(1, f.taper[k]! * 2.5) : cvA * Math.min(1, cvA * 2) * sideFade[j]!) * fl;
         // Swell riding up onto land is shaded as the sea swell (one continuous face across the coastline).
         const sg = sample[5]! * (sea || sample[8]! > 0.5 ? 2 : 1);
         flow[k * 4] = fr.dx * sg;
@@ -641,9 +656,9 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const cu = clock.curl;
     const sd = L0.uSunDir.value, sl = Math.hypot(sd.x, sd.z) || 1, sunX = sd.x / sl, sunZ = sd.z / sl;
     // A1. Whitewater riding the lip: dense, sunlit clumps along the crest, thrown forward with the lip.
-    if (now < w.landfallTick + 2) {
+    if (now < w.landfallTick + 3.5) {
       const rate = 46 * S, life = 3.4;
-      span(now, rate, life, w.castTick + 2, w.landfallTick + 1.5);
+      span(now, rate, life, w.castTick + 2, w.landfallTick + 3);
       const uNow = crestU(w, fr, now);
       for (let j = j0; j <= j1 && uNow > -1e9; j++) {
         const b = w.castTick + 2 + j / rate, age = now - b;
@@ -721,11 +736,15 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           const h1 = hash2(id * 13 + 7, j), h2 = hash2(id * 13 + 8, j), h3 = hash2(id * 13 + 9, j), h4 = hash2(id * 13 + 10, j);
           const t = w.tiles[Math.min(nCoast - 1, Math.floor(h1 * nCoast))]!;
           const jx = (h3 - 0.5) * 1.6, jz = (h4 - 0.5) * 1.6;
-          const vUp = 0.62 + 0.5 * h2 * h2, vF = 0.015 + 0.045 * h3, vS = (h4 - 0.5) * 0.03 + 0.012, g = 0.045;
-          const bx = t.x + 0.5 + jx - fr.dx * 0.8, bz = t.z + 0.5 + jz - fr.dz * 0.8;
+          // Leaning inland: flung forward over the houses (vF), from bases scattered along and up the collapsing
+          // crest (no common baseline, so the column never stands on a ruled line along the coast).
+          const h5 = hash2(id * 13 + 23, j), h6 = hash2(id * 13 + 24, j);
+          const vUp = 0.62 + 0.5 * h2 * h2, vF = 0.06 + 0.09 * h5, vS = (h4 - 0.5) * 0.03 + 0.012, g = 0.045;
+          const sU = -0.9 + 1.7 * h6;
+          const bx = t.x + 0.5 + jx + fr.dx * sU, bz = t.z + 0.5 + jz + fr.dz * sU;
           const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
           const x = bx + (fr.dx * vF + fr.px * vS) * age, z = bz + (fr.dz * vF + fr.pz * vS) * age;
-          const y = gy + 0.1 + vUp * age - 0.5 * g * age * age;
+          const y = gy + 0.1 + 1.2 * h5 * h6 + vUp * age - 0.5 * g * age * age;
           if (y < gy - 0.3) continue;
           const vy = vUp - g * age;
           const sp = Math.sqrt(vy * vy + vF * vF);
@@ -743,18 +762,21 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       }
       // B2. Sheets of white water thrown up along the coast as the crest slams down.
       {
-        const rate = 8 * S, life = 8, b0 = w.landfallTick - 1, b1 = w.landfallTick + 4;
+        // Half as many and half as tall as a curtain would need: a few sheets leaning forward over the land (axis
+        // dir * 0.8 + up), their bases scattered +-0.5 tiles along dir and lifted off the ground seam.
+        const rate = 4 * S, life = 8, b0 = w.landfallTick - 1, b1 = w.landfallTick + 4;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
           if (age < 0 || age > life) continue;
           const h1 = hash2(id * 13 + 11, j), h2 = hash2(id * 13 + 12, j), h3 = hash2(id * 13 + 13, j);
           const t = w.tiles[Math.min(nCoast - 1, Math.floor(h1 * nCoast))]!;
-          const x = t.x + 0.5 + (h2 - 0.5) * 1.1 - fr.dx * 0.55, z = t.z + 0.5 + (h3 - 0.5) * 1.1 - fr.dz * 0.55;
+          const sU = (h2 - 0.5) + 0.6 * (h3 - 0.5);
+          const x = t.x + 0.5 + (h2 - 0.5) * 1.1 + fr.dx * sU, z = t.z + 0.5 + (h3 - 0.5) * 1.1 + fr.dz * sU;
           const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
           const a = age / life;
-          const hgt = (1.2 + 3.4 * Math.sqrt(a)) * (0.6 + 0.5 * h2);
-          pushSpray(x, gy - 0.15, z, (1.6 + 1.4 * h3) * (1 + a * 0.5), hgt, fr.dx * 0.25, 1, fr.dz * 0.25, (0.3 + 0.2 * h2) * fade(a), 1, h3, a, 1, gy);
+          const hgt = (0.6 + 1.7 * Math.sqrt(a)) * (0.6 + 0.5 * h2);
+          pushSpray(x, gy + 0.15 + 0.5 * h3, z, (1.1 + 1.0 * h3) * (1 + a * 0.5), hgt, fr.dx * 0.8, 1, fr.dz * 0.8, (0.15 + 0.1 * h2) * fade(a), 1, h3, a, 1, gy);
         }
       }
       // B3. A low sheet of whitewater thrown 2-3 tiles inland on the landfall tick, ahead of the flood front.
