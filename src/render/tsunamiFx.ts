@@ -27,20 +27,31 @@ import type { Terrain } from '../sim/types';
 import {
   CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NU_MAX, GRID_NV, LINGER_TICKS, SEA_Y,
   buildWaveField, createWaveField, fallAxis, fallNoise, fallStrength,
-  FALL_FREQ, SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase,
+  FALL_FREQ, SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase, wreckBudget,
   waveClock,
   type TsunamiFxSource, type WaveClock, type WaveField,
-  WRECK_STRAND, wreckPieces,
+  WRECK_STRAND,
 } from './tsunamiFxLogic';
 
 /** Waves drawn at once; a fourth simultaneous wave takes the slot of the oldest. */
 export const MAX_WAVES = 3;
-/** Spray sprites shared by all waves. */
-export const MAX_SPRAY = 1024;
-/** Wreckage pieces (planks, beams, roof pieces) shared by all waves: one instanced mesh. */
-export const MAX_WRECK = 256;
+/** Spray sprites shared by all waves (one wave over the 14-tile band peaks at about 700-900 with house splashes). */
+export const MAX_SPRAY = 1536;
+/**
+ * Wreckage pieces (planks, beams, roof pieces) shared by all waves: one instanced mesh. Sized for the 14-tile band
+ * (about twice the houses of the old 7-tile one); a wave over more houses than that sheds fewer pieces per house
+ * (`wreckBudget`) instead of dropping whole houses.
+ */
+export const MAX_WRECK = 512;
 /** Houses on a wave's tiles it tracks for wreckage and hit splashes. */
-export const MAX_HOUSE_REC = 32;
+export const MAX_HOUSE_REC = 48;
+/**
+ * Crest emitter density: the crest spray rates were tuned on the old 12-tile half-width grid; scaling them with the
+ * grid width keeps the spray per tile of crest the same on the wider wave.
+ */
+const CREST_K = (GRID_HALF_W - 1.2) / (12 - 1.2);
+/** Coast tiles (d = 0) the landfall emitters were tuned on (the old 7-tile band); wider landfalls scale up from it. */
+const COAST_REF = 7;
 
 export interface TsunamiFxStats { waves: number; spray: number; wreck: number; draws: number }
 
@@ -618,7 +629,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         // past vertical under the lip, the winding keeps it pointing forward (a +y flip there turned patches of the
         // face toward the back and lit them as open sea).
         const nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
-        const l = Math.hypot(nx, ny, nz) || 1;
+        const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; // not Math.hypot: several times slower in V8, per vertex
         const k = (i * GRID_NV + j) * 3;
         nrm[k] = nx / l; nrm[k + 1] = ny / l; nrm[k + 2] = nz / l;
       }
@@ -699,7 +710,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const sd = L0.uSunDir.value, sl = Math.hypot(sd.x, sd.z) || 1, sunX = sd.x / sl, sunZ = sd.z / sl;
     // A1. Whitewater riding the lip: dense, sunlit clumps along the crest, thrown forward with the lip.
     if (now < w.landfallTick + 3.5) {
-      const rate = 46 * S, life = 3.4;
+      const rate = 46 * S * CREST_K, life = 3.4;
       span(now, rate, life, w.castTick + 2, w.landfallTick + 3);
       const uNow = crestU(w, fr, now);
       for (let j = j0; j <= j1 && uNow > -1e9; j++) {
@@ -726,7 +737,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     }
     // A2. Spindrift torn off the crest and blown up and back in streaky plumes.
     {
-      const rate = 13 * S, life = 8;
+      const rate = 13 * S * CREST_K, life = 8;
       span(now, rate, life, w.castTick + 5, w.landfallTick + 1);
       for (let j = j0; j <= j1; j++) {
         const b = w.castTick + 5 + j / rate, age = now - b;
@@ -749,7 +760,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     }
     // A3. Mist blown off the back of the crest by the wind, drifting back and to one side as it spreads and thins.
     {
-      const rate = 5 * S, life = 12;
+      const rate = 5 * S * CREST_K, life = 12;
       span(now, rate, life, w.castTick + 8, w.landfallTick + 2);
       for (let j = j0; j <= j1; j++) {
         const b = w.castTick + 8 + j / rate, age = now - b;
@@ -772,11 +783,13 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       }
     }
     const nCoast = firstTileAt(w.tiles, w.landfallTick + 1);
+    // Landfall density: the same spray per coast tile as on the old 7-tile band, so the 14-tile landfall isn't sparse.
+    const CK = Math.min(2.5, Math.max(1, nCoast / COAST_REF));
     if (nCoast > 0) {
       // B1. Landfall plumes: spray shot 1.5-3x the wave's height along the coast where it breaks, stretched along
       // their flight, drifting inland and sideways on the wind, then falling back as they thin.
       {
-        const rate = 26 * S, life = 19, b0 = w.landfallTick - 1.5, b1 = w.landfallTick + 3;
+        const rate = 26 * S * CK, life = 19, b0 = w.landfallTick - 1.5, b1 = w.landfallTick + 3;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
@@ -811,7 +824,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       // B1m. About 20 large, faint mist puffs around the plume's envelope, so its outline dissolves into haze instead of
       // ending in a stipple of spray dots with parallel sides.
       {
-        const rate = 4.5 * S, life = 22, b0 = w.landfallTick - 1, b1 = w.landfallTick + 3.5;
+        const rate = 4.5 * S * CK, life = 22, b0 = w.landfallTick - 1, b1 = w.landfallTick + 3.5;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
@@ -832,7 +845,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       {
         // Half as many and half as tall as a curtain would need: a few sheets leaning forward over the land (axis
         // dir * 0.8 + up), their bases scattered +-0.5 tiles along dir and lifted off the ground seam.
-        const rate = 4 * S, life = 8, b0 = w.landfallTick - 1, b1 = w.landfallTick + 4;
+        const rate = 4 * S * CK, life = 8, b0 = w.landfallTick - 1, b1 = w.landfallTick + 4;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
@@ -849,7 +862,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       }
       // B3. A low sheet of whitewater thrown 2-3 tiles inland on the landfall tick, ahead of the flood front.
       {
-        const rate = 34 * S, life = 12, b0 = w.landfallTick - 0.5, b1 = w.landfallTick + 1.5;
+        const rate = 34 * S * CK, life = 12, b0 = w.landfallTick - 0.5, b1 = w.landfallTick + 1.5;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
@@ -871,7 +884,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     }
     // C. Spray kicked up by the front as it runs inland (tiles the sim hits around this moment).
     {
-      const rate = 7 * S, life = 7, b0 = w.landfallTick + 3, b1 = w.endTick;
+      const rate = 7 * S * CK, life = 7, b0 = w.landfallTick + 3, b1 = w.endTick;
       span(now, rate, life, b0, b1);
       for (let j = j0; j <= j1; j++) {
         const b = b0 + j / rate, age = now - b;
@@ -1018,7 +1031,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       const t = now - T0;
       if (t < 0) continue;
       const lvl = slot.recLevel[r]!, hid = slot.recId[r]!;
-      const n = wreckPieces(lvl);
+      const n = wreckBudget(lvl, slot.nRec, MAX_WRECK);
       const panels = lvl >= 4 ? 2 : lvl >= 3 ? 1 : 0;
       const u0 = (slot.recX[r]! - fr.ox) * fr.dx + (slot.recZ[r]! - fr.oz) * fr.dz;
       const v0 = (slot.recX[r]! - fr.ox) * fr.px + (slot.recZ[r]! - fr.oz) * fr.pz;
