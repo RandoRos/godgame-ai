@@ -230,17 +230,17 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Land water: saturated turquoise (#3fb8b0) in the shallows to teal (#1f6f7a) where it runs deep, coming in early so
     // even the thin sheet reads as water rather than frosted glass; silt-laden at the front; darker in the fall gaps.
     const landDeep = smoothstep(0.03, 0.35, h);
-    const landSh = lin(vec3(0.25, 0.72, 0.69)), landDp = lin(vec3(0.12, 0.435, 0.48));
+    const landSh = lin(vec3(0.2, 0.68, 0.66)), landDp = lin(vec3(0.1, 0.4, 0.46));
     const landBody = mix(mix(landSh, silt, crest.mul(0.9).add(0.04)), landDp, landDeep.mul(0.85))
       .mul(float(1.0).sub(gap.mul(0.35)));
     const body = mix(landBody, seaBody, sea);
     // At sea the sheet only shows where it stands clear of the ocean surface; on land even a film shows.
     // Ragged edges: break the tile-aligned outline of the flooded band with two scales of noise, and froth it.
     const brkE = foamNode.sample(P.xz.mul(0.13)).g.mul(0.6).add(foamNode.sample(P.xz.mul(0.47).add(0.3)).g.mul(0.4));
-    // A third, broad scale (~15 tiles) pushes the outline in and out by more than a tile at sea and about half that on
+    // A third, broad scale (~15 tiles) pushes the outline in and out by more than a tile at sea and nearly as much on
     // land (so terrace strips never run ruler-straight), strongest at the edge itself so the band's core never gets holes.
     const brkL = foamNode.sample(P.xz.mul(0.065).add(0.71)).g;
-    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(0.7)).add(brkL.sub(0.5).mul(sea.mul(0.7).add(0.9)).mul(float(1.0).sub(edge).mul(1.6))));
+    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(sea.mul(-0.5).add(1.2))).add(brkL.sub(0.5).mul(sea.mul(0.3).add(1.3)).mul(float(1.0).sub(edge).mul(1.6))));
     // Shallow land water breaks into puddles as it drains (noise threshold on the depth).
     const pn = foamNode.sample(P.xz.mul(0.31).add(0.11)).g;
     const landVis = smoothstep(pn.mul(0.06).add(0.004), pn.mul(0.06).add(0.03), h);
@@ -248,7 +248,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Sun through the thin upper face: a bright green-cyan band below the lip, strongest against the light.
     const glow = smoothstep(0.38, 0.8, face).mul(crest).mul(float(1.0).sub(lipSh.mul(0.85)));
     const opac = mix(
-      mix(float(0.5), float(0.85), landDeep).add(fall.mul(0.3)).sub(gap.mul(0.2)),
+      mix(float(0.6), float(0.88), landDeep).add(fall.mul(0.3)).sub(gap.mul(0.2)),
       mix(float(0.9), float(0.97), smoothstep(0.1, 1.2, h)).sub(glow.mul(0.2)),
       sea,
     );
@@ -297,7 +297,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const fallFoam = fall.mul(smoothstep(0.15, 0.55, fallPat.add(0.25))).mul(waterVis).mul(uFoamAmt);
     // Churned streaks always present in the land body, drawn out along the flow, thinning in shallow water.
     const landStreak = land.mul(smoothstep(0.6, 0.82, str.mul(0.75).add(strN.mul(0.45)))).mul(smoothstep(0.02, 0.25, h))
-      .mul(mix(float(0.3), float(0.75), nearEdge)).mul(gapK).mul(waterVis).mul(uFoamAmt);
+      .mul(mix(float(0.12), float(0.75), nearEdge)).mul(gapK).mul(waterVis).mul(uFoamAmt);
     const foamAll = clamp(max(max(max(foam, faceFoam), fallFoam), landStreak), 0.0, 1.0);
     // Foam shading: sunlit white, a cool blue-grey in its own thick folds (pattern lows) so it keeps texture.
     const fShade = mix(float(0.86), float(1.0), smoothstep(0.2, 0.8, pat));
