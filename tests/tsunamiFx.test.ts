@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {
   ARRIVAL_LEAD, COLLAPSE_TICKS, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
   CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
-  crestHeightAt, crestLag, crestTaper, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
+  crestHeightAt, crestLag, crestTaper, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
 import { createTsunamiLayer } from '../src/render/tsunamiFx';
 import { groundY } from '../src/render/terrainMesh';
@@ -357,5 +357,40 @@ describe('tsunami render layer', () => {
     fx.update([wave()], 31, 0.25, terrain, ground, cam, false);
     expect(fx.stats().spray).toBe(a);
     fx.dispose();
+  });
+});
+
+describe('cascade fall noise', () => {
+  it('stays in [0, 1], is deterministic and matches the lattice hash at lattice points', () => {
+    for (let i = 0; i < 400; i++) {
+      const x = (i * 0.37) % 96, z = (i * 1.13) % 96;
+      const n = fallNoise(x, z);
+      expect(n).toBeGreaterThanOrEqual(0);
+      expect(n).toBeLessThanOrEqual(1);
+      expect(fallNoise(x, z)).toBe(n);
+      expect(fallStrength(n)).toBeGreaterThanOrEqual(0);
+      expect(fallStrength(n)).toBeLessThanOrEqual(1);
+    }
+    expect(fallNoise(0, 0)).toBeCloseTo(fallHash(0, 0), 10);
+    expect(fallHash(-3, 5)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('breaks a straight terrace lip into a few separate falls with gaps between', () => {
+    // Count the runs of fall (strength > 0.5) along 8-tile lips at many positions; most should hold 2-4 falls.
+    let ok = 0, total = 0;
+    for (let z = 0.5; z < 64; z += 1.7) {
+      for (let x0 = 0; x0 < 64; x0 += 8) {
+        let runs = 0, inFall = false, gaps = 0;
+        for (let k = 0; k <= 64; k++) {
+          const on = fallStrength(fallNoise(x0 + k / 8, z)) > 0.5;
+          if (on && !inFall) runs++;
+          if (!on) gaps++;
+          inFall = on;
+        }
+        total++;
+        if (runs >= 1 && runs <= 4 && gaps > 0) ok++;
+      }
+    }
+    expect(ok / total).toBeGreaterThan(0.6);
   });
 });

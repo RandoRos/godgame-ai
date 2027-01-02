@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu';
 import {
-  Fn, attribute, cameraPosition, clamp, dot, float, floor, fract, fwidth, length, max, min, mix, normalWorldGeometry, normalize, positionWorld,
+  Fn, attribute, cameraPosition, clamp, dot, float, floor, fract, fwidth, length, max, min, mix, mod, normalWorldGeometry, normalize, positionWorld,
   pow, reference, reflect, smoothstep, sqrt, step, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { overlayMRT } from './sceneNormals';
@@ -26,8 +26,8 @@ import type { RenderSettings } from './settings';
 import type { Terrain } from '../sim/types';
 import {
   CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NU_MAX, GRID_NV, LINGER_TICKS, SEA_Y,
-  buildWaveField, createWaveField,
-  SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase,
+  buildWaveField, createWaveField, fallNoise, fallStrength,
+  FALL_FREQ, SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase,
   waveClock,
   type TsunamiFxSource, type WaveClock, type WaveField,
 } from './tsunamiFxLogic';
@@ -132,6 +132,16 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   // xy flow dir (signed: inland or draining; length 2 at sea, 1 on land), z crest translucency,
   // w face height (>= 0: 0 at the foot of the swell's front face, 1 at the crest) or -low ground (puddles)
   const aFlow = attribute('aFlow', 'vec4');
+  // GPU twin of tsunamiFxLogic fallNoise (same small-integer lattice hash, so falls and their mist sprites line up).
+  const fallHashNode = (i: Node<'float'>, j: Node<'float'>) =>
+    mod(mod(i.mul(37.0).add(j.mul(101.0)).add(i.mul(j).mul(7.0)), 61.0).add(61.0), 61.0).div(61.0);
+  const fallNoiseNode = (p: Node<'vec2'>) => {
+    const f = p.mul(FALL_FREQ), i0 = floor(f), a = f.sub(i0);
+    const sm = a.mul(a).mul(vec2(3.0).sub(a.mul(2.0)));
+    const h00 = fallHashNode(i0.x, i0.y), h10 = fallHashNode(i0.x.add(1.0), i0.y);
+    const h01 = fallHashNode(i0.x, i0.y.add(1.0)), h11 = fallHashNode(i0.x.add(1.0), i0.y.add(1.0));
+    return mix(mix(h00, h10, sm.x), mix(h01, h11, sm.x), sm.y);
+  };
   const sheetShade = Fn(() => {
     const P = positionWorld;
     const toCam = cameraPosition.sub(P);
@@ -147,7 +157,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const t = uTime;
     const Ng = normalize(normalWorldGeometry); // unflipped: DoubleSide would turn the back-facing grid upside down
     // Cascade: land water on a steep slope (a terrace step or a sea cliff the flood pours over), not the rising face.
-    const fall = land.mul(smoothstep(0.8, 0.4, Ng.y)).mul(float(1.0).sub(smoothstep(0.05, 0.3, crest)));
+    const fall0 = land.mul(smoothstep(0.8, 0.4, Ng.y)).mul(float(1.0).sub(smoothstep(0.05, 0.3, crest)));
+    // Separate falls along the lip (2-4 per terrace step) with clear, glassy water pouring between them.
+    const fallK = smoothstep(0.32, 0.6, fallNoiseNode(P.xz));
+    const fall = fall0.mul(fallK.mul(0.88).add(0.12));
     // Flow-map advection along the wave (two cross-faded phases), fast and churning.
     const ph0 = fract(t.mul(0.55));
     const ph1 = fract(ph0.add(0.5));
@@ -213,10 +226,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // At sea the sheet only shows where it stands clear of the ocean surface; on land even a film shows.
     // Ragged edges: break the tile-aligned outline of the flooded band with two scales of noise, and froth it.
     const brkE = foamNode.sample(P.xz.mul(0.13)).g.mul(0.6).add(foamNode.sample(P.xz.mul(0.47).add(0.3)).g.mul(0.4));
-    // A third, broad scale (~15 tiles) pushes the outline in and out by more than a tile, strongest at the edge
-    // itself so the band's core never gets holes.
+    // A third, broad scale (~15 tiles) pushes the outline in and out by more than a tile at sea and about half that on
+    // land (so terrace strips never run ruler-straight), strongest at the edge itself so the band's core never gets holes.
     const brkL = foamNode.sample(P.xz.mul(0.065).add(0.71)).g;
-    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(0.7)).add(brkL.sub(0.5).mul(sea).mul(float(1.0).sub(edge).mul(1.6))));
+    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(0.7)).add(brkL.sub(0.5).mul(sea.mul(0.7).add(0.9)).mul(float(1.0).sub(edge).mul(1.6))));
     // Shallow land water breaks into puddles as it drains (noise threshold on the depth).
     const pn = foamNode.sample(P.xz.mul(0.31).add(0.11)).g;
     const landVis = smoothstep(pn.mul(0.06).add(0.004), pn.mul(0.06).add(0.03), h);
@@ -827,8 +840,11 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       if (hw < 0.04) continue;
       const fx = f.falls[o]!, fz = f.falls[o + 1]!, drop = f.falls[o + 2]!;
       const top = f.ground[k]!;
-      const pres = Math.min(1, (hw - 0.04) / 0.1);
-      const rate = 0.9 * S, life = 6, b0 = w.landfallTick;
+      // Only where the lip noise puts a fall (the sheet shader whitens the same spots); none in the gaps.
+      const st = fallStrength(fallNoise(fx, fz));
+      if (st < 0.15) continue;
+      const pres = Math.min(1, (hw - 0.04) / 0.1) * st;
+      const rate = 1.4 * S, life = 6, b0 = w.landfallTick;
       span(now, rate, life, b0, w.recedeTick);
       for (let j = j0; j <= j1; j++) {
         const b = b0 + j / rate, age = now - b;
@@ -836,7 +852,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const h1 = hash2(id * 131 + p, j), h2 = hash2(id * 137 + p, j);
         const a = age / life;
         const x = fx + (h1 - 0.5) * 0.5, z = fz + (h2 - 0.5) * 0.5;
-        if (j % 2 === 0) {
+        // One falling sheet to two mist puffs at the fall's foot.
+        if (j % 3 === 0) {
           pushSpray(x, top - drop - 0.05, z, 0.55 + 0.4 * h1, drop * 1.15, 0, 1, 0, 0.55 * pres * fade(a), 1, h2, a * 0.6, 0.6, top - drop - 0.3);
         } else {
           const sz = (0.3 + 0.35 * h2) * (1 + 0.6 * a);

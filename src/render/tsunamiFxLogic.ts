@@ -198,6 +198,33 @@ export function valueNoise(x: number, z: number, seed: number): number {
   return (h(0, 0) * (1 - sx) + h(1, 0) * sx) * (1 - sz) + (h(0, 1) * (1 - sx) + h(1, 1) * sx) * sz;
 }
 
+/** Lattice frequency of {@link fallNoise}: one lattice cell is ~2.2 tiles, so an 8-tile terrace lip gets 2-4 falls. */
+export const FALL_FREQ = 0.45;
+
+/** Lattice hash for {@link fallNoise}: small-integer arithmetic only, so float32 on the GPU gives the same value. */
+export function fallHash(i: number, j: number): number {
+  const v = i * 37 + j * 101 + i * j * 7;
+  return (((v % 61) + 61) % 61) / 61;
+}
+
+/**
+ * Smooth 2D value noise in [0, 1] that picks the separate falls along a cascade lip (world x, z in tiles). The sheet
+ * shader evaluates the same formula (tsunamiFx `fallNoiseNode`), so the white falls and their mist line up.
+ */
+export function fallNoise(x: number, z: number): number {
+  const fx = x * FALL_FREQ, fz = z * FALL_FREQ;
+  const x0 = Math.floor(fx), z0 = Math.floor(fz);
+  const ax = fx - x0, az = fz - z0;
+  const sx = ax * ax * (3 - 2 * ax), sz = az * az * (3 - 2 * az);
+  const a = fallHash(x0, z0), b = fallHash(x0 + 1, z0), c = fallHash(x0, z0 + 1), d = fallHash(x0 + 1, z0 + 1);
+  return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz;
+}
+
+/** How strongly a cascade falls at a point along the lip: 0 in the gaps between falls, 1 in a fall. */
+export function fallStrength(n: number): number {
+  return smooth(0.32, 0.6, n);
+}
+
 export function createWaveField(): WaveField {
   const n = GRID_NU_MAX * GRID_NV;
   return {
