@@ -46,6 +46,27 @@ On creation the panel fires `onSpeed` once with the restored speed. It always st
 ## API
 
 [`createDebugPanel`](../../src/ui/debugPanel.ts#L96)`(container, opts)`: options `onSpeed`, `onPause`, `onStep`, `onOpenSettings`, deprecated `onQuality`,
-`initialSpeed`. Returns `update(stats)`, `setSpeed(m)`, `dispose()`. `main.ts` passes `onStep: () => tickWorld(world, rng)`.
+`initialSpeed`. Returns `update(stats)`, `setSpeed(m)`, `dispose()`. `main.ts` passes `onStep: step`, one `tickWorld(world, rng)` (plus the
+sandbox cheats below when the sandbox is on).
 
-Tests: `tests/debugPanel.test.ts`.
+## Dev sandbox: `/?sandbox`
+
+A premade world for testing expensive powers such as Tsunami, in dev builds only (`pnpm dev`, then open `/?sandbox`).
+[`parseSandbox`](../../src/ui/devSandboxLogic.ts#L25) reads the URL and returns null in production builds, so the
+parameter does nothing there.
+
+- **World:** the default island with world seed [`SANDBOX_WORLD_SEED`](../../src/ui/devSandboxLogic.ts#L14) = 3, which
+  starts both villages on the coast.
+- **Warp:** `boot()` simulates [`SANDBOX_WARP_MINUTES`](../../src/ui/devSandboxLogic.ts#L16) = 5 game minutes headless
+  before the reveal (about 0.15 s), so both villages have grown. The game starts at 05:00, before the rival's power grace
+  (6 min) and attack grace (8 min) end. Events from the warp are dropped.
+- **Cheats for blue:** [`applySandboxCheats`](../../src/ui/devSandboxLogic.ts#L44) runs after every tick and holds the
+  player's mana at `MAX_MANA` (500) and clears the player's power cooldowns, so Tsunami (300) and Earthquake can be cast
+  back to back. It writes world state directly, outside the action queue. The rival plays normally.
+- **Camera:** opens on the rival's coastal village (`startingCameraFor(world, 1)`), which is a Tsunami target.
+- **Overrides:** `seed=<world seed>` (positive integer) and `warp=<game minutes>` (0 to
+  [`SANDBOX_MAX_WARP_MINUTES`](../../src/ui/devSandboxLogic.ts#L18) = 30). Past 6 minutes the rival can cast powers
+  back, and past 8 minutes it can attack. `sandbox=0` or `sandbox=false` turn the sandbox off.
+
+Tests: `tests/debugPanel.test.ts`, `tests/devSandbox.test.ts` (parsing, cheats, and a guard that the default sandbox still
+gives both tribes a Tsunami target).
