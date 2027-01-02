@@ -34,7 +34,7 @@ Road wear on the ground therefore updates on the sim's `ecoVersion` cadence, up 
 
 ## Material: `terrainLook.ts`
 
-[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L66) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
+[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L69) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
 colour, normal, roughness and AO come from one evaluated struct. Layers and their weights:
 
 - **Grass** base, tinted by moisture (emerald near rivers, warmer on dry ridges), sparse wildflowers.

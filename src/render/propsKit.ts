@@ -86,8 +86,9 @@ export const C = {
   hay: '#d8b860',
   green: '#4f6b48',
   white: '#ffffff',
-  roofBlue: '#4d6e9c',
-  roofRed: '#b8452e',
+  roofShingle: '#8b745a',
+  roofSlate: '#68737f',
+  roofSlateWarm: '#7a6c5e',
   wattle: '#8a6a44',
   wool: '#efe8d8',
   soil: '#6b4a30',
@@ -108,16 +109,11 @@ interface PartOpts {
 }
 
 /**
- * ROOF ALBEDO SWITCH (#105). Roofs keep today's colours: thatch only takes luminance detail, micro-normal and
- * roughness from its texture, and shingle/tile (MAT.SHINGLE, MAT.TILE) stay on the procedural branch with their
- * tribe-tinted vertex colours. To move roofs to natural photo albedo later:
- * 1. set this to true (thatch takes the texture's own chroma and sun-bleached greying);
- * 2. for shingle/slate: add layers to BUILDING_LAYERS / BUILDING_TILE (texturesBuildings.ts) and MATERIALS
- *    (scripts/textures/prepare-buildings.mjs), add MAT.SHINGLE / MAT.TILE to `texOn` in `makeEntityMaterial`,
- *    and replace the roof colours in models.ts (every `C.roofRed` / `C.roofBlue` use: red cottage, red barn,
- *    `roofC` in `manor`, `roof` in the small-house variant) with natural tints; tribe colour stays on banners/trim.
+ * ROOF ALBEDO SWITCH (#105, #143). Enabled: thatch, wooden shingles (MAT.SHINGLE) and slate (MAT.TILE)
+ * use their natural photo-derived albedo/normal/roughness maps, while tribe identity lives on banners,
+ * flags, shields, units and trim (owner decision on #143).
  */
-const ROOF_TEXTURE_ALBEDO = false as boolean;
+const ROOF_TEXTURE_ALBEDO = true as boolean;
 
 /** Roof surfaces: the eave bake in `Kit.build` looks for these above wall vertices. */
 const ROOF_MATS: ReadonlySet<number> = new Set([MAT.THATCH, MAT.SHINGLE, MAT.TILE]);
@@ -835,7 +831,7 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
     const eMetal = float(0.0).toVar();
     const eEmit = vec3(0.0).toVar();
 
-    // --- Photo-derived surface detail (#105): stone, thatch, plaster, timber (beams and planks). -----------------
+    // --- Photo-derived surface detail (#105, #143): stone, thatch, plaster, timber, shingle, slate. -------------
     // One albedo + one detail sample from the shared building arrays (texturesBuildings.ts), taken before any branch
     // so the samples stay in uniform control flow (WGSL) and keep their derivatives.
     const isStone = m.equal(MAT.STONE);
@@ -843,12 +839,17 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
     const isPlaster = m.equal(MAT.PLASTER);
     const isWood = m.equal(MAT.WOOD);
     const isTimber = isWood.or(m.equal(MAT.PLANK));
-    const texOn = isStone.or(isThatch).or(isPlaster).or(isTimber);
+    const isShingle = m.equal(MAT.SHINGLE);
+    const isSlate = m.equal(MAT.TILE);
+    const texOn = isStone.or(isThatch).or(isPlaster).or(isTimber).or(isShingle).or(isSlate);
     const layer = select(isStone, int(BUILDING_LAYERS.stone), select(isThatch, int(BUILDING_LAYERS.thatch),
-      select(isPlaster, int(BUILDING_LAYERS.plaster), int(BUILDING_LAYERS.timber))));
+      select(isPlaster, int(BUILDING_LAYERS.plaster), select(isTimber, int(BUILDING_LAYERS.timber),
+        select(isShingle, int(BUILDING_LAYERS.shingle), int(BUILDING_LAYERS.slate))))));
     const tileV = (t: readonly [number, number]) => vec2(t[0], t[1]);
     const tile = select(isStone, tileV(BUILDING_TILE.stone), select(isThatch, tileV(BUILDING_TILE.thatch),
-      select(isPlaster, tileV(BUILDING_TILE.plaster), select(isWood, tileV(WOOD_TILE), tileV(BUILDING_TILE.timber)))));
+      select(isPlaster, tileV(BUILDING_TILE.plaster), select(isWood, tileV(WOOD_TILE),
+        select(isTimber, tileV(BUILDING_TILE.timber),
+          select(isShingle, tileV(BUILDING_TILE.shingle), tileV(BUILDING_TILE.slate)))))));
     // Per-building offset and mirror (hash of the instance origin) so neighbours never repeat the same stains.
     // v = -p.y: image rows run down walls and down roof slopes (thatch course lips hang the right way).
     const seed = instOrigin ? fract(instOrigin.xz.mul(vec2(0.1373, 0.2719))).mul(97.0) : vec2(0.0);
@@ -865,7 +866,8 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
       const ratio = min(tA.rgb.div(BUILDING_ALBEDO_MEAN), vec3(3.0));
       // Roofs keep today's colouring: thatch takes luminance-only detail (hue and mean stay the vertex colour).
       // ROOF ALBEDO SWITCH: see ROOF_TEXTURE_ALBEDO at the top of this file.
-      const chroma = select(isPlaster, float(0.55), select(isThatch, float(ROOF_TEXTURE_ALBEDO ? 0.45 : 0.0), float(0.85)));
+      const chroma = select(isPlaster, float(0.55), select(isThatch, float(ROOF_TEXTURE_ALBEDO ? 0.5 : 0.0),
+        select(isShingle.or(isSlate), float(0.6), float(0.85))));
       const rl = dot(ratio, vec3(0.2126, 0.7152, 0.0722));
       col.mulAssign(mix(vec3(rl), ratio, chroma).mul(tD.a));
       col.mulAssign(float(0.9).add(macro.mul(0.2)));
@@ -875,7 +877,8 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
         col.assign(mix(col, vec3(dot(col, vec3(0.33))).mul(vec3(0.95, 0.97, 0.88)), old.mul(0.45)));
       });
       eRough.assign(tD.b);
-      const nStrength = select(isStone, float(1.35), select(isThatch, float(1.25), select(isPlaster, float(0.65), float(1.0))));
+      const nStrength = select(isStone, float(1.35), select(isThatch, float(1.25), select(isPlaster, float(0.65),
+        select(isShingle, float(1.15), select(isSlate, float(1.1), float(1.0))))));
       const nFade = float(1.0).sub(smoothstep(0.012, 0.08, fw));
       tn.assign(vec3(tD.rg.mul(2.0).sub(1.0).mul(nStrength.mul(nFade)), 1.0));
     }).ElseIf(m.equal(MAT.COBBLE), () => {

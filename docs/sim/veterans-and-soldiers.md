@@ -52,7 +52,7 @@ absorbed one is a soldier, the survivor becomes a soldier too.
 The flag has no combat effect: soldiers fight with their strength like any walker. It only changes how they look and what
 the tooltip says.
 
-- Render: variant 2 of [`makeWalkerGeometry`](../../src/render/models.ts#L513) (steel kettle helmet, breastplate over the
+- Render: variant 2 of [`makeWalkerGeometry`](../../src/render/models.ts#L519) (steel kettle helmet, breastplate over the
   tribe surcoat, buckler with a tribe-coloured centre, spear). `createEntityLayer` routes `w.soldier` walkers to it; other
   walkers use variant 0 or 1 by id parity. Chore villagers never use it.
 - Tooltip: "Soldier" or "Soldier (Raider)" ([inspect tooltip](../ui/inspect-tooltip.md)).

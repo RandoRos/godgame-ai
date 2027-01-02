@@ -9,6 +9,7 @@ import {
 import type { TerrainMeshUniforms } from './terrainMesh';
 import type { TerrainTextures } from './texturesTerrain';
 import { NO_PHOTO, type PhotoFlags } from './terrainPhoto';
+import { DEFAULT_LOOK, terrainLookPalette, type LookSettings, type TerrainLookKey } from './look';
 
 /** Terrain material with a switchable photo/procedural graph for the grass and dirt layers. */
 export interface TerrainSurfaceMaterial extends MeshStandardNodeMaterial {
@@ -16,6 +17,8 @@ export interface TerrainSurfaceMaterial extends MeshStandardNodeMaterial {
   setPhotoLayers(p: PhotoFlags): void;
   /** Toggle refractive-water seabed mode (disables legacy fake teal bed darkening to avoid double-absorption). */
   setWaterRefraction(on: boolean): void;
+  /** Live-update terrain grass, cliff strata, rock peak, pebble and silt tints without recompiling (#85). */
+  applyLook(look: Pick<LookSettings, TerrainLookKey>): void;
 }
 
 /** World-space texture frequency of the photo layers (repeats per world unit = per tile). */
@@ -71,6 +74,30 @@ export function makeTerrainSurfaceMaterial(
   const uSize = reference('value', 'float', u.uSize);
   const uWaterY = reference('value', 'float', u.uWaterY);
   const uRefractActive = uniform(1);
+
+  // Live-tunable terrain Look uniforms (#85): updated in place by `applyLook` with zero shader recompile.
+  const pal0 = terrainLookPalette(DEFAULT_LOOK);
+  const mkU = (v: readonly [number, number, number]) => uniform(new THREE.Vector3(v[0], v[1], v[2]));
+  const uProcBase = mkU(pal0.procBase);
+  const uProcMeadow = mkU(pal0.procMeadow);
+  const uProcMoist = mkU(pal0.procMoist);
+  const uProcDry = mkU(pal0.procDry);
+  const uProcHigh = mkU(pal0.procHigh);
+  const uPhotoBase = mkU(pal0.photoBase);
+  const uPhotoMeadow = mkU(pal0.photoMeadow);
+  const uPhotoMoist = mkU(pal0.photoMoist);
+  const uPhotoDry = mkU(pal0.photoDry);
+  const uPhotoHigh = mkU(pal0.photoHigh);
+  const uCliffDark = mkU(pal0.cliffDark);
+  const uCliffShadow = mkU(pal0.cliffShadow);
+  const uCliffWarm = mkU(pal0.cliffWarm);
+  const uCliffPale = mkU(pal0.cliffPale);
+  const uPeakLight = mkU(pal0.peakLight);
+  const uPeakDark = mkU(pal0.peakDark);
+  const uPebbleLight = mkU(pal0.pebbleLight);
+  const uPebbleDark = mkU(pal0.pebbleDark);
+  const uSiltLight = mkU(pal0.siltLight);
+  const uSiltDark = mkU(pal0.siltDark);
   const settleNode = texture(u.uSettle.value);
   // Keep settleNode.value in sync whenever terrainMesh allocates a new DataTexture on map-size change.
   let curSettle = u.uSettle.value;
@@ -186,23 +213,23 @@ export function makeTerrainSurfaceMaterial(
       // Grass base + meadow warmth + moisture biome modulation (emerald river valleys vs sun-dried ridges).
       const G = photo.grass ? sampleAT(P.xz, PHOTO_SCALE.grass, 0, 0.19) : sample2(P.xz, 0.34, 0, 0.45);
       const meadow = smoothstep(0.45, 0.82, macro);
-      const tint = mix(vec3(1.1, 1.12, 0.62), vec3(1.5, 1.22, 0.4), meadow.mul(0.7)).toVar();
+      const tint = mix(uProcBase, uProcMeadow, meadow.mul(0.7)).toVar();
       tint.assign(mix(tint, vec3(0.72, 0.95, 0.62), smoothstep(0.62, 0.2, m2).mul(0.35)));
       // Lush emerald tint in moist river valleys; warmer dry grass on arid highlands.
-      tint.assign(mix(tint, vec3(0.62, 1.18, 0.48), smoothstep(0.45, 0.92, moist).mul(0.55)));
-      tint.assign(mix(tint, vec3(1.25, 1.05, 0.56), smoothstep(0.28, 0.1, moist).mul(0.38)));
-      tint.assign(mix(tint, vec3(0.85, 0.86, 0.66), smoothstep(6.0, 10.0, P.y).mul(0.6)));
+      tint.assign(mix(tint, uProcMoist, smoothstep(0.45, 0.92, moist).mul(0.55)));
+      tint.assign(mix(tint, uProcDry, smoothstep(0.28, 0.1, moist).mul(0.38)));
+      tint.assign(mix(tint, uProcHigh, smoothstep(6.0, 10.0, P.y).mul(0.6)));
       tint.mulAssign(float(0.9).add(m3.mul(0.28)));
       // Photo grass is pre-graded to a natural meadow green, so it uses a clean macro variation tint (sunlit
       // warm-green meadow patches, deep emerald valleys, subtle high-ground shift) plus a gentle distance lift
       // so wide/high mipmaps stay lush instead of darkening to olive (#89).
       const camDist = length(cameraPosition.sub(P));
       const distFade = smoothstep(18.0, 52.0, camDist);
-      const photoTint = mix(vec3(1.0, 1.13, 0.94), vec3(1.3, 1.25, 0.72), meadow.mul(0.72)).toVar();
+      const photoTint = mix(uPhotoBase, uPhotoMeadow, meadow.mul(0.72)).toVar();
       photoTint.assign(mix(photoTint, vec3(0.82, 1.02, 0.84), smoothstep(0.64, 0.2, m2).mul(0.4)));
-      photoTint.assign(mix(photoTint, vec3(0.78, 1.2, 0.8), smoothstep(0.45, 0.92, moist).mul(0.52)));
-      photoTint.assign(mix(photoTint, vec3(1.18, 1.08, 0.82), smoothstep(0.28, 0.1, moist).mul(0.32)));
-      photoTint.assign(mix(photoTint, vec3(0.94, 1.0, 0.88), smoothstep(6.0, 10.0, P.y).mul(0.45)));
+      photoTint.assign(mix(photoTint, uPhotoMoist, smoothstep(0.45, 0.92, moist).mul(0.52)));
+      photoTint.assign(mix(photoTint, uPhotoDry, smoothstep(0.28, 0.1, moist).mul(0.32)));
+      photoTint.assign(mix(photoTint, uPhotoHigh, smoothstep(6.0, 10.0, P.y).mul(0.45)));
       photoTint.mulAssign(float(0.93).add(m3.mul(0.2)));
       photoTint.mulAssign(mix(vec3(1.0), vec3(1.06, 1.1, 1.03), distFade));
       const grassTint = photo.grass ? photoTint : tint;
@@ -297,8 +324,8 @@ export function makeTerrainSurfaceMaterial(
       const bf = fract(fb);
       const bh = tHash(vec2(bid, 7.31));
       const strata = select(
-        bh.lessThan(0.35), vec3(0.36, 0.22, 0.12),
-        select(bh.lessThan(0.68), vec3(0.56, 0.38, 0.19), select(bh.lessThan(0.82), vec3(0.6, 0.49, 0.34), vec3(0.25, 0.16, 0.1))),
+        bh.lessThan(0.35), uCliffDark,
+        select(bh.lessThan(0.68), uCliffWarm, select(bh.lessThan(0.82), uCliffPale, uCliffShadow)),
       ).toVar();
       const streak = tNoise(vec2(hc.mul(1.5), yy.mul(22.0))).mul(0.5)
         .add(tNoise(vec2(hc.mul(4.0), yy.mul(45.0))).mul(0.3))
@@ -320,7 +347,7 @@ export function makeTerrainSurfaceMaterial(
       const Nw = normalize(mix(topN, rockN, tr));
 
       const tp = tHb(wPeak.mul(float(1.0).sub(wSand)), Lh, rh).mul(float(1.0).sub(cliff));
-      const peakC = mix(vec3(0.42, 0.37, 0.31), vec3(0.3, 0.25, 0.2), m3).mul(float(0.7).add(dot(ry.c, vec3(0.333)).mul(0.6)));
+      const peakC = mix(uPeakLight, uPeakDark, m3).mul(float(0.7).add(dot(ry.c, vec3(0.333)).mul(0.6)));
       Lc.assign(mix(Lc, peakC, tp));
       Lr.assign(mix(Lr, 0.9, tp));
 
@@ -331,8 +358,8 @@ export function makeTerrainSurfaceMaterial(
       const pf = fract(P.xz.mul(6.5)).sub(0.5).sub(vec2(tHash(pc.add(2.7)), tHash(pc.add(8.1))).sub(0.5).mul(0.45));
       const ph = tHash(pc.add(4.4));
       const peb = float(1.0).sub(smoothstep(0.24, 0.4, length(pf))).mul(step(0.25, ph));
-      const pebC = mix(vec3(0.64, 0.58, 0.47), vec3(0.38, 0.36, 0.32), tHash(pc.add(9.9))).mul(float(0.85).add(ph.mul(0.3)));
-      const silt = mix(vec3(0.54, 0.49, 0.37), vec3(0.38, 0.39, 0.29), m2);
+      const pebC = mix(uPebbleLight, uPebbleDark, tHash(pc.add(9.9))).mul(float(0.85).add(ph.mul(0.3)));
+      const silt = mix(uSiltLight, uSiltDark, m2);
       const pebAmt = smoothstep(0.0, 0.5, fresh.a).mul(0.55).add(0.35).mul(float(1.0).sub(bar.mul(0.65)));
       const bedEdge = mix(0.62, 1.0, smoothstep(0.45, 0.88, fresh.g));
       const bedC = mix(mix(silt, Sc.mul(0.82), bar), pebC, peb.mul(pebAmt)).mul(bedEdge);
@@ -402,6 +429,29 @@ export function makeTerrainSurfaceMaterial(
   };
   mat.setWaterRefraction = (on: boolean) => {
     uRefractActive.value = on ? 1 : 0;
+  };
+  mat.applyLook = (look) => {
+    const p = terrainLookPalette(look);
+    uProcBase.value.set(...p.procBase);
+    uProcMeadow.value.set(...p.procMeadow);
+    uProcMoist.value.set(...p.procMoist);
+    uProcDry.value.set(...p.procDry);
+    uProcHigh.value.set(...p.procHigh);
+    uPhotoBase.value.set(...p.photoBase);
+    uPhotoMeadow.value.set(...p.photoMeadow);
+    uPhotoMoist.value.set(...p.photoMoist);
+    uPhotoDry.value.set(...p.photoDry);
+    uPhotoHigh.value.set(...p.photoHigh);
+    uCliffDark.value.set(...p.cliffDark);
+    uCliffShadow.value.set(...p.cliffShadow);
+    uCliffWarm.value.set(...p.cliffWarm);
+    uCliffPale.value.set(...p.cliffPale);
+    uPeakLight.value.set(...p.peakLight);
+    uPeakDark.value.set(...p.peakDark);
+    uPebbleLight.value.set(...p.pebbleLight);
+    uPebbleDark.value.set(...p.pebbleDark);
+    uSiltLight.value.set(...p.siltLight);
+    uSiltDark.value.set(...p.siltDark);
   };
   return mat;
 }

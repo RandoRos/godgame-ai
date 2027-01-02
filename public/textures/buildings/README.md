@@ -15,8 +15,10 @@ surface ships as two opaque RGB WebPs, so grading, de-lighting, height and norma
 | `thatch.webp`, `thatch-detail.webp` | thatch (1) | `docs/art/textures/tex-thatch.jpg` | 512², 125 KB + 161 KB |
 | `plaster.webp`, `plaster-detail.webp` | plaster (2) | `docs/art/textures/tex-plaster.jpg` | 512², 7 KB + 140 KB |
 | `timber.webp`, `timber-detail.webp` | timber (3) | `docs/art/textures/tex-timber.jpg` | 512², 62 KB + 113 KB |
+| `shingle.webp`, `shingle-detail.webp` | shingle (4) | `docs/art/textures/tex-roof-shingles.jpg` | 512², 76 KB + 111 KB |
+| `slate.webp`, `slate-detail.webp` | slate (5) | `docs/art/textures/tex-roof-slate.jpg` | 512², 72 KB + 122 KB |
 
-Download total about 0.84 MB. GPU memory: 2 arrays × 4 layers × 512² × 4 B = 8 MB (10.7 MB with mips). The plaster
+Download total about 1.22 MB. GPU memory: 2 arrays × 6 layers × 512² × 4 B = 12 MB (16 MB with mips). The plaster
 albedo is tiny because de-lighting and spot suppression leave it almost flat; its structure lives in the detail map.
 
 ## Provenance

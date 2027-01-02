@@ -49,6 +49,8 @@ const MATERIALS = [
   { name: 'thatch', file: 'tex-thatch.jpg', delight: 1.0, despot: 0, flattenX: 0.85, normal: 2.2, contrast: 0.8, saturation: 0.95 },
   { name: 'plaster', file: 'tex-plaster.jpg', delight: 0.8, despot: 0.8, normal: 1.6, contrast: 0.75, saturation: 0.8 },
   { name: 'timber', file: 'tex-timber.jpg', delight: 0.8, despot: 0, normal: 1.8, contrast: 0.85, saturation: 0.85 },
+  { name: 'shingle', file: 'tex-roof-shingles.jpg', delight: 0.8, despot: 0, normal: 2.2, contrast: 0.85, saturation: 0.85 },
+  { name: 'slate', file: 'tex-roof-slate.jpg', delight: 0.8, despot: 0, normal: 2.0, contrast: 0.85, saturation: 0.85 },
 ];
 
 function ffmpeg(argv, input) {

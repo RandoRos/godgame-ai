@@ -197,6 +197,11 @@ export function tuftMaterial(uTime: UniformNode<'float'>, wind: WindParams): Mes
   return mat;
 }
 
+export interface FoliageTintedMaterial extends MeshStandardNodeMaterial {
+  /** Live-update linear RGB multipliers for leaf and trunk/bark vertices without rebuilding geometry (#85). */
+  setTint(leaf: readonly [number, number, number], trunk?: readonly [number, number, number]): void;
+}
+
 /**
  * Canopy material: wind sway + triplanar leaf-cluster detail + backlit translucency.
  * Trunks and branches share the mesh; they are told apart by their vertex colour (bark is dark and red-brown, leaves
@@ -208,8 +213,8 @@ export function foliageMaterial(
   look: FoliageLook,
   detail: DetailTex,
   sun: FoliageSun,
-): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
+): FoliageTintedMaterial {
+  const mat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }) as FoliageTintedMaterial;
   const vRest = varyingProperty('vec3', 'vFolRest');
   const vSeed = varyingProperty('vec2', 'vFolSeed');
   const sway = windPosition(uTime, wind);
@@ -227,7 +232,8 @@ export function foliageMaterial(
   const on = detail.on;
   const leaf = attribute('color', 'vec3');
   // Leaf mask: green-dominant vertex colour (bark is red-brown, birch bark near-neutral white/black).
-  const leafMask = clamp(leaf.g.sub(max(leaf.r, leaf.b)).mul(80), 0, 1).mul(on);
+  const isLeaf = clamp(leaf.g.sub(max(leaf.r, leaf.b)).mul(80), 0, 1);
+  const leafMask = isLeaf.mul(on);
 
   // Triplanar weights from the geometric world normal (sharpened so most texels come from one or two planes).
   const nG = normalWorldGeometry;
@@ -255,7 +261,10 @@ export function foliageMaterial(
 
   const crevice = uniform(new THREE.Color().setRGB(...look.crevice));
   const crest = uniform(new THREE.Color().setRGB(...look.crest));
-  const tint = mix(vec3(1), mix(crevice, crest, hm), leafMask);
+  const uLeafTint = uniform(new THREE.Vector3(1, 1, 1));
+  const uTrunkTint = uniform(new THREE.Vector3(1, 1, 1));
+  const lookTint = mix(uTrunkTint, uLeafTint, isLeaf);
+  const tint = mix(vec3(1), mix(crevice, crest, hm), leafMask).mul(lookTint);
   mat.colorNode = vec4(tint, 1);
   mat.aoNode = mix(float(1), mix(float(look.ao), float(1), hm), leafMask);
 
@@ -271,6 +280,10 @@ export function foliageMaterial(
   const trans = fwd.add(wrap).mul(edge).mul(thin).mul(leafMask).mul(look.translucency);
   const sunRgb = sun.color as unknown as Node<'vec3'>;
   mat.emissiveNode = sunRgb.mul(leaf).mul(tint).mul(vec3(1.0, 0.92, 0.55)).mul(trans);
+  mat.setTint = (leafRgb, trunkRgb) => {
+    uLeafTint.value.set(leafRgb[0], leafRgb[1], leafRgb[2]);
+    if (trunkRgb) uTrunkTint.value.set(trunkRgb[0], trunkRgb[1], trunkRgb[2]);
+  };
   return mat;
 }
 
@@ -288,8 +301,8 @@ export function leafCardMaterial(
   atlas: THREE.Texture | LeafCardAtlas,
   sun: FoliageSun,
   translucency: number,
-): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0, side: THREE.DoubleSide, alphaTest: 0.45 });
+): FoliageTintedMaterial {
+  const mat = new MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0, side: THREE.DoubleSide, alphaTest: 0.45 }) as FoliageTintedMaterial;
   mat.positionNode = windPosition(uTime, wind);
   const tex = 'tex' in atlas ? atlas.tex : atlas;
   const on = 'on' in atlas ? atlas.on : float(1);
@@ -304,5 +317,8 @@ export function leafCardMaterial(
   const wrap = clamp(float(0.35).sub(dot(nW, L)), 0, 1).mul(0.6);
   const sunRgb = sun.color as unknown as Node<'vec3'>;
   mat.emissiveNode = sunRgb.mul(s.rgb).mul(tint).mul(vec3(1.0, 0.92, 0.55)).mul(fwd.add(wrap).mul(translucency * 0.5));
+  mat.setTint = (leafRgb) => {
+    tint.value.setRGB(LEAF_CARD_TINT[0] * leafRgb[0], LEAF_CARD_TINT[1] * leafRgb[1], LEAF_CARD_TINT[2] * leafRgb[2]);
+  };
   return mat;
 }

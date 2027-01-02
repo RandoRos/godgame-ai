@@ -87,7 +87,7 @@ Tile edits also clear forest on the edited tile ([actions](actions.md)).
 
 - Ecology changes reach the renderer up to `ECO_PUBLISH_PERIOD` ticks (6 s at 1×) late, except forest cleared by a terrain edit.
 - The renderer reads thresholds that are not sim bands: vegetation grows trees above forest density 0.15 × 255 ≈ 38 and drops
-  bushes and trees at road wear 40 and 45 ([`vegetationTileSignatures`](../../src/render/vegetation.ts#L614)). Crossing 38, 40 or 45
+  bushes and trees at road wear 40 and 45 ([`vegetationTileSignatures`](../../src/render/vegetation.ts#L615)). Crossing 38, 40 or 45
   is not a band crossing (bands change at multiples of 32, roads also at 55), so it does not bump `ecoVersion` by itself. The
   change shows the next time something else bumps it.
 

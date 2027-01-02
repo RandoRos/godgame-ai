@@ -5,7 +5,7 @@ by one shared TSL entity material.
 
 ## Part kit and material: `propsKit.ts`
 
-- [`Kit`](../../src/render/propsKit.ts#L235): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
+- [`Kit`](../../src/render/propsKit.ts#L231): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
   `build(scale, ao)` merges everything into one geometry and welds it with `mergeVertices` (indexed).
 - Every Kit geometry has exactly four vertex attributes (four vertex buffers):
   - `position`, `normal`;
@@ -13,23 +13,23 @@ by one shared TSL entity material.
     weathering height (#105): > 0 = height of the roof eave above a wall part, < 0 = −top of a chimney stack, 0 = none;
   - `aMat` vec4: x = surface id (`MAT`), y = packed flags, zw = pattern coordinates in world-sized units.
 
-  The flags are [`packEntityFlags`](../../src/render/propsKit.ts#L177)`(tribe, swingSign)` = `(tribe ? 1 : 0) + 2 × (sign + 1)`:
+  The flags are [`packEntityFlags`](../../src/render/propsKit.ts#L173)`(tribe, swingSign)` = `(tribe ? 1 : 0) + 2 × (sign + 1)`:
   the tribe-tint bit (banners, roof trim, tunics) and the walker limb swing sign (−1, 0, 1).
-  [`unpackEntityFlags`](../../src/render/propsKit.ts#L182) reverses it; the shader decodes the same way.
+  [`unpackEntityFlags`](../../src/render/propsKit.ts#L178) reverses it; the shader decodes the same way.
 - [`MAT`](../../src/render/propsKit.ts#L39): surface ids `PLASTER 0, WOOD 1, STONE 2, SHINGLE 3, THATCH 4, GLASS 5, CLOTH 6, METAL 7, PLAIN 8,
   EMBER 9, PLANK 10, TILE 11, COBBLE 12, WATTLE 13, WOOL 14, SOIL 15`. Each selects a procedural pattern (stone courses, shingles,
   thatch, planks...) with bump and roughness in the shader.
 - [`C`](../../src/render/propsKit.ts#L60): the sRGB colour palette.
-- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L980): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
-- [`makeEntityMaterial`](../../src/render/propsKit.ts#L797)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
+- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L983): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
+- [`makeEntityMaterial`](../../src/render/propsKit.ts#L793)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
   `'batched'` (tint from `batchColor`; no longer used since #32 replaced the `BatchedMesh` props), `'walker'` (walk cycle; tint from `aWalk.z`). A `MeshStandardNodeMaterial`
   (a `WalkerNodeMaterial` subclass for walkers), so lighting, shadows, fog and IBL apply. All three modes use the procedural pattern bump.
 - Walker limb swing: `WalkerNodeMaterial` overrides `setupPosition` and rotates `positionLocal`, `normalLocal` and (when TRAA's
   velocity pass needs it) `positionPrevious` about the model's local X axis through `(0, pivot, 0)` by
   `sin(aWalk.x) × WALK_SWING × aWalk.y × swingSign`, **before** three applies the instance transform.
   [`WALK_SWING`](../../src/render/propsKit.ts#L188) = 0.75 rad. Rigid parts have sign 0, so the rotation is an exact identity there.
-  [`walkerSwingLocal`](../../src/render/propsKit.ts#L195) is the CPU mirror used by tests.
-- [`instanceOrigin()`](../../src/render/propsKit.ts#L788): a TSL node for the drawn instance's translation, read from column 3 of the
+  [`walkerSwingLocal`](../../src/render/propsKit.ts#L191) is the CPU mirror used by tests.
+- [`instanceOrigin()`](../../src/render/propsKit.ts#L784): a TSL node for the drawn instance's translation, read from column 3 of the
   object's `instanceMatrix` (same GPU buffer, one extra attribute location, no extra vertex buffer). `InstancedMesh` only.
   Vegetation uses it for per-plant sway phase.
 - Surface detail and weathering (#105): see [Building surfaces](#building-surfaces-photo-detail-and-weathering-105) below.
@@ -73,20 +73,20 @@ blue banners; the rival's is stone with terracotta roofs and red banners.
 | [`TIER_SCALE`](../../src/render/models.ts#L28) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
 | [`makeHouseGeometries`](../../src/render/models.ts#L445) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
 | [`makeHouseLodGeometries`](../../src/render/models.ts#L454) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
-| [`makeWalkerGeometry`](../../src/render/models.ts#L513) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
-| [`houseYaw`](../../src/render/models.ts#L741) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
-| [`houseBaseY`](../../src/render/models.ts#L746) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
-| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L756) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
-| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L752) | 18 | Low-poly villager beyond this. |
-| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L754) | 160 | Walkers not drawn beyond this. |
+| [`makeWalkerGeometry`](../../src/render/models.ts#L519) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
+| [`houseYaw`](../../src/render/models.ts#L747) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
+| [`houseBaseY`](../../src/render/models.ts#L752) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
+| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L762) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
+| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L758) | 18 | Low-poly villager beyond this. |
+| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L760) | 160 | Walkers not drawn beyond this. |
 
-[`createEntityLayer`](../../src/render/models.ts#L767)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L711):
+[`createEntityLayer`](../../src/render/models.ts#L773)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L717):
 ten house layers (5 tiers × 2 tribes, 32-tile chunks), three walker layers, one per variant (16-tile chunks, no shadows, dynamic,
 `color: false`, per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or
 terrain change; walkers every frame. Sim walkers use variant 2 when `w.soldier` is set, else `id & 1`; chore villagers use
 `variant & 1`. Walker scale is `1 + min(0.24, strength × 0.025)`.
 
-Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L653), since #42): the sim moves walkers one tile per step, and
+Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L659), since #42): the sim moves walkers one tile per step, and
 the layer glides each one from its previous drawn position to the new tile at constant speed. It learns each walker's step
 interval (`stepDur`, start 1.35 s, blended 65/35 with each observed interval between 0.04 and 3 s, clamped to 0.06..2 s) and
 spends `0.96 × stepDur` on the segment, so walkers move continuously at any game speed and on roads. Jumps over 3.5 tiles snap.
@@ -132,8 +132,8 @@ Preview: `preview.html?view=fire&tier=1..5&stage=1|2|3` (`red=1` for the rival s
 
 ## WebGPU vertex-buffer budget
 
-WebGPU allows 8 vertex buffers per render pipeline ([`WEBGPU_MAX_VERTEX_BUFFERS`](../../src/render/propsKit.ts#L203)).
-[`countVertexBuffers`](../../src/render/propsKit.ts#L212)`(mesh, velocity = true)` gives an upper bound: every geometry attribute
+WebGPU allows 8 vertex buffers per render pipeline ([`WEBGPU_MAX_VERTEX_BUFFERS`](../../src/render/propsKit.ts#L199)).
+[`countVertexBuffers`](../../src/render/propsKit.ts#L208)`(mesh, velocity = true)` gives an upper bound: every geometry attribute
 (interleaved attributes sharing a buffer count once), plus `instanceMatrix`, `instanceColor` if present, and the previous
 `instanceMatrix` that the TRAA velocity pass adds.
 

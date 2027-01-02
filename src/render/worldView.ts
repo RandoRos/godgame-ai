@@ -93,13 +93,18 @@ const MAX_SWAMPS = 4096;
  */
 const WATER_Y = WATER_LEVEL + 0.2;
 
-/** Which subsystem consumes each Look key (#83, #84). */
-const LOOK_TARGET: Readonly<Record<LookKey, 'post' | 'sea' | 'river' | 'sun' | 'sky'>> = {
+/** Which subsystem consumes each Look key (#83, #84, #85). */
+const LOOK_TARGET: Readonly<Record<LookKey, 'post' | 'sea' | 'river' | 'sun' | 'sky' | 'terrain' | 'foliage'>> = {
   shadowTintColor: 'post', highlightTintColor: 'post', godRayColor: 'post',
   seaWaterColor: 'sea', riverWaterColor: 'river',
   sunIntensity: 'sun', sunColorLow: 'sun', sunColorMid: 'sun', sunColorHigh: 'sun', shadowSoftness: 'sun',
   hemiSkyColor: 'sun', hemiGroundColor: 'sun', hemiBase: 'sun', hemiRange: 'sun',
   skyGain: 'sky', skyHorizonDay: 'sky', skyHorizonDusk: 'sky', skyZenithDay: 'sky', skyZenithDusk: 'sky', fogTint: 'sky',
+  terrainGrassBase: 'terrain', terrainGrassMeadow: 'terrain', terrainGrassMoist: 'terrain',
+  terrainGrassDry: 'terrain', terrainGrassHigh: 'terrain',
+  terrainCliffDark: 'terrain', terrainCliffWarm: 'terrain', terrainRockPeak: 'terrain',
+  terrainPebble: 'terrain', terrainSilt: 'terrain',
+  foliageBroadleafTint: 'foliage', foliageBushTint: 'foliage', foliageConiferTint: 'foliage', foliageTrunkTint: 'foliage',
 };
 
 /** Exp2 aerial perspective: ~2% at the island, gone by the horizon. Colour follows the sky. */
@@ -711,6 +716,8 @@ export function createWorldView(container: HTMLElement): WorldView {
     let riverDirty = false;
     let sunDirty = false;
     let skyDirty = false;
+    let terrainDirty = false;
+    let foliageDirty = false;
     for (const k of Object.keys(DEFAULT_LOOK) as LookKey[]) {
       const raw = patch[k];
       if (raw === undefined) continue;
@@ -722,6 +729,8 @@ export function createWorldView(container: HTMLElement): WorldView {
       else if (group === 'river') riverDirty = true;
       else if (group === 'sun') sunDirty = true;
       else if (group === 'sky') skyDirty = true;
+      else if (group === 'terrain') terrainDirty = true;
+      else if (group === 'foliage') foliageDirty = true;
       else postDirty = true;
     }
     if (postDirty) post?.applyLook(look);
@@ -732,6 +741,8 @@ export function createWorldView(container: HTMLElement): WorldView {
     if (riverDirty) rivers.applyLook(look);
     if (sunDirty) rig.setLook(look);
     if (skyDirty) env.setLook(look);
+    if (terrainDirty) terrainSurfaceMat?.applyLook(look);
+    if (foliageDirty) vegetation.applyLook(look);
   }
 
   function getLook(): LookSettings {

@@ -38,7 +38,7 @@ Targets: `docs/art/reference-target-3.jpg` is the current main target; `docs/art
 - Tribe identity must stay readable at the default zoom: units, banners and shields in clear blue and red.
 - Terrain keeps the Populous terraced look, but each height step reads as a cliff with layered rock and earth strata, topped by lush grass with a soft grass lip. Sandy beaches, rocks in the surf.
 - Water: clear turquoise shallows, deep teal-blue sea, white surf foam along coasts, soft clouds and haze.
-- Buildings: dense medieval villages (thatched and timber-framed cottages, stone houses, red or blue roofs by tribe, castles with banners), fences, fields, animals, trees.
+- Buildings: dense medieval villages (thatched and timber-framed cottages, stone houses, natural thatch/shingle/slate roofs with tribe identity on banners, flags, shields, units and trim, castles with banners), fences, fields, animals, trees.
 - UI: ornate dark teal/navy glass panels with gilded bevelled frames, hand-made SVG icons, glowing gold brush feedback.
 
 ## Coordinate conventions
