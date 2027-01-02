@@ -770,6 +770,26 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           pushSpray(x, Math.max(gy - 0.2, y - sz * 0.5), z, sz, sz * Math.min(2, 1 + sp * 2.4), fr.dx * vF, vy, fr.dz * vF, (0.26 + 0.2 * h2) * Math.pow(fade(a), 1.5), cell, h1, a, litB, gy);
         }
       }
+      // B1m. About 20 large, faint mist puffs around the plume's envelope, so its outline dissolves into haze instead of
+      // ending in a stipple of spray dots with parallel sides.
+      {
+        const rate = 4.5 * S, life = 22, b0 = w.landfallTick - 1, b1 = w.landfallTick + 3.5;
+        span(now, rate, life, b0, b1);
+        for (let j = j0; j <= j1; j++) {
+          const b = b0 + j / rate, age = now - b;
+          if (age < 0 || age > life) continue;
+          const h1 = hash2(id * 13 + 31, j), h2 = hash2(id * 13 + 32, j), h3 = hash2(id * 13 + 33, j), h4 = hash2(id * 13 + 34, j);
+          const t = w.tiles[Math.min(nCoast - 1, Math.floor(h1 * nCoast))]!;
+          const a = age / life;
+          const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
+          const out = 1.2 + 1.3 * h3;
+          const x = t.x + 0.5 + (h2 - 0.5) * 2.4 + fr.dx * (0.1 * age - 0.4) + fr.px * (h4 - 0.5) * out;
+          const z = t.z + 0.5 + (h3 - 0.5) * 2.4 + fr.dz * (0.1 * age - 0.4) + fr.pz * (h4 - 0.5) * out;
+          const y = gy + 1 + 4.5 * h2 * Math.min(1, age / 6) + 0.05 * age;
+          const sz = (2.6 + 2.2 * h4) * (1 + a * 0.8);
+          pushSpray(x, y - sz * 0.5, z, sz, sz * 1.2, 0, 0, 0, 0.09 * smooth01(age / 2.5) * fade(a), 4, h1, 0.3 + a * 0.6, 0.85, gy);
+        }
+      }
       // B2. Sheets of white water thrown up along the coast as the crest slams down.
       {
         // Half as many and half as tall as a curtain would need: a few sheets leaning forward over the land (axis
