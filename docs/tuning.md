@@ -144,7 +144,7 @@ Tests: `tests/ecology.test.ts`, `tests/rivers.test.ts`.
 | Terrain LOD target | [`TERRAIN_PIXEL_ERROR`](../src/render/worldView.ts#L113) | 2 px | Lower = more triangles. |
 | Vegetation re-scatter | [`VEG_CHUNK`](../src/render/vegetation.ts#L720), [`VEG_BUDGET_MS`](../src/render/vegetation.ts#L722), [`VEG_SCAN_INTERVAL_MS`](../src/render/vegetation.ts#L724) | 16 tiles, 1 ms, 100 ms | Chunk size, per-frame CPU budget, minimum time between change scans. See [vegetation](render/vegetation.md#incremental-re-scatter). |
 | River detail rebuilds | [`RIVER_DETAIL_INTERVAL`](../src/render/rivers.ts#L49) | 1 s | Minimum time between river rebuilds caused only by roads or houses near water. |
-| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L771), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L767), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L769), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L717), [`GRASS_RADIUS`](../src/render/vegetation.ts#L718) | 40, 18, 160, 26, 34 | World units. |
+| Draw distances | [`HOUSE_LOD_DISTANCE`](../src/render/models.ts#L773), [`WALKER_LOD_DISTANCE`](../src/render/models.ts#L769), [`WALKER_MAX_DISTANCE`](../src/render/models.ts#L771), [`VEG_LOD_DISTANCE`](../src/render/vegetation.ts#L717), [`GRASS_RADIUS`](../src/render/vegetation.ts#L718) | 40, 18, 160, 26, 34 | World units. |
 
 ## Water look
 

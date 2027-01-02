@@ -14,7 +14,7 @@ import { decodeImageRgba, packPhotoLayer, type DeriveParams } from './terrainPho
  * models and the texture only adds variation. Until the images arrive (or if they fail) every layer is neutral
  * (albedo = mean, flat normal), which renders the plain vertex colours.
  *
- * Memory: 4 layers × 512² × 4 B × 2 arrays = 8 MB, 10.7 MB with mips. Download: about 1 MB of WebP.
+ * Memory: 6 layers × 512² × 4 B × 2 arrays = 12 MiB, 16 MiB with mips. Download: about 1.2 MB of WebP.
  */
 export const BUILDING_LAYERS = { stone: 0, thatch: 1, plaster: 2, timber: 3, shingle: 4, slate: 5 } as const;
 export type BuildingLayer = keyof typeof BUILDING_LAYERS;

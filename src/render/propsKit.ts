@@ -86,9 +86,9 @@ export const C = {
   hay: '#d8b860',
   green: '#4f6b48',
   white: '#ffffff',
-  roofShingle: '#7c5638',
-  roofSlate: '#46505c',
-  roofSlateWarm: '#544a42',
+  roofShingle: '#8a5f3b',
+  roofSlate: '#566270',
+  roofSlateWarm: '#655a50',
   wattle: '#8a6a44',
   wool: '#efe8d8',
   soil: '#6b4a30',
@@ -444,13 +444,15 @@ export function gableRoof(
     // Keep the slab flat when Kit.add computes pattern coords so every roof pitch (main hall and
     // cross-gable) gets exact 1:1 un-foreshortened UVs down-slope (+z -> down-slope on both sides).
     const added = k.add(geo, o.color, [wx(0, lz), y + rise + dy + ny, wz(0, lz)], [pitch, ry + (side < 0 ? Math.PI : 0), 0], { mat: o.mat });
-    // Subtle ridge-to-eave AO shading: darkens slightly right under the ridge cap and along the drip edge (#143).
+    // Subtle ridge-to-eave AO shading on top/bottom roof faces only (side/end faces have |ny| ~ 0, #143 review).
     const col = added.getAttribute('color');
     const aMat = added.getAttribute('aMat');
+    const nrm = added.getAttribute('normal');
     const halfSlope = Math.max(1e-3, slopeLen * 0.5);
     for (let i = 0; i < col.count; i++) {
       const downZ = aMat.getW(i); // -halfSlope at ridge .. +halfSlope at eave
       aMat.setW(i, -downZ); // match wall convention (+v = up-slope so shader -v runs down-slope)
+      if (Math.abs(nrm.getY(i)) < 0.25) continue;
       const s01 = Math.min(1, Math.max(0, (downZ + halfSlope) / (2 * halfSlope))); // 0 = ridge, 1 = eave
       const ridgeDip = 1 - 0.1 * Math.pow(1 - s01, 3);
       const eaveDip = 1 - 0.14 * Math.pow(s01, 3);
@@ -461,15 +463,15 @@ export function gableRoof(
   // Gable walls under the roof.
   k.prism(span, rise, len, x, y, z, ry + Math.PI / 2, o.fill ?? C.plaster, { mat: o.fillMat ?? MAT.PLASTER });
   if (o.trim !== false) {
-    // Ridge cap and bargeboards in tribe colour.
-    const tc = o.trimColor ?? C.white;
+    // Ridge cap and bargeboards (painted tribe timber when trimColor is omitted, #143).
+    const tc = o.trimColor ?? '#d4d0c8';
     const tt = !o.trimColor;
-    k.boxAt(len + ov * 2 + 0.02, th * 1.4, th * 2.2, [x, y + rise + th * 0.9, z], [0, ry, 0], tc, { tribe: tt, mat: MAT.WOOD }, 0.008);
+    k.boxAt(len + ov * 2 + 0.02, th * 1.5, th * 2.2, [x, y + rise + th * 0.9, z], [0, ry, 0], tc, { tribe: tt, mat: MAT.WOOD }, 0.008);
     for (const end of [1, -1]) {
       for (const side of [1, -1]) {
         const lx = end * (len / 2 + ov + 0.006);
         const lz = side * (half + ov) / 2;
-        k.boxAt(0.014, 0.035, slopeLen + 0.01, [wx(lx, lz), y + rise / 2 - (ov * rise) / half / 2 + 0.02, wz(lx, lz)], [side * pitch, ry, 0], tc, { tribe: tt, mat: MAT.WOOD });
+        k.boxAt(0.015, 0.036, slopeLen + 0.01, [wx(lx, lz), y + rise / 2 - (ov * rise) / half / 2 + 0.02, wz(lx, lz)], [side * pitch, ry, 0], tc, { tribe: tt, mat: MAT.WOOD });
       }
     }
   }
@@ -879,7 +881,7 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
       // Roofs keep today's colouring: thatch takes luminance-only detail (hue and mean stay the vertex colour).
       // ROOF ALBEDO SWITCH: see ROOF_TEXTURE_ALBEDO at the top of this file.
       const chroma = select(isPlaster, float(0.55), select(isThatch, float(ROOF_TEXTURE_ALBEDO ? 0.45 : 0.0),
-        select(isShingle.or(isSlate), float(0.45), float(0.85))));
+        select(isShingle, float(0.58), select(isSlate, float(0.48), float(0.85)))));
       const rl = dot(ratio, vec3(0.2126, 0.7152, 0.0722));
       col.mulAssign(mix(vec3(rl), ratio, chroma).mul(tD.a));
       col.mulAssign(float(0.9).add(macro.mul(0.2)));
@@ -890,7 +892,7 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
       });
       eRough.assign(tD.b);
       const nStrength = select(isStone, float(1.35), select(isThatch, float(1.05), select(isPlaster, float(0.65),
-        select(isShingle, float(1.15), select(isSlate, float(1.1), float(1.0))))));
+        select(isShingle, float(1.3), select(isSlate, float(1.15), float(1.0))))));
       const nFade = float(1.0).sub(smoothstep(0.012, 0.08, fw));
       tn.assign(vec3(tD.rg.mul(2.0).sub(1.0).mul(nStrength.mul(nFade)), 1.0));
     }).ElseIf(m.equal(MAT.COBBLE), () => {
