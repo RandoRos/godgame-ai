@@ -244,10 +244,15 @@ camera.
 | `tt=45` (flood, wreckage) | 164 | 3.82 ms | 5.51 ms |
 | pass 4, same session: `tt=300` (idle) | 161 | 3.86 ms | 6.64 ms |
 | pass 4: `tt=29` / `33` / `45` / `60` | 163-164 | 4.73 / 4.58 / 4.63 / 4.03 ms | 7.10 / 6.83 / 6.59 / 6.73 ms |
+| pass 5, same session: `tt=300` (idle) | 161-162 | 2.61 ms | 6.85 ms |
+| pass 5: `tt=29` / `33` / `45` | 163-164 | 3.50 / 3.57 / 3.62 ms | 10.60 / 11.40 / 9.92 ms |
 | `view=tsunami&tt=200` (default map, idle) | 99 | 2.88 ms | 6.86 ms |
 | `view=tsunami&tt=29` (default map) | 101 | 3.53 ms | 7.52 ms |
 
 The end-goal rows are pass 3; the default-map rows are pass 2. GPU times drift between sessions on this machine (one
 idle run read 8.45 ms, a repeat 5.33 ms), so compare deltas over idle measured in the same session: pass 3 adds
 +0.8 ms CPU and +0.1-0.2 ms GPU at `tt=29` and `tt=45` (pass 2: +1.17 / +0.64 ms at `tt=29`). Pass 4 (a slower session overall) adds +0.87 / +0.72 / +0.77 / +0.17 ms CPU and
-+0.46 / +0.19 / -0.05 / +0.09 ms GPU over idle at `tt=29` / `33` / `45` / `60`.
++0.46 / +0.19 / -0.05 / +0.09 ms GPU over idle at `tt=29` / `33` / `45` / `60`. Pass 5 adds +0.89 / +0.96 / +1.01 ms CPU and
++3.75 / +4.55 / +3.07 ms GPU over idle at `tt=29` / `33` / `45`; the pass-4 shader measured in the same session read the
+same (`tt=33` 11.9 ms against 11.2 ms for pass 5, idle 7.5 ms for both), so the larger GPU delta is this session's
+timing, not the pass-5 changes. It is over the +1.5 ms budget as measured and needs a clean re-measure.
