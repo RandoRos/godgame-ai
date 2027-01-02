@@ -52,21 +52,24 @@ To change the hold timing, edit `HOLD_DELAY_MS` and `HOLD_REPEAT_MS`, or pass `h
 
 ## Cursor feedback: `brushFeedback.ts`
 
-[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L251)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
+[`createBrushFeedback`](../../src/ui/brushFeedback.ts#L265)`(scene, { groundY, size, radius?, trackShift? })` draws glowing 3D feedback with TSL
 additive materials. It never touches sim state.
 
 - **None** (`{ kind: 'none' }`, the inspect cursor, or any armed order): nothing is drawn.
-- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L101) = 1.05 above its highest corner):
+- **Raise/lower**: a golden column on exactly the target tile ([`BOX_H`](../../src/ui/brushFeedback.ts#L104) = 1.05 above its highest corner):
   draped outline, pillars, rim, level lines, wall curtains, top glow, and 3 arrows rising (raise) or sinking (lower, orange).
 - **Power**: a pulsing ring in the power's colour (swamp green, earthquake orange, tsunami turquoise; red-grey when
   unaffordable). Radius defaults to [`SWAMP_RADIUS`](../../src/sim/powers.ts#L29), [`EARTHQUAKE_RADIUS`](../../src/sim/powers.ts#L25), and 1.2 for tsunami.
   A mode with `invalid: true` (the hovered spot is not a valid target) draws the red-grey ring with a cross through it.
-- **Tsunami preview** (#44): while Tsunami is armed, `main.ts` asks [`createTsunamiPreviewCache`](../../src/ui/tsunamiPreview.ts#L17)
+- **Tsunami preview** (#44): while Tsunami is armed, `main.ts` asks [`createTsunamiPreviewCache`](../../src/ui/tsunamiPreview.ts#L18)
   for the wave a click would send (the sim's [`predictTsunami`](../sim/powers.md#tsunami) at the tile centre, rerun only when
-  the tile or tick changes) and passes it to `setTsunamiPlan(plan)`. With a plan the brush draws every predicted tile as a
-  turquoise square glow (at most 200), an arrow from the sea through the target along the wave's direction, a front line
-  sweeping inland across the band, and a small target ring; red-grey when unaffordable. No plan (inland or open-sea spot):
-  `invalid: true`, the crossed red-grey ring. All of it goes into the existing ribbon and glow meshes (node materials with
+  the tile or tick changes) and passes it to `setTsunamiPlan(plan)`. With a plan the brush matches
+  `docs/art/reference-endgoal-flooded-coast.jpg`: on land it draws smoothed, terrain-draped turquoise perimeter loops
+  ([`tsunamiBoundaryLoops`](../../src/ui/tsunamiPreview.ts#L82)) around the predicted flood zone with a soft seamless
+  interior wash (no tile checkerboard), and offshore ([`tsunamiReticleAnchor`](../../src/ui/tsunamiPreview.ts#L51)) it draws
+  concentric golden-to-cyan arcane targeting rings, a center flare, and a bold hollow outlined arrow pointing inland along
+  the wave's direction; red-grey when unaffordable. No plan (inland or open-sea spot): `invalid: true`, the crossed red-grey
+  ring. All of it goes into the existing ribbon and glow meshes (two-tone via per-vertex tint, node materials with
   `mrtNode = overlayMRT()`), so no draw calls are added.
 - `pulse()` flashes when an action is emitted (`main.ts` calls it in `emit`).
 - **Blocked** raise/lower (`blocked: true`): the column turns red-grey (`POOR`) with lower gains, and the arrows are hidden.

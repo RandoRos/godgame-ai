@@ -6,11 +6,11 @@ import {
   positionWorld,
 } from 'three/tsl';
 import { EARTHQUAKE_RADIUS, SWAMP_RADIUS } from '../sim/powers';
-import { PACING } from '../sim/pacing';
 import type { TsunamiPlan } from '../sim/tsunami';
 import type { PowerId } from '../sim/types';
 import type { PickResult, Tile } from './picking';
 import type { LevelOp, PowerSource } from './brush';
+import { tsunamiBoundaryLoops, tsunamiReticleAnchor, type TsunamiReticleAnchor } from './tsunamiPreview';
 import { overlayMRT } from '../render/sceneNormals';
 
 /**
@@ -77,9 +77,12 @@ const GOLD = new THREE.Color(1.0, 0.62, 0.12);
 const POWER_COLOR: Record<PowerId, THREE.Color> = {
   swamp: new THREE.Color(0.35, 1.0, 0.1),
   earthquake: new THREE.Color(1.0, 0.32, 0.04),
-  tsunami: new THREE.Color(0.05, 0.85, 1.0),
+  tsunami: new THREE.Color(0.14, 0.88, 1.0),
 };
+/** Rich warm gold for the Tsunami seaward reticle rings and center flare (matches reference-endgoal-flooded-coast.jpg). */
+const TSUNAMI_GOLD = new THREE.Color(1.0, 0.62, 0.10);
 const POOR = new THREE.Color(0.75, 0.16, 0.12);
+const POOR_ALT = new THREE.Color(0.88, 0.34, 0.18);
 
 const LOWER = new THREE.Color(1.0, 0.36, 0.04);
 /** House-loss warning (#115): yellow amber, between the gold/orange tools and the red `blocked` state, and throbbing. */
@@ -107,6 +110,7 @@ interface AdditiveBrushMat {
   mat: MeshBasicNodeMaterial;
   uniforms: {
     uColor: UniformNode<'color'>;
+    uAltColor?: UniformNode<'color'>;
     uGain: UniformNode<'float'>;
     uTime: UniformNode<'float'>;
     uDir?: UniformNode<'float'>;
@@ -130,20 +134,23 @@ function makeAdditiveMat(): MeshBasicNodeMaterial {
 
 function makeRibbonMat(): AdditiveBrushMat {
   const uColor = uniform(GOLD.clone());
+  const uAltColor = uniform(TSUNAMI_GOLD.clone());
   const uGain = uniform(1);
   const uTime = uniform(0);
   const edge = attribute('edge', 'float');
-  const alpha = attribute('alpha', 'float');
+  // aStyle: x = alpha, y = 0..1 blend from uColor to uAltColor (lets Tsunami mix cyan + gold in one draw).
+  const style = attribute('aStyle', 'vec2');
   const out = Fn(() => {
     const e = abs(edge);
     const core = smoothstep(0.28, 0.0, e);
     const glow = pow(float(1.0).sub(e), 2.2).mul(0.55);
-    return vec4(uColor.mul(core.mul(2.2).add(glow.mul(1.2))).mul(uGain), alpha);
+    const col = mix(uColor, uAltColor, style.y);
+    return vec4(col.mul(core.mul(2.2).add(glow.mul(1.2))).mul(uGain), style.x);
   })();
   const mat = makeAdditiveMat();
   mat.colorNode = out.rgb;
   mat.opacityNode = out.a;
-  return { mat, uniforms: { uColor, uGain, uTime } };
+  return { mat, uniforms: { uColor, uAltColor, uGain, uTime } };
 }
 
 function makeCurtainMat(): AdditiveBrushMat {
@@ -165,21 +172,27 @@ function makeCurtainMat(): AdditiveBrushMat {
 
 function makeGlowMat(): AdditiveBrushMat {
   const uColor = uniform(GOLD.clone());
+  const uAltColor = uniform(TSUNAMI_GOLD.clone());
   const uGain = uniform(1);
   const uTime = uniform(0);
   const uSquare = uniform(0);
-  const kind = attribute('kind', 'float');
+  // aKind: x = mode (0 radial halo, 1 square tile fill, 2 seamless flat wash), y = 0..1 blend to uAltColor.
+  const kindAttr = attribute('aKind', 'vec2');
   const out = Fn(() => {
     const p = uv().mul(2.0).sub(1.0);
     const d = mix(length(p), max(abs(p.x), abs(p.y)), uSquare);
     const halo = smoothstep(1.0, 0.0, d);
     const fill = float(0.32).add(pow(d, 4.0).mul(0.68));
-    const a = mix(halo, fill, kind).mul(float(0.75).add(sin(uTime.mul(4.0)).mul(0.1)));
-    return uColor.mul(a).mul(uGain);
+    const flat = float(0.24);
+    const k = kindAttr.x;
+    const shape = mix(mix(halo, fill, smoothstep(0.0, 1.0, k)), flat, smoothstep(1.0, 2.0, k));
+    const a = shape.mul(float(0.75).add(sin(uTime.mul(4.0)).mul(0.1)));
+    const col = mix(uColor, uAltColor, kindAttr.y);
+    return col.mul(a).mul(uGain);
   })();
   const mat = makeAdditiveMat();
   mat.colorNode = out;
-  return { mat, uniforms: { uColor, uGain, uTime, uSquare } };
+  return { mat, uniforms: { uColor, uAltColor, uGain, uTime, uSquare } };
 }
 
 /** Growable vertex/index buffers for a mesh rebuilt each frame. */
@@ -189,16 +202,17 @@ class Builder {
   b: number[] = [];
   idx: number[] = [];
   reset(): void { this.pos.length = 0; this.a.length = 0; this.b.length = 0; this.idx.length = 0; }
-  vert(x: number, y: number, z: number, a: number, b = 0): number {
+  vert(x: number, y: number, z: number, a: number, b0 = 0, b1?: number): number {
     this.pos.push(x, y, z);
     this.a.push(a);
-    this.b.push(b);
+    this.b.push(b0);
+    if (b1 !== undefined) this.b.push(b1);
     return this.pos.length / 3 - 1;
   }
   quad(i0: number, i1: number, i2: number, i3: number): void { this.idx.push(i0, i1, i2, i1, i3, i2); }
-  flush(geo: THREE.BufferGeometry, aName: string, bName: string | null, itemB = 1): void {
+  flush(geo: THREE.BufferGeometry, aName: string, bName: string | null, itemA = 1, itemB = 1): void {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    geo.setAttribute(aName, new THREE.Float32BufferAttribute(this.a, 1));
+    geo.setAttribute(aName, new THREE.Float32BufferAttribute(this.a, itemA));
     if (bName) geo.setAttribute(bName, new THREE.Float32BufferAttribute(this.b, itemB));
     geo.setIndex(this.idx);
   }
@@ -292,6 +306,8 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   let pick: PickResult | null = null;
   let warnTiles: Tile[] = [];
   let tsunamiPlan: TsunamiPlan | null = null;
+  let tsunamiLoops: [number, number][][] = [];
+  let tsunamiAnchor: TsunamiReticleAnchor | null = null;
   let mode: BrushMode = { kind: 'raise' };
   let shift = false;
   let time = 0;
@@ -312,8 +328,10 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     return Math.max(opts.groundY(cx, cz), 0.2);
   };
 
-  /** Ribbon along a polyline, flat on the ground. */
-  function addRibbon(pts: [number, number][], width: number, closed: boolean, alpha = 1): void {
+  /** Ribbon along a polyline, draped on terrain or pinned flat at `fixedY` (e.g. seaward Tsunami reticle on water). */
+  function addRibbon(
+    pts: [number, number][], width: number, closed: boolean, alpha = 1, tint = 0, lift = LIFT, fixedY?: number,
+  ): void {
     const n = pts.length;
     const hw = width / 2;
     let prev = -1;
@@ -329,23 +347,25 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       const lz = pz + tx * hw;
       const rx = px + tz * hw;
       const rz = pz - tx * hw;
-      const i0 = rb.vert(lx, gy(lx, lz) + LIFT, lz, -1, alpha);
-      rb.vert(rx, gy(rx, rz) + LIFT, rz, 1, alpha);
+      const ly = fixedY !== undefined ? fixedY + lift : gy(lx, lz) + lift;
+      const ry = fixedY !== undefined ? fixedY + lift : gy(rx, rz) + lift;
+      const i0 = rb.vert(lx, ly, lz, -1, alpha, tint);
+      rb.vert(rx, ry, rz, 1, alpha, tint);
       if (prev >= 0) rb.quad(prev, prev + 1, i0, i0 + 1);
       prev = i0;
     }
     if (closed && n > 1) rb.quad(prev, prev + 1, rb.pos.length / 3 - 2 * n, rb.pos.length / 3 - 2 * n + 1);
   }
   /** Glowing 3D line segment: two crossed quads so it reads from any camera angle. */
-  function addBeam(a: THREE.Vector3, b: THREE.Vector3, width: number, alpha = 1): void {
+  function addBeam(a: THREE.Vector3, b: THREE.Vector3, width: number, alpha = 1, tint = 0): void {
     const d = tmpD.subVectors(b, a).normalize();
     const p1 = tmpP1.crossVectors(d, Math.abs(d.y) > 0.9 ? X_AXIS : Y_AXIS).normalize().multiplyScalar(width / 2);
     const p2 = tmpP2.crossVectors(d, p1).normalize().multiplyScalar(width / 2);
     for (const p of [p1, p2]) {
-      const i0 = rb.vert(a.x - p.x, a.y - p.y, a.z - p.z, -1, alpha);
-      rb.vert(a.x + p.x, a.y + p.y, a.z + p.z, 1, alpha);
-      rb.vert(b.x - p.x, b.y - p.y, b.z - p.z, -1, alpha);
-      rb.vert(b.x + p.x, b.y + p.y, b.z + p.z, 1, alpha);
+      const i0 = rb.vert(a.x - p.x, a.y - p.y, a.z - p.z, -1, alpha, tint);
+      rb.vert(a.x + p.x, a.y + p.y, a.z + p.z, 1, alpha, tint);
+      rb.vert(b.x - p.x, b.y - p.y, b.z - p.z, -1, alpha, tint);
+      rb.vert(b.x + p.x, b.y + p.y, b.z + p.z, 1, alpha, tint);
       rb.quad(i0, i0 + 1, i0 + 2, i0 + 3);
     }
   }
@@ -354,6 +374,20 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     const k = Math.max(1, Math.ceil(len / STEP));
     const out: [number, number][] = [];
     for (let i = 0; i <= k; i++) out.push([x0 + ((x1 - x0) * i) / k, z0 + ((z1 - z0) * i) / k]);
+    return out;
+  };
+  /** Subdivide a polyline (open or closed) so terrain draping follows cliffs and terraces smoothly. */
+  const drapePoly = (pts: [number, number][], closed: boolean, step = STEP): [number, number][] => {
+    const out: [number, number][] = [];
+    const n = pts.length;
+    const segs = closed ? n : n - 1;
+    for (let i = 0; i < segs; i++) {
+      const a = pts[i]!, b = pts[(i + 1) % n]!;
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.max(1, Math.ceil(len / step));
+      for (let s = 0; s < k; s++) out.push([a[0] + ((b[0] - a[0]) * s) / k, a[1] + ((b[1] - a[1]) * s) / k]);
+    }
+    if (!closed && n > 0) out.push(pts[n - 1]!);
     return out;
   };
   const circle = (cx: number, cz: number, r: number): [number, number][] => {
@@ -365,16 +399,18 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
     }
     return out;
   };
-  /** Draped quad grid over [x0,x1]x[z0,z1] with uv 0..1. */
-  function addGlow(x0: number, z0: number, x1: number, z1: number, kind = 0, lift = LIFT * 0.6): void {
+  /** Draped quad grid over [x0,x1]x[z0,z1] with uv 0..1. `kind`: 0 radial halo, 1 square tile, 2 flat wash. */
+  function addGlow(
+    x0: number, z0: number, x1: number, z1: number, kind = 0, lift = LIFT * 0.6, tint = 0, fixedY?: number,
+  ): void {
     const k = Math.max(2, Math.ceil(Math.max(x1 - x0, z1 - z0) / (STEP * 2)));
     const base = gb.pos.length / 3;
     for (let j = 0; j <= k; j++)
       for (let i = 0; i <= k; i++) {
         const x = x0 + ((x1 - x0) * i) / k;
         const z = z0 + ((z1 - z0) * j) / k;
-        gb.pos.push(x, gy(x, z) + lift, z);
-        gb.a.push(kind);
+        gb.pos.push(x, (fixedY !== undefined ? fixedY : gy(x, z)) + lift, z);
+        gb.a.push(kind, tint);
         gb.b.push(i / k, j / k);
       }
     for (let j = 0; j < k; j++)
@@ -418,36 +454,94 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
   }
 
   /**
-   * Tsunami preview (#44): every predicted tile as a square glow, an arrow from the sea through the target along the
-   * wave's direction, a front line sweeping inland across the ~7-tile band, and a small ring at the target. All in the
-   * shared ribbon and glow meshes (no extra draw calls).
+   * Tsunami preview (#44, styled after `docs/art/reference-endgoal-flooded-coast.jpg`):
+   * - On land: a crisp glowing turquoise boundary contour hugging the predicted flood zone (smoothed perimeter loops
+   *   draped over cliffs/terraces) with a soft borderless turquoise wash inside so villages stay clear underneath.
+   * - At sea: concentric golden-to-cyan arcane targeting rings just offshore of the coast with a bright luminous center
+   *   flare and a bold hollow outlined arrow pointing inland along the wave's travel direction.
+   * All rendered inside the shared ribbon and glow meshes (zero extra draw calls).
    */
   function addTsunamiPreview(plan: TsunamiPlan, poor: boolean, pulse: number): void {
+    // 1. Soft seamless interior wash over the predicted flood tiles (no checkerboard tile borders).
     const count = Math.min(plan.tiles.length, MAX_TSUNAMI_TILES);
     for (let i = 0; i < count; i++) {
       const c = plan.tiles[i]!;
-      addGlow(c.x + 0.06, c.z + 0.06, c.x + 0.94, c.z + 0.94, 1, LIFT * 0.8);
+      addGlow(c.x, c.z, c.x + 1, c.z + 1, 2, LIFT * 0.55, 0);
     }
-    const { x, z, dirX, dirZ } = plan;
+
+    // 2. Crisp glowing turquoise perimeter outline hugging the flood boundary (outer halo + sharp core).
+    for (let l = 0; l < tsunamiLoops.length; l++) {
+      const draped = drapePoly(tsunamiLoops[l]!, true, STEP);
+      addRibbon(draped, 0.42, true, 0.34, 0, LIFT * 0.9);
+      addRibbon(draped, 0.14, true, 0.98, 0, LIFT * 1.1);
+    }
+
+    // 3. Seaward concentric golden-cyan targeting reticle + sleek hollow direction arrow, pinned flat on sea level
+    // so rings float cleanly in the coastal surf and clip naturally against cliffs instead of climbing rock faces.
+    const anchor = tsunamiAnchor ?? tsunamiReticleAnchor(plan);
+    const { cx, cz } = anchor;
+    const { dirX, dirZ } = plan;
     const px = -dirZ, pz = dirX;
-    const ax = x - dirX * 2.6, az = z - dirZ * 2.6;
-    const bx = x + dirX * 2.6, bz = z + dirZ * 2.6;
-    addRibbon(line(ax, az, bx, bz), 0.2, false);
-    for (const s of [1, -1]) {
-      const hx = bx - dirX * 0.9 + px * 0.7 * s, hz = bz - dirZ * 0.9 + pz * 0.7 * s;
-      addRibbon(line(bx, bz, hx, hz), 0.2, false);
-    }
-    addRibbon(circle(x, z, radius.tsunami * 0.5), 0.12, true, 0.9);
-    const hw = PACING.tsunamiHalfWidth;
+    const local = (u: number, v: number): [number, number] => [cx + dirX * u + px * v, cz + dirZ * u + pz * v];
+    const beat = 0.5 + 0.5 * Math.sin(time * 3.8);
+    const seaY = 0.24; // just above SEA_Y (0.2)
+    const liftSea = LIFT * 1.4;
+
+    // Outer wide cyan wave ripple ring + gentle expanding cyan ripple.
+    addRibbon(circle(cx, cz, 4.15), 0.16, true, 0.42, 0, liftSea, seaY);
     const f = (time * 0.45) % 1;
-    const fx = x + dirX * (f * PACING.tsunamiReach - 2), fz = z + dirZ * (f * PACING.tsunamiReach - 2);
-    addRibbon(line(fx - px * hw, fz - pz * hw, fx + px * hw, fz + pz * hw), 0.24, false, (1 - f) * 0.9);
-    const color = poor ? POOR : POWER_COLOR.tsunami;
-    ribbonB.uniforms.uColor.value.copy(color);
-    glowB.uniforms.uColor.value.copy(color).multiplyScalar(0.6);
-    glowB.uniforms.uSquare!.value = 1;
-    ribbonB.uniforms.uGain.value = (poor ? 0.7 : 1) * pulse;
-    glowB.uniforms.uGain.value = (poor ? 0.5 : 0.9) * pulse;
+    addRibbon(circle(cx, cz, 1.35 + 3.05 * f), 0.20, true, (1 - f) * 0.48, 0, liftSea, seaY);
+
+    // Main luminous warm-gold compass ring (soft wide gold aura + crisp golden core) + fine inner golden ring.
+    const goldRing = circle(cx, cz, 3.05);
+    addRibbon(goldRing, 0.58, true, 0.28, 1, liftSea, seaY);
+    addRibbon(goldRing, 0.22 + beat * 0.03, true, 0.96, 1, liftSea + 0.01, seaY);
+    addRibbon(circle(cx, cz, 2.55), 0.09, true, 0.34, 1, liftSea, seaY);
+
+    // Inner bright cyan ring + warm-gold inner rim + radiant focal burst under the arrow shaft.
+    addRibbon(circle(cx, cz, 1.32), 0.20, true, 0.90, 0, liftSea, seaY);
+    addRibbon(circle(cx, cz, 1.15), 0.08, true, 0.48, 1, liftSea + 0.01, seaY);
+    addRibbon(circle(cx, cz, 0.46), 0.15, true, 0.96, 1, liftSea + 0.01, seaY);
+    addGlow(cx - 2.2, cz - 2.2, cx + 2.2, cz + 2.2, 0, liftSea * 0.6, 1, seaY);
+    addGlow(cx - 0.9, cz - 0.9, cx + 0.9, cz + 0.9, 0, liftSea * 0.8, 1, seaY);
+
+    // Sleek hollow outlined arrow pointing inland along (dirX, dirZ): outer cyan glow + sharp bright cyan-gold rim.
+    const arrowPoly = drapePoly([
+      local(-3.45, 0),
+      local(-3.90, -0.32),
+      local(0.95, -0.34),
+      local(0.70, -1.08),
+      local(2.95, 0),
+      local(0.70, 1.08),
+      local(0.95, 0.34),
+      local(-3.90, 0.32),
+    ], true, STEP);
+    addRibbon(arrowPoly, 0.36, true, 0.48, 0, liftSea + 0.02, seaY);
+    addRibbon(arrowPoly, 0.13, true, 1.0, 0.35, liftSea + 0.03, seaY);
+
+    // Warm golden inner arrowhead chevron accent.
+    const innerHead = drapePoly([local(1.12, -0.64), local(2.38, 0), local(1.12, 0.64)], false, STEP);
+    addRibbon(innerHead, 0.11, false, 0.88, 1, liftSea + 0.035, seaY);
+
+    // Subtle animated arc ahead of the arrow tip guiding the eye toward the flooded shore.
+    const sf = (time * 0.6) % 1;
+    const su = 2.6 + sf * 1.8;
+    const arcPts: [number, number][] = [];
+    for (let i = -6; i <= 6; i++) {
+      const a = (i / 6) * 0.55;
+      arcPts.push(local(su + (Math.cos(a) - 1) * 2.2, Math.sin(a) * 2.2));
+    }
+    addRibbon(arcPts, 0.18, false, Math.sin(Math.PI * sf) * 0.68, 0.15, liftSea + 0.01, seaY);
+
+    const primary = poor ? POOR : POWER_COLOR.tsunami;
+    const secondary = poor ? POOR_ALT : TSUNAMI_GOLD;
+    ribbonB.uniforms.uColor.value.copy(primary);
+    ribbonB.uniforms.uAltColor!.value.copy(secondary);
+    glowB.uniforms.uColor.value.copy(primary).multiplyScalar(0.5);
+    glowB.uniforms.uAltColor!.value.copy(secondary).multiplyScalar(0.75);
+    glowB.uniforms.uSquare!.value = 0;
+    ribbonB.uniforms.uGain.value = (poor ? 0.68 : 0.90) * pulse;
+    glowB.uniforms.uGain.value = (poor ? 0.45 : 0.78) * pulse;
   }
 
   function effective(): BrushMode {
@@ -575,9 +669,9 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
         s.visible = true;
       });
     }
-    rb.flush(ribbonGeo, 'edge', 'alpha');
-    cb.flush(curtainGeo, 'v', null);
-    gb.flush(glowGeo, 'kind', 'uv', 2);
+    rb.flush(ribbonGeo, 'edge', 'aStyle', 1, 2);
+    cb.flush(curtainGeo, 'v', null, 1, 1);
+    gb.flush(glowGeo, 'aKind', 'uv', 2, 2);
   }
 
   const onKey = (e: KeyboardEvent): void => {
@@ -603,7 +697,11 @@ export function createBrushFeedback(scene: THREE.Scene, opts: BrushFeedbackOptio
       warnTiles = tiles ? tiles.slice(0, MAX_WARN_MARKERS) : [];
     },
     setTsunamiPlan(plan) {
-      tsunamiPlan = plan;
+      if (plan !== tsunamiPlan) {
+        tsunamiPlan = plan;
+        tsunamiLoops = plan ? tsunamiBoundaryLoops(plan.tiles) : [];
+        tsunamiAnchor = plan ? tsunamiReticleAnchor(plan) : null;
+      }
     },
     inverted: () => shift,
     pulse() {

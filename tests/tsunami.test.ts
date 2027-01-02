@@ -7,7 +7,7 @@ import {
   predictTsunami, queueAction, stepAI, stepTsunamis, tickWorld, tsunamiTarget,
 } from '../src/sim';
 import type { House, SimEvent, Terrain, WorldState } from '../src/sim';
-import { createTsunamiPreviewCache, disasterTicks, powerAlert } from '../src/ui/index';
+import { createTsunamiPreviewCache, disasterTicks, powerAlert, tsunamiBoundaryLoops, tsunamiReticleAnchor } from '../src/ui/index';
 
 const mkWorld = (terrain: Terrain): WorldState =>
   ({ tick: 0, terrain, walkers: [], houses: [], mana: [0, 0], actions: [], swamps: [], events: [], stances: ['settle', 'settle'], banners: [null, null], winner: null });
@@ -446,5 +446,48 @@ describe('Tsunami brush preview (#44)', () => {
     cache.evaluate(w, { x: 20, z: 16 });
     expect(cache.runs()).toBe(3);
     expect(cache.evaluate(w, null)).toBeNull();
+  });
+
+  it('tsunamiBoundaryLoops wraps predicted tiles cleanly (outer perimeter, plateau holes, diagonal corners)', () => {
+    // 3x3 ring with a 1x1 hole in the middle -> 2 closed loops (outer + inner hole).
+    const ring: { x: number; z: number }[] = [];
+    for (let z = 5; z <= 7; z++) for (let x = 5; x <= 7; x++) if (!(x === 6 && z === 6)) ring.push({ x, z });
+    const loops = tsunamiBoundaryLoops(ring, 0);
+    expect(loops).toHaveLength(2);
+    const smoothed = tsunamiBoundaryLoops(ring, 2);
+    expect(smoothed).toHaveLength(2);
+    for (const lp of smoothed) expect(lp.length).toBeGreaterThanOrEqual(8);
+
+    // Two diagonally touching tiles produce 2 non-crossing simple loops.
+    const diag = tsunamiBoundaryLoops([{ x: 2, z: 2 }, { x: 3, z: 3 }], 0);
+    expect(diag).toHaveLength(2);
+    expect(tsunamiBoundaryLoops([])).toEqual([]);
+  });
+
+  it('tsunamiReticleAnchor sits offshore of the coastal entry tiles along -dir', () => {
+    const w = mkWorld(coast());
+    const plan = predictTsunami(w, 6.5, 16.5)!;
+    const anchor = tsunamiReticleAnchor(plan);
+    // Shoreline is at x = 4, dir = (+1, 0), so the reticle sits ~3.5 tiles seaward (x ~ 0.5).
+    expect(anchor.cx).toBeCloseTo(0.5, 2);
+    expect(anchor.cz).toBeCloseTo(16.5, 2);
+  });
+});
+
+describe('Tsunami extinguishes fires in its path (#44)', () => {
+  it('puts out house fires (emitting ruinCleared) and forest fires on hit tiles, sparing fires outside', () => {
+    const w = mkWorld(coast());
+    w.fires = [
+      { id: 10, tribe: 0, x: 5.5, z: 16.5, level: 2, stage: 2, ticksLeft: 50, stageTicks: 100 }, // in path (house fire)
+      { id: 11, tribe: 0, x: 6.5, z: 16.5, level: 0, stage: 1, ticksLeft: 50, stageTicks: 100 }, // in path (forest fire)
+      { id: 12, tribe: 1, x: 20.5, z: 16.5, level: 3, stage: 2, ticksLeft: 50, stageTicks: 100 }, // outside reach
+    ];
+    w.mana[0] = POWER_COST.tsunami;
+    expect(castPower(w, 0, 'tsunami', 6.5, 16.5, mulberry32(1))).toBe(true);
+    const evs = runWave(w, mulberry32(2));
+    expect(w.fires.map((f) => f.id)).toEqual([12]);
+    const cleared = evs.filter((e) => e.kind === 'ruinCleared');
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toMatchObject({ kind: 'ruinCleared', id: 10, tribe: 0, level: 2 });
   });
 });
