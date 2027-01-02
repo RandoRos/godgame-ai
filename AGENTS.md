@@ -130,6 +130,7 @@ Repo: https://github.com/RandoRos/godgame-ai (public). Applies to every agent, i
 - Push feature or round branches, then open a pull request. Base it on `main`, or on the branch it builds on (stacked PRs). Say so in the description.
 - Pull request description: what changed and why, how it was verified (commands, browser checks, backends), and what was not verified. Link issues with `Fixes #N` or `Refs #N`.
 - Known bugs, open questions and follow-ups go in the issue tracker, not in this file or in code comments. Search before filing to avoid duplicates. One problem per issue, with `file:line` pointers, repro steps and the expected result.
+- Keep the backlog roadmap in sync: whenever you file a new issue or open a PR that fixes/closes an existing issue, update `ISSUES` and `ROADMAP` in `scripts/roadmap-svg.mjs`, run `node scripts/roadmap-svg.mjs` (regenerates `docs/roadmap-effort-map-{light,dark}.svg` and `docs/roadmap.html`), and update the matching entries in `README.md`.
 - Labels: `bug`, `enhancement`, `design` (needs a user decision), `sim`, `render`, `ui`, `art`, `performance`, `tech-debt`, `dev-tools`, `build`, `documentation`.
 - Don't merge pull requests, close other people's issues, or change repo settings unless the user asks.
 - Authentication: pushes and API calls use a fine-grained token scoped to this repo (Contents, Pull requests, Issues), stored in the macOS Keychain as `godgame-ai-gh`. Read it only at the point of use; never print it, log it, commit it, or put it in a command line or a file.
