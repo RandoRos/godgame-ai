@@ -870,14 +870,17 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   }
 
   let nWreck = 0;
+  // Wet, muddy wreckage: timber and thatch darkened and desaturated by the water, tribe roof tiles only as a muted
+  // minority (about half saturation), so the debris reads as splintered brown-grey wood, not coloured toy blocks.
   const WRECK_COLORS: [number, number, number][] = [
-    [0.36, 0.24, 0.14], // plank
-    [0.22, 0.14, 0.08], // beam
-    [0.62, 0.5, 0.27], // thatch
-    [0.82, 0.78, 0.66], // canvas
-    [0.18, 0.3, 0.62], // blue roof
-    [0.62, 0.17, 0.12], // red roof
-    [0.5, 0.48, 0.44], // stone
+    [0.27, 0.2, 0.14], // plank (wet)
+    [0.17, 0.12, 0.08], // beam (wet)
+    [0.43, 0.37, 0.24], // thatch (soaked)
+    [0.55, 0.53, 0.47], // canvas (muddy)
+    [0.27, 0.32, 0.43], // blue roof (muted)
+    [0.43, 0.24, 0.2], // red roof (muted)
+    [0.38, 0.37, 0.34], // stone (wet)
+    [0.33, 0.27, 0.19], // splintered timber, pale broken ends
   ].map((c) => c.map((v) => v ** 2.2) as [number, number, number]);
   /** Stateless wreckage: every piece is a hash of (house, piece) and the wave's timeline, floated on this frame's sheet. */
   function emitWreck(slot: Slot, now: number): void {
@@ -898,14 +901,18 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       for (let p = 0; p < n && nWreck < MAX_WRECK; p++) {
         const h1 = hash2(hid * 29 + 1, p), h2 = hash2(hid * 29 + 2, p), h3 = hash2(hid * 29 + 3, p), h4 = hash2(hid * 29 + 4, p);
         // Kind: planks and beams, roof pieces (thatch, canvas for tents, tribe tiles from cottages up), stone rubble.
-        let kind = h1 < 0.42 ? 0 : h1 < 0.62 ? 1 : 2;
-        let sx = 0.55 + 0.45 * h2, sy = 0.05, sz = 0.13 + 0.06 * h3, col = kind;
-        if (kind === 1) { sx = 0.6 + 0.35 * h2; sy = 0.11; sz = 0.11; }
+        // About half a cottage's timber scale: planks ~0.3-0.5 tiles, beams a little longer, small roof slabs.
+        let kind = h1 < 0.48 ? 0 : h1 < 0.7 ? 1 : 2;
+        let sx = 0.28 + 0.24 * h2, sy = 0.03, sz = 0.06 + 0.04 * h3, col = h4 < 0.3 ? 7 : kind;
+        if (kind === 1) { sx = 0.34 + 0.2 * h2; sy = 0.06; sz = 0.06; }
         if (kind === 2) {
-          sx = 0.35 + 0.3 * h2; sy = 0.045; sz = 0.3 + 0.2 * h3;
-          col = lvl === 1 ? 3 : lvl >= 3 && h4 < 0.7 ? (slot.recTribe[r] === 1 ? 5 : 4) : 2;
-          if (lvl >= 4 && h4 > 0.85) { kind = 3; col = 6; sx = sy = sz = 0.16 + 0.1 * h2; }
+          sx = 0.18 + 0.16 * h2; sy = 0.025; sz = 0.15 + 0.1 * h3;
+          // Tribe roof tiles on a third of the roof pieces of cottages and up; the rest soaked thatch.
+          col = lvl === 1 ? 3 : lvl >= 3 && h4 < 0.33 ? (slot.recTribe[r] === 1 ? 5 : 4) : 2;
+          if (lvl >= 4 && h4 > 0.85) { kind = 3; col = 6; sx = sy = sz = 0.09 + 0.06 * h2; }
         }
+        // A few beams and planks snagged upright or steeply tilted (stuck in the mud, caught on each other).
+        const upright = kind <= 1 && h3 > 0.82;
         // Carried inland with the flow (up to the strand point), spread sideways, pulled back a little by the drain.
         const carry = Math.min(slot.recRun[r]! * (0.45 + 0.55 * h3), (1.2 + 2.6 * h3) * (1 - Math.exp(-t / 10)));
         const back = (0.2 + 0.9 * h4) * smooth01((now - tDrain) / 14) * Math.min(1, carry + 0.3);
@@ -925,9 +932,11 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const yaw = h4 * 6.283 + spin * tFloat + (kind === 0 ? 0 : 0.3);
         const bob = afloat * 0.22 * Math.sin(now * 0.55 + h1 * 6.283);
         const pitch = bob + (1 - afloat) * (h2 - 0.5) * 0.25 + (t < 6 ? (1 - t / 6) * (h3 - 0.5) * 2.2 : 0);
-        const roll = afloat * 0.18 * Math.sin(now * 0.43 + h2 * 6.283) + (1 - afloat) * (h1 - 0.5) * 0.2;
+        // Roll turns the long axis (x) up out of the water.
+        const rise = upright ? (1 - afloat * 0.6) * (0.7 + 0.55 * h4) : 0;
+        const roll = afloat * 0.18 * Math.sin(now * 0.43 + h2 * 6.283) + (1 - afloat) * (h1 - 0.5) * 0.2 + rise;
         const sc = fadeS * Math.min(1, t * 2 + 0.2);
-        writeWreck(x, y, z, yaw, pitch, roll, sx * sc, sy * sc, sz * sc, WRECK_COLORS[col]!);
+        writeWreck(x, y + Math.sin(rise) * sx * sc * 0.3, z, yaw, pitch, roll, sx * sc, sy * sc, sz * sc, WRECK_COLORS[col]!);
       }
     }
   }
