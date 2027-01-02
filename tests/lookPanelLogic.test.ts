@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_LOOK, godRayColorFromHex, hexToRgb, highlightTintFromHex, isValidHex, normalizeHex,
-  riverWaterPalette, seaWaterPalette, shadowTintFromHex, tintFromHex, type LookSettings,
+  DEFAULT_LOOK, foliageLookPalette, godRayColorFromHex, hexToRgb, highlightTintFromHex, isValidHex, normalizeHex,
+  riverWaterPalette, seaWaterPalette, shadowTintFromHex, terrainLookPalette, tintFromHex, type LookSettings,
   LOOK_RANGES, normalizeLookValue, shadowRadiusFor,
 } from '../src/render/look';
 import {
@@ -405,5 +405,50 @@ describe('env re-bake throttle (#84)', () => {
     markBaked(s, 10.6);
     s.sunAngle = 0;
     expect(shouldRebake(s, 11)).toBe(false);
+  });
+});
+
+describe('terrain & foliage Look palettes (#85)', () => {
+  it('reproduces every shipped terrainLook.ts and foliage baseline constant at DEFAULT_LOOK', () => {
+    const t = terrainLookPalette(DEFAULT_LOOK);
+    expect(maxDiff(t.procBase, [1.1, 1.12, 0.62])).toBeLessThan(1e-5);
+    expect(maxDiff(t.procMeadow, [1.5, 1.22, 0.4])).toBeLessThan(1e-5);
+    expect(maxDiff(t.procMoist, [0.62, 1.18, 0.48])).toBeLessThan(1e-5);
+    expect(maxDiff(t.procDry, [1.25, 1.05, 0.56])).toBeLessThan(1e-5);
+    expect(maxDiff(t.procHigh, [0.85, 0.86, 0.66])).toBeLessThan(1e-5);
+    expect(maxDiff(t.photoBase, [1.0, 1.13, 0.94])).toBeLessThan(1e-5);
+    expect(maxDiff(t.photoMeadow, [1.3, 1.25, 0.72])).toBeLessThan(1e-5);
+    expect(maxDiff(t.photoMoist, [0.78, 1.2, 0.8])).toBeLessThan(1e-5);
+    expect(maxDiff(t.photoDry, [1.18, 1.08, 0.82])).toBeLessThan(1e-5);
+    expect(maxDiff(t.photoHigh, [0.94, 1.0, 0.88])).toBeLessThan(1e-5);
+    expect(maxDiff(t.cliffDark, [0.36, 0.22, 0.12])).toBeLessThan(1e-5);
+    expect(maxDiff(t.cliffShadow, [0.25, 0.16, 0.1])).toBeLessThan(1e-5);
+    expect(maxDiff(t.cliffWarm, [0.56, 0.38, 0.19])).toBeLessThan(1e-5);
+    expect(maxDiff(t.cliffPale, [0.6, 0.49, 0.34])).toBeLessThan(1e-5);
+    expect(maxDiff(t.peakLight, [0.42, 0.37, 0.31])).toBeLessThan(1e-5);
+    expect(maxDiff(t.peakDark, [0.3, 0.25, 0.2])).toBeLessThan(1e-5);
+    expect(maxDiff(t.pebbleLight, [0.64, 0.58, 0.47])).toBeLessThan(1e-5);
+    expect(maxDiff(t.pebbleDark, [0.38, 0.36, 0.32])).toBeLessThan(1e-5);
+    expect(maxDiff(t.siltLight, [0.54, 0.49, 0.37])).toBeLessThan(1e-5);
+    expect(maxDiff(t.siltDark, [0.38, 0.39, 0.29])).toBeLessThan(1e-5);
+
+    const f = foliageLookPalette(DEFAULT_LOOK);
+    expect(f.broadleaf).toEqual([1, 1, 1]);
+    expect(f.bush).toEqual([1, 1, 1]);
+    expect(f.conifer).toEqual([1, 1, 1]);
+    expect(f.trunk).toEqual([1, 1, 1]);
+  });
+
+  it('scales terrain and foliage palettes continuously without discontinuities', () => {
+    const t0 = terrainLookPalette(DEFAULT_LOOK);
+    const t1 = terrainLookPalette({ ...DEFAULT_LOOK, terrainGrassBase: '#9ab079', terrainCliffDark: '#5c3820' });
+    expect(maxDiff(t0.photoBase, t1.photoBase)).toBeLessThan(0.02);
+    expect(maxDiff(t0.cliffDark, t1.cliffDark)).toBeLessThan(0.02);
+    expect(t1.photoBase[2]).toBeGreaterThan(t0.photoBase[2]);
+
+    const fDark = foliageLookPalette({ ...DEFAULT_LOOK, foliageBroadleafTint: '#80a080', foliageTrunkTint: '#806050' });
+    expect(fDark.broadleaf[1]).toBeGreaterThan(fDark.broadleaf[0]);
+    expect(fDark.broadleaf[0]).toBeLessThan(0.3);
+    expect(fDark.trunk[0]).toBeGreaterThan(fDark.trunk[2]);
   });
 });

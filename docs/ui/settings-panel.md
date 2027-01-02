@@ -18,11 +18,11 @@ Open/closed state persists in `localStorage['gg.settingsPanelOpen']` (`'1'` / `'
 - An FPS readout with a sparkline (polled 4× per second while open) and a backend badge (`webgpu` / `webgl2`).
 - A copy button that copies the settings as JSON.
 - An **Audio** group when `opts.audio` is passed (see [Audio](#audio)).
-- **Dev-only Look section (`#83`, `#84`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L99)
+- **Dev-only Look section (`#83`, `#84`):** rendered only when `opts.look` is passed (`main.ts` enables it via [`isLookEnabled`](../../src/ui/lookPanelLogic.ts#L113)
   when `import.meta.env.DEV` is true or `?look` is in the URL). Shows the [`LOOK_SPECS`](../../src/ui/lookPanelLogic.ts#L39) under the
   [`LOOK_GROUPS`](../../src/ui/lookPanelLogic.ts#L11) sub-headings as `<input type="color">` pickers (`kind: 'color'`) or range sliders
-  (`kind: 'range'`, min/max/step from [`LOOK_RANGES`](../../src/render/look.ts#L58)), plus
-  **Copy values** / **Paste values** JSON buttons and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L99), stored
+  (`kind: 'range'`, min/max/step from [`LOOK_RANGES`](../../src/render/look.ts#L74)), plus
+  **Copy values** / **Paste values** JSON buttons and **Reset** to [`DEFAULT_LOOK`](../../src/render/look.ts#L115), stored
   separately in `localStorage['gg.lookSettings']` so presets and player settings stay untouched. Double-click a row to reset it.
   Each slider `input` event commits at once (the controller emits only changed keys and debounces storage by 200 ms).
   Stored or pasted numbers are clamped to their range; wrong-typed values are dropped, and looks stored before #84 load

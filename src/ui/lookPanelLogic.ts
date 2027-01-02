@@ -8,7 +8,7 @@ import {
 export const LOOK_STORAGE_KEY = 'gg.lookSettings';
 
 /** Sub-headings of the Look section, in display order. */
-export const LOOK_GROUPS = ['Grade', 'Water', 'Sun', 'Ambient', 'Sky', 'Fog'] as const;
+export const LOOK_GROUPS = ['Grade', 'Water', 'Sun', 'Ambient', 'Sky', 'Fog', 'Terrain', 'Foliage'] as const;
 export type LookGroup = (typeof LOOK_GROUPS)[number];
 
 export interface ColorSpec {
@@ -87,6 +87,20 @@ export const LOOK_SPECS: readonly LookSpec[] = [
   { key: 'skyZenithDay', group: 'Sky', label: 'Zenith, day', kind: 'color', hint: 'Zenith colour at day (water reflections and clouds).' },
   { key: 'skyZenithDusk', group: 'Sky', label: 'Zenith, dusk', kind: 'color', hint: 'Zenith colour at a low sun.' },
   { key: 'fogTint', group: 'Fog', label: 'Fog tint', kind: 'color', hint: 'Brightness-neutral hue tint on the fog, which follows the horizon colour. White = no tint.' },
+  { key: 'terrainGrassBase', group: 'Terrain', label: 'Grass base', kind: 'color', hint: 'Base grass tint on flat meadow terrain (terrainLook.ts).' },
+  { key: 'terrainGrassMeadow', group: 'Terrain', label: 'Grass meadow', kind: 'color', hint: 'Warm sunlit meadow patch tint (terrainLook.ts).' },
+  { key: 'terrainGrassMoist', group: 'Terrain', label: 'Grass moist', kind: 'color', hint: 'Lush emerald grass tint in moist river valleys (terrainLook.ts).' },
+  { key: 'terrainGrassDry', group: 'Terrain', label: 'Grass dry', kind: 'color', hint: 'Warm sun-dried grass tint on arid slopes and highlands (terrainLook.ts).' },
+  { key: 'terrainGrassHigh', group: 'Terrain', label: 'Grass high ground', kind: 'color', hint: 'High-altitude grass tint above elevation 6 (terrainLook.ts).' },
+  { key: 'terrainCliffDark', group: 'Terrain', label: 'Cliff strata, dark', kind: 'color', hint: 'Dark earth & shadow cliff strata bands (terrainLook.ts).' },
+  { key: 'terrainCliffWarm', group: 'Terrain', label: 'Cliff strata, warm', kind: 'color', hint: 'Warm ochre & pale sandstone cliff strata bands (terrainLook.ts).' },
+  { key: 'terrainRockPeak', group: 'Terrain', label: 'Rock peak', kind: 'color', hint: 'High-elevation rocky peak colour (terrainLook.ts).' },
+  { key: 'terrainPebble', group: 'Terrain', label: 'Riverbed pebbles', kind: 'color', hint: 'Underwater river & lake pebble tint (terrainLook.ts).' },
+  { key: 'terrainSilt', group: 'Terrain', label: 'Riverbed silt', kind: 'color', hint: 'Underwater river & lake silt tint (terrainLook.ts).' },
+  { key: 'foliageBroadleafTint', group: 'Foliage', label: 'Broadleaf canopy', kind: 'color', hint: 'Live tint multiplier for oak & birch leaves and leaf-tuft cards (foliage.ts). White = baseline.' },
+  { key: 'foliageBushTint', group: 'Foliage', label: 'Bush canopy', kind: 'color', hint: 'Live tint multiplier for bush foliage (foliage.ts). White = baseline.' },
+  { key: 'foliageConiferTint', group: 'Foliage', label: 'Conifer canopy', kind: 'color', hint: 'Live tint multiplier for pine & spruce needles (foliage.ts). White = baseline.' },
+  { key: 'foliageTrunkTint', group: 'Foliage', label: 'Tree trunks', kind: 'color', hint: 'Live tint multiplier for tree trunks & branches (foliage.ts). White = baseline.' },
 ];
 
 const LOOK_KEYS: readonly LookKey[] = LOOK_SPECS.map((s) => s.key);

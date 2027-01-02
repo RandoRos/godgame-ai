@@ -25,7 +25,7 @@ pnpm build        # Production build
 
 ## Open Backlog: Effort / Token Cost vs. Impact
 
-A priority map of the **43 open GitHub issues** (41 actionable issues + 2 umbrella epics, [#78](https://github.com/RandoRos/godgame-ai/issues/78) and [#75](https://github.com/RandoRos/godgame-ai/issues/75)). Token estimates account for the [`AGENTS.md`](AGENTS.md) model tiers (all Epic #78 art/shader tasks run on Top tier at max effort with multi-pass WebGPU screenshots and Top-tier review, roughly 2.5–3.5× a Mid-tier code PR).
+A priority map of the **41 open GitHub issues** (39 actionable issues + 2 umbrella epics, [#78](https://github.com/RandoRos/godgame-ai/issues/78) and [#75](https://github.com/RandoRos/godgame-ai/issues/75)). Token estimates account for the [`AGENTS.md`](AGENTS.md) model tiers (all Epic #78 art/shader tasks run on Top tier at max effort with multi-pass WebGPU screenshots and Top-tier review, roughly 2.5–3.5× a Mid-tier code PR).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/roadmap-effort-map-dark.svg">
@@ -38,11 +38,9 @@ A priority map of the **43 open GitHub issues** (41 actionable issues + 2 umbrel
 
 ### Recommended execution order
 
-#### Phase 0 — Immediate unblockers & cheap wins *(~95k–190k tokens)*
+#### Phase 0 — Immediate unblockers & cheap wins *(~5k–15k tokens)*
 | Issue | Summary | Tier | Est. Tokens | Why first |
 |---|---|---|---|---|
-| [#143](https://github.com/RandoRos/godgame-ai/issues/143) | Design: roof colours (natural vs. tribe-tinted) | Fast | 15–35k | Textures exist; locks village look before `#102`. |
-| [#85](https://github.com/RandoRos/godgame-ai/issues/85) | Terrain & foliage tint sliders in Look panel | Mid | 75–140k | Speeds up `#102`/`#89`/`#90` tuning without reload loops. |
 | [#142](https://github.com/RandoRos/godgame-ai/issues/142) | Add CI workflow (blocked on PAT `workflow` scope) | User | 5–15k | Commit `db74b25` is already ready in local `ci` worktree. |
 
 #### Phase 1 — High-ROI visual & gameplay foundation *(~860k–1.55M tokens)*

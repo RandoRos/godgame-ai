@@ -31,10 +31,10 @@ export const TIER_SCALE = [1.35, 1.5, 1.65, 1.55, 1.8];
 function thatchRoof(k: Kit, x: number, y: number, z: number, span: number, len: number, rise: number, ry = 0, fill: string = C.plaster, fillMat: MatId = MAT.PLASTER): void {
   gableRoof(k, x, y - 0.012, z, span, len, rise, { color: C.thatch, mat: MAT.THATCH, overhang: 0.075, thick: 0.052, ry, trim: false, fill, fillMat });
   k.log(0.022, len + 0.15, x, y + rise + 0.028, z, ry, '#a8803c', { mat: MAT.THATCH });
-  // Binding bands on the ridge roll.
+  // Tribe-painted binding bands on the thatch ridge roll (#143).
   for (const t of [-0.32, 0, 0.32]) {
     const c = Math.cos(ry), s = Math.sin(ry);
-    k.log(0.024, 0.014, x + c * t * len, y + rise + 0.028, z - s * t * len, ry, '#6e5228', { mat: MAT.WOOD });
+    k.log(0.026, 0.022, x + c * t * len, y + rise + 0.028, z - s * t * len, ry, '#d4d0c8', { mat: MAT.WOOD, tribe: true });
   }
 }
 
@@ -101,13 +101,18 @@ function tent(_tribe: Tribe): THREE.BufferGeometry {
     // Ridge runs along Z (rotated PI/2 around Y), so left/right roof slopes offset along X.
     k.add(geo, C.canvas, [-0.04 + side * half / 2, h / 2 - 0.004, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH });
   }
-  // Tribe-coloured stripe along the hem of both canvas sides.
+  // Tribe-coloured stripe along the hem and ridge of both canvas sides (#143: clear tribe cue at default zoom).
   for (const side of [1, -1]) {
-    const geo = new THREE.BoxGeometry(len + 0.004, 0.01, 0.03);
+    const geo = new THREE.BoxGeometry(len + 0.004, 0.011, 0.055);
     geo.rotateX(pitch);
     if (side < 0) geo.rotateY(Math.PI);
-    const t = 0.88;
+    const t = 0.84;
     k.add(geo, C.white, [-0.04 + side * (half * t + 0.004), h * (1 - t) + 0.003, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH, tribe: true });
+    const topBand = new THREE.BoxGeometry(len + 0.004, 0.011, 0.04);
+    topBand.rotateX(pitch);
+    if (side < 0) topBand.rotateY(Math.PI);
+    const tt = 0.14;
+    k.add(topBand, C.white, [-0.04 + side * (half * tt + 0.003), h * (1 - tt) + 0.003, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH, tribe: true });
   }
   // Back wall and a dark open entrance at the front.
   k.prism(w - 0.01, h - 0.01, 0.006, -0.04, 0, -0.06 - len / 2 + 0.006, 0, C.canvasDark, { mat: MAT.CLOTH });
@@ -150,7 +155,7 @@ function tent(_tribe: Tribe): THREE.BufferGeometry {
   k.log(0.02, 0.13, fx + 0.02, 0.02, fz + 0.1, 0.3, '#7a5434');
   k.log(0.02, 0.12, fx + 0.1, 0.02, fz - 0.03, Math.PI / 2 + 0.2, '#6e4a2e');
   // Pennant and supplies.
-  flag(k, 0.2, 0, -0.18, 0.42, 0.11, 0.07);
+  flag(k, 0.2, 0, -0.18, 0.48, 0.14, 0.085);
   crate(k, -0.25, 0, 0.16, 0.06, 0.4);
   k.add(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 8).rotateZ(Math.PI / 2), '#8a6a48', [-0.26, 0.022, 0.25], [0, 0.3, 0], { mat: MAT.CLOTH });
   return k.build(TIER_SCALE[0]);
@@ -173,7 +178,7 @@ function hut(tribe: Tribe): THREE.BufferGeometry {
   doorAt(k, -0.06, D / 2 + 0.002, 0, 0.085, 0.15, foot);
   windowAt(k, 0.09, foot + 0.1, D / 2 + 0.003, 0, 0.045, 0.04);
   windowAt(k, W / 2 + 0.003, foot + 0.1, 0.03, Math.PI / 2, 0.04, 0.04);
-  flag(k, -W / 2 - 0.08, 0, 0.12, 0.38, 0.08, 0.05);
+  flag(k, -W / 2 - 0.08, 0, 0.12, 0.52, 0.135, 0.085);
   woodpile(k, W / 2 + 0.07, 0, -0.03, Math.PI / 2, 4, 3);
   choppingBlock(k, 0.16, 0.24);
   barrel(k, -0.2, 0, -0.2, 0.03, 0.07);
@@ -206,7 +211,7 @@ function cottage(tribe: Tribe): THREE.BufferGeometry {
     k.box(W, wallH, D, 0, plinth, cz, C.stoneWarm, { mat: MAT.STONE }, 0, 0.006);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) quoins(k, sx * (W / 2 - 0.012), cz + sz * (D / 2 - 0.012), plinth, wallH, 0, '#cbbfa6');
     k.box(W + 0.02, 0.02, D + 0.02, 0, plinth + wallH - 0.01, cz, C.timber, { mat: MAT.WOOD }, 0, 0.004);
-    gableRoof(k, 0, plinth + wallH, cz, D, W, 0.24, { color: C.roofRed, mat: MAT.TILE, overhang: 0.055, thick: 0.03, trimColor: '#7a3a26', fill: C.stoneWarm, fillMat: MAT.STONE });
+    gableRoof(k, 0, plinth + wallH, cz, D, W, 0.24, { color: C.roofShingle, mat: MAT.SHINGLE, overhang: 0.055, thick: 0.03, fill: C.stoneWarm, fillMat: MAT.STONE });
   }
   const fz = cz + D / 2;
   // Chimney through the roof at the right gable.
@@ -228,7 +233,9 @@ function cottage(tribe: Tribe): THREE.BufferGeometry {
   barrel(k, W / 2 + 0.05, 0, fz - 0.04, 0.03, 0.07);
   woodpile(k, 0.0, 0, cz - D / 2 - 0.05, 0, 6, 3);
   kitchenGarden(k, -0.02, 0.27, 0.3, 0.1);
-  flag(k, -W / 2 - 0.05, 0, fz + 0.06, 0.55, 0.1, 0.065);
+  // Clear tribe identity on cottage: tall yard flagpole plus a front wall heraldic banner (#143).
+  flag(k, -W / 2 - 0.05, 0, fz + 0.06, 0.68, 0.155, 0.095);
+  banner(k, 0.02, plinth + wallH - 0.015, fz + 0.012, 0, 0.058, 0.135);
   return k.build(TIER_SCALE[2]);
 }
 
@@ -242,7 +249,7 @@ function barn(k: Kit, x: number, z: number, w: number, d: number, h: number, tri
   k.box(0.012, h * 0.45, d, x + w / 2 - 0.006, 0.02, z, '#86643f', { mat: MAT.PLANK });
   k.box(w + 0.02, 0.018, 0.018, x, 0.02 + h - 0.009, z + d / 2, C.timber, { mat: MAT.WOOD });
   if (tribe === 0) thatchRoof(k, x, 0.02 + h, z, w, d, 0.15, Math.PI / 2, '#7a5a3a', MAT.PLANK);
-  else gableRoof(k, x, 0.02 + h, z, w, d, 0.15, { color: C.roofRed, mat: MAT.TILE, overhang: 0.04, thick: 0.025, ry: Math.PI / 2, trimColor: '#7a3a26', fill: '#7a5a3a', fillMat: MAT.PLANK });
+  else gableRoof(k, x, 0.02 + h, z, w, d, 0.15, { color: C.roofShingle, mat: MAT.SHINGLE, overhang: 0.04, thick: 0.025, ry: Math.PI / 2, fill: '#7a5a3a', fillMat: MAT.PLANK });
   k.box(w * 0.7, 0.09, d * 0.6, x - 0.02, 0.02, z - 0.03, C.hay, { mat: MAT.THATCH }, 0.1, 0.035);
   k.box(0.07, 0.05, 0.05, x + 0.03, 0.02, z + d / 2 - 0.05, '#cfa850', { mat: MAT.THATCH }, 0.4, 0.015);
 }
@@ -256,8 +263,7 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
   const ox = 0.12; // main house shifted right to make room for the barn
   const W = 0.62, D = 0.4, cz = -0.08;
   const g = 0.24, up = 0.22, jet = 0.025;
-  const roofC = tribe ? C.roofRed : C.roofBlue;
-  const trimC = tribe ? '#7a3a26' : '#2e3e58';
+  const roofC = tribe ? C.roofSlateWarm : C.roofSlate;
   k.box(W + 0.04, 0.04, D + 0.04, ox, 0, cz, C.stoneDark, { mat: MAT.STONE }, 0, 0.01);
   k.box(W, g, D, ox, 0.04, cz, C.stoneWarm, { mat: MAT.STONE }, 0, 0.008);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) quoins(k, ox + sx * (W / 2 - 0.012), cz + sz * (D / 2 - 0.012), 0.04, g, 0, '#cbbfa6');
@@ -269,7 +275,7 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
   timberFrame(k, ox, cz, Math.PI, Dj / 2, Wj, y1, up, 6, true);
   timberFrame(k, ox, cz, Math.PI / 2, Wj / 2, Dj, y1, up, 4, true);
   timberFrame(k, ox, cz, -Math.PI / 2, Wj / 2, Dj, y1, up, 4, true);
-  gableRoof(k, ox, y1 + up, cz, Dj, Wj, 0.28, { color: roofC, mat: MAT.TILE, overhang: 0.06, thick: 0.03, trimColor: trimC, fill: C.plasterWarm });
+  gableRoof(k, ox, y1 + up, cz, Dj, Wj, 0.28, { color: roofC, mat: MAT.TILE, overhang: 0.06, thick: 0.03, fill: C.plasterWarm });
   // Cross wing on the right, ridge along Z, projecting to the front.
   const wx = ox + 0.2, wW = 0.26, wD = 0.34, wz = cz + D / 2 + wD / 2 - 0.08;
   k.box(wW, g, wD, wx, 0.04, wz, C.stoneWarm, { mat: MAT.STONE }, 0, 0.008);
@@ -278,7 +284,7 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
   k.box(wW + 0.04, 0.025, wD + 0.02, wx, 0.04 + g, wz + 0.01, C.timber, { mat: MAT.WOOD }, 0, 0.005);
   k.box(wW + 0.03, up, wD + 0.01, wx, y1, wz + 0.005, C.plasterWarm, { mat: MAT.PLASTER }, 0, 0.006);
   timberFrame(k, wx, wz + 0.005, 0, (wD + 0.01) / 2, wW + 0.03, y1, up, 3, true);
-  gableRoof(k, wx, y1 + up, wz + 0.005, wW + 0.03, wD + 0.01, 0.24, { color: roofC, mat: MAT.TILE, overhang: 0.05, thick: 0.03, ry: Math.PI / 2, trimColor: trimC, fill: C.plasterWarm });
+  gableRoof(k, wx, y1 + up, wz + 0.005, wW + 0.03, wD + 0.01, 0.24, { color: roofC, mat: MAT.TILE, overhang: 0.05, thick: 0.03, ry: Math.PI / 2, fill: C.plasterWarm });
   // Chimneys.
   for (const [x, z, h] of [[ox - W / 2 + 0.08, cz - 0.08, 0.74], [ox + 0.02, cz - 0.1, 0.8]] as const) {
     k.box(0.075, h, 0.075, x, 0.04, z, C.stone, { mat: MAT.STONE, soot: true }, 0, 0.008);
@@ -301,8 +307,10 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
     windowAt(k, ox + x, 0.15, cz - D / 2 - 0.002, Math.PI, 0.06, 0.08, true);
   }
   windowAt(k, ox + W / 2 + 0.002, 0.15, cz - 0.08, Math.PI / 2, 0.06, 0.08, true);
-  // Tribe banners hanging from the jetty beam.
-  banner(k, ox - 0.22, 0.04 + g + 0.01, fz + 0.014, 0, 0.06, 0.15);
+  // Tribe banners hanging from the jetty beam and front cross-wing gable, plus a roof-ridge flagpole (#143).
+  banner(k, ox - 0.22, 0.04 + g + 0.01, fz + 0.014, 0, 0.072, 0.175);
+  banner(k, wx, y1 + up - 0.01, wz + wD / 2 + 0.016, 0, 0.076, 0.185);
+  flag(k, ox + 0.14, y1 + up + 0.28, cz, 0.26, 0.17, 0.105);
   banner(k, ox - 0.02, 0.04 + g + 0.01, fz + 0.014, 0, 0.06, 0.15);
   // Side barn/stable on the left.
   barn(k, -0.43, -0.05, 0.24, 0.36, 0.2, tribe);
@@ -455,8 +463,10 @@ export function makeHouseLodGeometries(tribe: Tribe = 0): THREE.BufferGeometry[]
   const red = tribe === 1;
   const wall = red ? C.stone : C.plaster;
   const wallMat = red ? MAT.STONE : MAT.PLASTER;
-  const roof = red ? C.roofRed : C.roofBlue;
-  const roofMat = red ? MAT.TILE : MAT.SHINGLE;
+  const cottageRoof = red ? C.roofShingle : C.thatch;
+  const cottageRoofMat = red ? MAT.SHINGLE : MAT.THATCH;
+  const manorRoof = red ? C.roofSlateWarm : C.roofSlate;
+  const manorRoofMat = MAT.TILE;
 
   // Tier 1: tent
   const t1 = new Kit();
@@ -467,35 +477,42 @@ export function makeHouseLodGeometries(tribe: Tribe = 0): THREE.BufferGeometry[]
   // Tier 2: hut
   const t2 = new Kit();
   t2.box(0.4, 0.24, 0.36, 0, 0, 0, wall, { mat: wallMat });
-  gableRoof(t2, 0, 0.23, 0, 0.4, 0.38, 0.22, { color: red ? roof : C.thatch, mat: red ? roofMat : MAT.THATCH, overhang: 0.05, thick: 0.03, trim: false, fill: wall, fillMat: wallMat });
+  gableRoof(t2, 0, 0.23, 0, 0.4, 0.38, 0.22, { color: cottageRoof, mat: cottageRoofMat, overhang: 0.05, thick: 0.03, trim: false, fill: wall, fillMat: wallMat });
   const g2 = t2.build(TIER_SCALE[1]);
 
   // Tier 3: cottage
   const t3 = new Kit();
   t3.box(0.56, 0.34, 0.44, 0, 0, 0, wall, { mat: wallMat });
-  gableRoof(t3, 0, 0.33, 0, 0.44, 0.58, 0.28, { color: roof, mat: roofMat, overhang: 0.05, thick: 0.03, trim: false, fill: wall, fillMat: wallMat });
+  gableRoof(t3, 0, 0.33, 0, 0.44, 0.58, 0.28, { color: cottageRoof, mat: cottageRoofMat, overhang: 0.05, thick: 0.03, trim: false, fill: wall, fillMat: wallMat });
   t3.box(0.08, 0.2, 0.08, 0.16, 0.45, -0.06, C.stoneDark, { mat: MAT.STONE });
+  t3.boxAt(0.68, 0.05, 0.07, [0, 0.635, 0], [0, 0, 0], C.white, { mat: MAT.PLAIN, tribe: true });
+  t3.box(0.12, 0.075, 0.02, -0.28, 0.45, 0.2, C.white, { mat: MAT.CLOTH, tribe: true });
   const g3 = t3.build(TIER_SCALE[2]);
 
   // Tier 4: manor (main hall + cross wing + tower)
   const t4 = new Kit();
   t4.box(0.92, 0.5, 0.5, 0, 0, -0.08, wall, { mat: wallMat });
-  gableRoof(t4, 0, 0.49, -0.08, 0.5, 0.94, 0.34, { color: roof, mat: roofMat, overhang: 0.05, thick: 0.035, trim: false, fill: wall, fillMat: wallMat });
+  gableRoof(t4, 0, 0.49, -0.08, 0.5, 0.94, 0.34, { color: manorRoof, mat: manorRoofMat, overhang: 0.05, thick: 0.035, trim: false, fill: wall, fillMat: wallMat });
+  t4.boxAt(1.04, 0.055, 0.08, [0, 0.86, -0.08], [0, 0, 0], C.white, { mat: MAT.PLAIN, tribe: true });
   t4.box(0.42, 0.44, 0.42, -0.26, 0, 0.24, wall, { mat: wallMat });
-  gableRoof(t4, -0.26, 0.43, 0.24, 0.42, 0.44, 0.26, { color: roof, mat: roofMat, overhang: 0.04, thick: 0.03, ry: Math.PI / 2, trim: false, fill: wall, fillMat: wallMat });
+  gableRoof(t4, -0.26, 0.43, 0.24, 0.42, 0.44, 0.26, { color: manorRoof, mat: manorRoofMat, overhang: 0.04, thick: 0.03, ry: Math.PI / 2, trim: false, fill: wall, fillMat: wallMat });
+  t4.boxAt(0.08, 0.05, 0.52, [-0.26, 0.72, 0.24], [0, 0, 0], C.white, { mat: MAT.PLAIN, tribe: true });
   t4.box(0.24, 0.78, 0.24, 0.38, 0, 0.14, C.stone, { mat: MAT.STONE });
-  t4.cone(0.19, 0.28, 4, 0.38, 0.78, 0.14, roof, { mat: roofMat });
+  t4.cone(0.19, 0.28, 4, 0.38, 0.78, 0.14, manorRoof, { mat: manorRoofMat });
+  t4.box(0.14, 0.2, 0.02, -0.1, 0.32, 0.19, C.white, { mat: MAT.CLOTH, tribe: true });
   const g4 = t4.build(TIER_SCALE[3]);
 
   // Tier 5: castle (curtain wall + keep + 4 corner towers)
   const t5 = new Kit();
   t5.box(1.24, 0.34, 1.24, 0, 0, 0, C.stone, { mat: MAT.STONE });
   t5.box(0.58, 0.92, 0.54, 0, 0.06, -0.08, C.stoneWarm, { mat: MAT.STONE });
-  gableRoof(t5, 0, 0.96, -0.08, 0.54, 0.6, 0.32, { color: roof, mat: roofMat, overhang: 0.04, thick: 0.035, trim: false, fill: C.stoneWarm, fillMat: MAT.STONE });
+  gableRoof(t5, 0, 0.96, -0.08, 0.54, 0.6, 0.32, { color: manorRoof, mat: manorRoofMat, overhang: 0.04, thick: 0.035, trim: false, fill: C.stoneWarm, fillMat: MAT.STONE });
   for (const [tx, tz] of [[-0.58, -0.58], [0.58, -0.58], [-0.58, 0.58], [0.58, 0.58]] as const) {
     t5.cyl(0.14, 0.15, 0.62, 6, tx, 0, tz, C.stone, { mat: MAT.STONE });
-    t5.cone(0.18, 0.26, 6, tx, 0.62, tz, roof, { mat: roofMat });
+    t5.cone(0.18, 0.26, 6, tx, 0.62, tz, manorRoof, { mat: manorRoofMat });
   }
+  t5.box(0.22, 0.14, 0.02, 0.18, 1.18, -0.08, C.white, { mat: MAT.CLOTH, tribe: true });
+  t5.box(0.16, 0.26, 0.02, 0, 0.42, 0.21, C.white, { mat: MAT.CLOTH, tribe: true });
   const g5 = t5.build(TIER_SCALE[4]);
 
   return [g1, g2, g3, g4, g5];

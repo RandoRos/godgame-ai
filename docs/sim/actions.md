@@ -22,7 +22,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L94), which keeps 
 | [`applyQueuedActions`](../../src/sim/actions.ts#L213) | `(world, rng) => void` | Drains the queue FIFO. Actions queued while draining wait for the next tick. Applies orders atomically (below). Called first in `tickWorld`. |
 | [`applyAction`](../../src/sim/actions.ts#L204) | `(world, action, rng) => boolean` | Applies one action immediately. Used by tests; game code queues instead. |
 | [`projectQueuedHeights`](../../src/sim/actions.ts#L257) | `(world, out?) => Float32Array` | Heights after the queued `raise`/`lower` apply, without changing `world` ([below](#projecting-the-queue)). |
-| [`createQueuedHeights`](../../src/sim/actions.ts#L371) | `() => QueuedHeights` | Cached projector for the UI: `heights(world)`, `cornerHeights(world, x, z)`, `mana(world, tribe)`, `canEdit(world, tribe, x, z, op)`, `powerCooldownLeft(world, tribe, power)`, `canAffordPower(world, tribe, power)`. |
+| [`createQueuedHeights`](../../src/sim/actions.ts#L372) | `() => QueuedHeights` | Cached projector for the UI: `heights(world)`, `cornerHeights(world, x, z)`, `mana(world, tribe)`, `canEdit(world, tribe, x, z, op)`, `powerCooldownLeft(world, tribe, power)`, `canAffordPower(world, tribe, power)`. |
 | [`canEditTile`](../../src/sim/actions.ts#L92) | `(world, tribe, x, z, op?) => TileEditCheck` | Bounds, territory (including corners moved by propagation) and mana check shared with the UI ([sculpt cost](sculpt-cost-and-territory.md)). |
 | [`isEnemyTerritory`](../../src/sim/actions.ts#L32) | `(world, tribe, tx, tz) => boolean` | Tiles near enemy houses that can't be edited. |
 | [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L59) | `(world, tribe, x, z, op) => boolean` | The edit would move a vertex whose surrounding tiles are all enemy territory ([propagation](sculpt-cost-and-territory.md#propagation-and-territory)). |
@@ -51,7 +51,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L94), which keeps 
 
 The UI queues edits faster than ticks apply them (drag-to-level, [#117](https://github.com/RandoRos/godgame-ai/issues/117), and
 held brush / power casts while paused, [#135](https://github.com/RandoRos/godgame-ai/issues/135)).
-`projectQueuedHeights(world, out?)` and [`createQueuedHeights`](../../src/sim/actions.ts#L371)`()` replay the queued
+`projectQueuedHeights(world, out?)` and [`createQueuedHeights`](../../src/sim/actions.ts#L372)`()` replay the queued
 `raise`/`lower` edits and valid `power` casts FIFO on a scratch terrain ([`terrainOverHeights`](../../src/sim/terrain.ts#L212)),
 with the real `raiseTile`/`lowerTile`, so step-rule propagation and `MIN_HEIGHT..MAX_HEIGHT` match. Before each edit it runs
 `canEditTile` against the scratch state (bounds, territory including propagated corners, and a running mana count per tribe
@@ -65,7 +65,7 @@ tiles for Swamp — while recording projected `powerReadyAt` cooldowns). Edits t
   `canAffordPower()` read `world` directly.
 - **Not mirrored:** random terrain displacement from queued Earthquakes (only their mana/cooldown and a conservative sculpt
   charge inside `EARTHQUAKE_RADIUS + 1`), and anything `tickWorld` does after the queue (people, fires, AI).
-- [`createQueuedHeights`](../../src/sim/actions.ts#L371)`()` keeps one scratch buffer and caches the projection until the
+- [`createQueuedHeights`](../../src/sim/actions.ts#L372)`()` keeps one scratch buffer and caches the projection until the
   terrain, the actions array or its length, `world.tick`, either mana value, or `world.powerReadyAt` changes. Writing
   `terrain.heights` directly between ticks (not allowed) would not be detected.
 

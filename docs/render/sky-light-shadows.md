@@ -17,7 +17,7 @@ and a sun-disc-free copy baked into a PMREM cube map for `scene.environment`.
 | Look `skyZenithDay` / `skyZenithDusk` | `#1d5ca8` / `#203864` | Zenith colour. |
 | Look `fogTint` | `#ffffff` | Brightness-neutral hue tint (`tintFromHex`) on the fog colour, which otherwise equals `horizon`. |
 
-The "Look" rows are dev Look settings ([`DEFAULT_LOOK`](../../src/render/look.ts#L99)), tuned live in the settings panel's
+The "Look" rows are dev Look settings ([`DEFAULT_LOOK`](../../src/render/look.ts#L115)), tuned live in the settings panel's
 Look section ([settings-panel.md](../ui/settings-panel.md)). `worldView.applyLook` passes them to `SkyEnvironment.setLook`.
 
 ### Re-bake throttle
@@ -46,7 +46,7 @@ sun). A bake now costs under 2 ms CPU and no visible hitch: sky slider drags mea
 | Sun | `DirectionalLight`, Look `sunIntensity` = 3.5, faded to 0 as the sun sets. Colour from Look `sunColorLow` `#ff9a52` (horizon) via `sunColorMid` `#ffd3a0` to `sunColorHigh` `#fff1d6` (high). |
 | Shadow bias | `bias −0.0002`, `normalBias 0.03`. |
 | Cascades | `CSMShadowNode` with 3 cascades, `mode 'practical'`, `lightMargin 60`, `fade = true`, `maxFar = max(160, size × 2.8)`. |
-| Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L85): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius [`shadowRadiusFor`](../../src/render/look.ts#L93)`(size, shadowSoftness)` = Look `shadowSoftness` (2.0) × 1 / 0.75 / 0.5 = 2.0 / 1.5 / 1.0. |
+| Cascade resolution | [`cascadeSizeFor`](../../src/render/envLight.ts#L85): setting 4096 → 2048 px per cascade, 2048 → 1024, 1024 → 512. Filter radius [`shadowRadiusFor`](../../src/render/look.ts#L109)`(size, shadowSoftness)` = Look `shadowSoftness` (2.0) × 1 / 0.75 / 0.5 = 2.0 / 1.5 / 1.0. |
 
 All of these are dev Look settings (#84). `SunRig.setLook` writes them into mutable colours and numbers that `update()` reads
 every frame; the PCF radius is a `reference()` uniform in r188, so no change rebuilds a shader or re-renders a shadow map.

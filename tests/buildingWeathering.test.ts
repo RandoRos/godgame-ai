@@ -122,7 +122,7 @@ describe('building textures', () => {
       warn: (m) => warnings.push(m),
     });
     expect(ms).toBeGreaterThanOrEqual(0);
-    expect(tex.loaded).toEqual({ stone: true, thatch: true, plaster: true, timber: false });
+    expect(tex.loaded).toEqual({ stone: true, thatch: true, plaster: true, timber: false, shingle: true, slate: true });
     expect(warnings.length).toBe(1);
     expect(warnings[0]).toContain('timber');
     tex.dispose();

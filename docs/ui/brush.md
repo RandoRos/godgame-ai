@@ -30,7 +30,7 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
   can disturb shared corners of tiles already passed; re-entering a tile corrects it.
   - **Queued edits.** Emitted actions wait in `world.actions` until the next `tickWorld` (100 ms at 1×, longer when slowed,
     never while paused). `cornerHeights` must therefore return the heights *after* the queue: `main.ts` and `previewMain.ts` pass
-    [`createQueuedHeights`](../../src/sim/actions.ts#L371)`().cornerHeights(world, x, z)` ([actions](../sim/actions.md#projecting-the-queue)).
+    [`createQueuedHeights`](../../src/sim/actions.ts#L372)`().cornerHeights(world, x, z)` ([actions](../sim/actions.md#projecting-the-queue)).
     Without that, a fast drag or a paused hold would queue steps against stale heights and overshoot the target. The controller
     keeps no prediction of its own.
   - **`levelOp()`** on the handle returned by `attachInput` (and on the controller) reports, once the target is captured, the op

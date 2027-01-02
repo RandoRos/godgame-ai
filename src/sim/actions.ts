@@ -316,8 +316,9 @@ function replayQueuedState(
       if (!canCast(view, a.tribe, a.power, a.x, a.z)) continue;
       if (a.power === 'tsunami' && predictTsunami(view, a.x, a.z) === null) continue;
       if (a.power === 'swamp') {
-        // Match powers.ts swamp(): refuse (0 mana) when no flat, house-free, swamp-free tile lies within SWAMP_RADIUS,
-        // and reserve up to SWAMP_TILES candidate tiles so repeated queued Swamps stop once the patch fills (#135 review).
+        // Match powers.ts swamp(): refuse (0 mana) when no flat, house-free, swamp-free tile lies within SWAMP_RADIUS.
+        // Reserve candidates only when cands.length <= SWAMP_TILES (the sim must take all of them); with more candidates
+        // swamp() picks randomly, so reserving none ensures projected mana never exceeds real drained mana (#135 review).
         const occ = ensureOccupiedSwamp();
         const r = SWAMP_RADIUS;
         const cands: number[] = [];
@@ -331,7 +332,7 @@ function replayQueuedState(
           }
         }
         if (cands.length === 0) continue;
-        for (let k = 0; k < SWAMP_TILES && k < cands.length; k++) occ.add(cands[k]!);
+        if (cands.length <= SWAMP_TILES) for (const ti of cands) occ.add(ti);
       } else if (a.power === 'earthquake') {
         (quakes ??= []).push([a.x, a.z]);
       }

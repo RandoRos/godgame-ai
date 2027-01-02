@@ -24,11 +24,6 @@ const CATEGORIES = {
 // impact = 1..10 combined player & visual end-goal value.
 const ISSUES = [
   // Decisions & Blockers
-  { n: 143, short: 'Roofs',       title: 'Design: roof colours, natural materials or tribe-tinted', cat: 'decision', tier: 'Fast', size: 'XS', minK: 15,  maxK: 35,   impact: 8.5, highlight: true,
-    labels: ['art','render','design'],
-    costWhy: 'Textures already prepared in docs/art/textures/. Once you pick Natural vs Hybrid vs Tribe-tinted, flipping albedo/tint is tiny.',
-    deps: 'Unblocks #102 palette balance and locks village look.',
-    rec: 'Decide first (takes 1 minute). Natural roofs + clear tribe banners/trim match end-goal concepts best.' },
   { n: 142, short: 'CI scope',    title: 'Add CI workflow (blocked: token needs workflow scope)', cat: 'decision', tier: 'Fast', size: 'XS', minK: 5,   maxK: 15,   impact: 5.5,
     labels: ['dev-tools','build'],
     costWhy: 'Commit db74b25 is already written locally; blocked only by GitHub PAT missing workflow scope.',
@@ -51,11 +46,6 @@ const ISSUES = [
     rec: 'Bundle into #66 so Hard/Normal rivals reach castles reliably while Easy stays chill.' },
 
   // Bugs & UX
-  { n: 85,  short: 'Look tints',  title: 'Make terrain and foliage tints tunable in the Look panel', cat: 'ux', tier: 'Mid', size: 'S', minK: 75,  maxK: 140,  impact: 8.2, highlight: true,
-    labels: ['enhancement','render','ui','dev-tools'],
-    costWhy: 'Exposes existing uniforms in Look panel UI + 1 WebGPU check. Mid tier.',
-    deps: 'Force-multiplier for #102, #89, #90 (avoids code-edit-reload loops!).',
-    rec: 'Do right before #102/#89 — pays back its token cost in faster art passes.' },
   { n: 96,  short: 'Camera UX',   title: 'Camera: keyboard rotation, trackpad gestures and tilt', cat: 'ux', tier: 'Mid', size: 'S', minK: 85,  maxK: 160,  impact: 7.8, highlight: true,
     labels: ['enhancement','ui'],
     costWhy: 'Self-contained in src/ui/camera.ts + unit tests + quick browser gesture check.',
@@ -244,10 +234,10 @@ const ISSUES = [
 const ROADMAP = [
   {
     phase: 'Phase 0 — Immediate Unblockers & Cheap Wins (Do First)',
-    est: '~95k – 190k tokens total',
+    est: '~5k – 15k tokens total',
     badge: 'Start Here',
-    desc: 'Zero-waste setup: lock roof design and add live Look-panel tint sliders so every graphics PR after this takes fewer passes.',
-    items: [143, 85, 142],
+    desc: 'Remaining Phase 0 item: manual CI workflow push (#142, commit db74b25 is ready in the local ci worktree).',
+    items: [142],
   },
   {
     phase: 'Phase 1 — High-ROI Visual & Gameplay Foundation',

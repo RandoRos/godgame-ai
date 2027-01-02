@@ -287,7 +287,7 @@ describe('paused mana & power projection (#135)', () => {
     expect(coast.tsunamis).toHaveLength(1);
   });
 
-  it('swamp projection skips invalid targets and stops charging once candidate tiles fill up (#135 review)', () => {
+  it('swamp projection skips invalid targets, reserves exact small patches, and stays conservative when stacked (#135 review)', () => {
     const q = createQueuedHeights();
 
     // Sloped terrain with zero flat tiles: Swamp is refused by both projection and sim (25 mana kept).
@@ -299,19 +299,37 @@ describe('paused mana & power projection (#135)', () => {
     expect(sloped.mana[0]).toBe(POWER_COST.swamp);
     expect(sloped.swamps).toHaveLength(0);
 
-    // 6 Swamps queued on one flat spot (13 candidate tiles in SWAMP_RADIUS=2 -> 4 apply, 2 refused).
-    const flat = gridWorld(12, () => 2);
-    flat.mana[0] = POWER_COST.swamp * 6;
-    for (let i = 0; i < 6; i++) queueAction(flat, { kind: 'power', tribe: 0, power: 'swamp', x: 6.5, z: 6.5 });
-    const proj = q.mana(flat, 0);
-    applyQueuedActions(flat, mulberry32(22));
-    expect(proj).toBe(flat.mana[0]);
-    expect(flat.mana[0]).toBe(POWER_COST.swamp * 2);
+    // Small flat patch (<= SWAMP_TILES candidates): first Swamp takes all flat tiles, second is refused by both.
+    const small = gridWorld(8, (x, z) => (x >= 3 && x <= 4 && z >= 3 && z <= 4 ? 2 : 0));
+    small.mana[0] = POWER_COST.swamp * 2;
+    queueAction(small, { kind: 'power', tribe: 0, power: 'swamp', x: 3.5, z: 3.5 });
+    queueAction(small, { kind: 'power', tribe: 0, power: 'swamp', x: 3.5, z: 3.5 });
+    expect(q.mana(small, 0)).toBe(POWER_COST.swamp);
+    applyQueuedActions(small, mulberry32(22));
+    expect(small.mana[0]).toBe(POWER_COST.swamp);
+
+    // Stacked overlapping Swamps on a flat 12x12 map across 30 seeds: projected mana never exceeds drained mana,
+    // so a subsequent queued edit can never look affordable and then be dropped by the sim.
+    for (let seed = 1; seed <= 30; seed++) {
+      const flat = gridWorld(12, () => 2);
+      flat.mana[0] = POWER_COST.swamp * 12;
+      const pick = mulberry32(seed * 31 + 7);
+      for (let i = 0; i < 12; i++) {
+        queueAction(flat, {
+          kind: 'power', tribe: 0, power: 'swamp',
+          x: 4 + Math.floor(pick() * 4) + 0.5,
+          z: 4 + Math.floor(pick() * 4) + 0.5,
+        });
+      }
+      const proj = q.mana(flat, 0);
+      applyQueuedActions(flat, mulberry32(seed));
+      expect(proj, `stacked swamps seed ${seed}`).toBeLessThanOrEqual(flat.mana[0]);
+    }
   });
 
   it('earthquake followed by MAX_HEIGHT raises charges conservatively so zero edits drop (#135 review)', () => {
     const q = createQueuedHeights();
-    for (const seed of [1, 2, 3, 4, 5]) {
+    for (let seed = 1; seed <= 20; seed++) {
       const world = gridWorld(14, () => MAX_HEIGHT);
       world.mana[0] = POWER_COST.earthquake + SCULPT_COST * 5;
       queueAction(world, { kind: 'power', tribe: 0, power: 'earthquake', x: 7.5, z: 7.5 });
@@ -320,9 +338,22 @@ describe('paused mana & power projection (#135)', () => {
       }
       // At most 5 raises queued (covering the 5 mana left after earthquake); never exceeds remaining mana.
       expect(world.actions.filter((a) => a.kind === 'raise').length).toBe(5);
-      expect(q.mana(world, 0)).toBe(0);
+      const projMana = q.mana(world, 0);
+      expect(projMana).toBe(0);
+
+      // Compare against an identical world with abundant mana: equal tileEdited counts prove zero raises dropped for mana.
+      const rich = gridWorld(14, () => MAX_HEIGHT);
+      rich.mana[0] = POWER_COST.earthquake + SCULPT_COST * 100;
+      for (const a of world.actions) queueAction(rich, { ...a });
+
+      drainEvents(world);
+      drainEvents(rich);
       applyQueuedActions(world, mulberry32(seed));
-      expect(world.mana[0]).toBeGreaterThanOrEqual(0);
+      applyQueuedActions(rich, mulberry32(seed));
+      const editsActual = drainEvents(world).filter((e) => e.kind === 'tileEdited').length;
+      const editsRich = drainEvents(rich).filter((e) => e.kind === 'tileEdited').length;
+      expect(editsActual, `seed ${seed} dropped raises`).toBe(editsRich);
+      expect(projMana, `seed ${seed} projected mana`).toBeLessThanOrEqual(world.mana[0]);
     }
   });
 

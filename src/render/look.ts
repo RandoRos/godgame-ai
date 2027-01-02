@@ -40,6 +40,22 @@ export interface LookSettings {
   skyZenithDusk: string;
   /** Brightness-neutral hue tint on the fog colour, which otherwise follows the sky horizon; hex. */
   fogTint: string;
+  /** Terrain grass/meadow/cliff/rock/riverbed tints (#85, `terrainLook.ts`), hex `#rrggbb`. */
+  terrainGrassBase: string;
+  terrainGrassMeadow: string;
+  terrainGrassMoist: string;
+  terrainGrassDry: string;
+  terrainGrassHigh: string;
+  terrainCliffDark: string;
+  terrainCliffWarm: string;
+  terrainRockPeak: string;
+  terrainPebble: string;
+  terrainSilt: string;
+  /** Foliage live multiplier tints (#85, `foliage.ts` / `vegetation.ts`), hex `#rrggbb` (`#ffffff` = baseline). */
+  foliageBroadleafTint: string;
+  foliageBushTint: string;
+  foliageConiferTint: string;
+  foliageTrunkTint: string;
 }
 
 export type LookKey = keyof LookSettings;
@@ -118,6 +134,21 @@ export const DEFAULT_LOOK: LookSettings = {
   skyZenithDay: '#1d5ca8',
   skyZenithDusk: '#203864',
   fogTint: '#ffffff',
+  // Terrain & foliage tints (#85): anchored to shipped `terrainLook.ts` and `vegetation.ts` baselines.
+  terrainGrassBase: '#9ab078',
+  terrainGrassMeadow: '#c8ba64',
+  terrainGrassMoist: '#6cb868',
+  terrainGrassDry: '#bfa56c',
+  terrainGrassHigh: '#949c7c',
+  terrainCliffDark: '#5c381f',
+  terrainCliffWarm: '#8f6130',
+  terrainRockPeak: '#6b5e4f',
+  terrainPebble: '#a39478',
+  terrainSilt: '#8a7d5e',
+  foliageBroadleafTint: '#ffffff',
+  foliageBushTint: '#ffffff',
+  foliageConiferTint: '#ffffff',
+  foliageTrunkTint: '#ffffff',
 };
 
 export interface SeaWaterPalette {
@@ -289,4 +320,99 @@ export function riverWaterPalette(hex: string): RiverWaterPalette {
     deep[i] = lin * lerp(RIVER_DEEP_K[i], 0.3, offTeal);
   }
   return { shallow, mid, deep };
+}
+
+export type TerrainLookKey =
+  | 'terrainGrassBase' | 'terrainGrassMeadow' | 'terrainGrassMoist' | 'terrainGrassDry' | 'terrainGrassHigh'
+  | 'terrainCliffDark' | 'terrainCliffWarm' | 'terrainRockPeak' | 'terrainPebble' | 'terrainSilt';
+
+export type FoliageLookKey =
+  | 'foliageBroadleafTint' | 'foliageBushTint' | 'foliageConiferTint' | 'foliageTrunkTint';
+
+type Vec3Tuple = [number, number, number];
+
+export interface TerrainLookPalette {
+  procBase: Vec3Tuple;
+  procMeadow: Vec3Tuple;
+  procMoist: Vec3Tuple;
+  procDry: Vec3Tuple;
+  procHigh: Vec3Tuple;
+  photoBase: Vec3Tuple;
+  photoMeadow: Vec3Tuple;
+  photoMoist: Vec3Tuple;
+  photoDry: Vec3Tuple;
+  photoHigh: Vec3Tuple;
+  cliffDark: Vec3Tuple;
+  cliffShadow: Vec3Tuple;
+  cliffWarm: Vec3Tuple;
+  cliffPale: Vec3Tuple;
+  peakLight: Vec3Tuple;
+  peakDark: Vec3Tuple;
+  pebbleLight: Vec3Tuple;
+  pebbleDark: Vec3Tuple;
+  siltLight: Vec3Tuple;
+  siltDark: Vec3Tuple;
+}
+
+export interface FoliageLookPalette {
+  broadleaf: Vec3Tuple;
+  bush: Vec3Tuple;
+  conifer: Vec3Tuple;
+  trunk: Vec3Tuple;
+}
+
+/** Ratio-anchored RGB scale: reproduces `anchor` exactly at `refHex`, scales continuously with any hex pick. */
+function anchoredRgb(hex: string, refHex: string, anchor: readonly [number, number, number]): Vec3Tuple {
+  const c = hexToRgb(hex);
+  const r = hexToRgb(refHex);
+  return [
+    (c[0] / Math.max(1e-4, r[0])) * anchor[0],
+    (c[1] / Math.max(1e-4, r[1])) * anchor[1],
+    (c[2] / Math.max(1e-4, r[2])) * anchor[2],
+  ];
+}
+
+/**
+ * Continuously derive all terrain shader colour uniforms from Look hex picks (#85).
+ * Reproduces every shipped literal in `terrainLook.ts` exactly at `DEFAULT_LOOK`.
+ */
+export function terrainLookPalette(look: Pick<LookSettings, TerrainLookKey>): TerrainLookPalette {
+  return {
+    procBase:    anchoredRgb(look.terrainGrassBase,   '#9ab078', [1.1, 1.12, 0.62]),
+    procMeadow:  anchoredRgb(look.terrainGrassMeadow, '#c8ba64', [1.5, 1.22, 0.4]),
+    procMoist:   anchoredRgb(look.terrainGrassMoist,  '#6cb868', [0.62, 1.18, 0.48]),
+    procDry:     anchoredRgb(look.terrainGrassDry,    '#bfa56c', [1.25, 1.05, 0.56]),
+    procHigh:    anchoredRgb(look.terrainGrassHigh,   '#949c7c', [0.85, 0.86, 0.66]),
+    photoBase:   anchoredRgb(look.terrainGrassBase,   '#9ab078', [1.0, 1.13, 0.94]),
+    photoMeadow: anchoredRgb(look.terrainGrassMeadow, '#c8ba64', [1.3, 1.25, 0.72]),
+    photoMoist:  anchoredRgb(look.terrainGrassMoist,  '#6cb868', [0.78, 1.2, 0.8]),
+    photoDry:    anchoredRgb(look.terrainGrassDry,    '#bfa56c', [1.18, 1.08, 0.82]),
+    photoHigh:   anchoredRgb(look.terrainGrassHigh,   '#949c7c', [0.94, 1.0, 0.88]),
+    cliffDark:   anchoredRgb(look.terrainCliffDark,   '#5c381f', [0.36, 0.22, 0.12]),
+    cliffShadow: anchoredRgb(look.terrainCliffDark,   '#5c381f', [0.25, 0.16, 0.1]),
+    cliffWarm:   anchoredRgb(look.terrainCliffWarm,   '#8f6130', [0.56, 0.38, 0.19]),
+    cliffPale:   anchoredRgb(look.terrainCliffWarm,   '#8f6130', [0.6, 0.49, 0.34]),
+    peakLight:   anchoredRgb(look.terrainRockPeak,    '#6b5e4f', [0.42, 0.37, 0.31]),
+    peakDark:    anchoredRgb(look.terrainRockPeak,    '#6b5e4f', [0.3, 0.25, 0.2]),
+    pebbleLight: anchoredRgb(look.terrainPebble,      '#a39478', [0.64, 0.58, 0.47]),
+    pebbleDark:  anchoredRgb(look.terrainPebble,      '#a39478', [0.38, 0.36, 0.32]),
+    siltLight:   anchoredRgb(look.terrainSilt,        '#8a7d5e', [0.54, 0.49, 0.37]),
+    siltDark:    anchoredRgb(look.terrainSilt,        '#8a7d5e', [0.38, 0.39, 0.29]),
+  };
+}
+
+/**
+ * Convert foliage Look hex picks into linear RGB multipliers (`#ffffff` -> `[1, 1, 1]`, bit-identical baseline, #85).
+ */
+export function foliageLookPalette(look: Pick<LookSettings, FoliageLookKey>): FoliageLookPalette {
+  const toLin = (hex: string): Vec3Tuple => {
+    const [r, g, b] = hexToRgb(hex);
+    return linVec(r, g, b);
+  };
+  return {
+    broadleaf: toLin(look.foliageBroadleafTint),
+    bush:      toLin(look.foliageBushTint),
+    conifer:   toLin(look.foliageConiferTint),
+    trunk:     toLin(look.foliageTrunkTint),
+  };
 }
