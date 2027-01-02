@@ -17,6 +17,7 @@ pnpm build        # Production build
 ```
 
 - **Developer docs**: [docs/README.md](docs/README.md) (plus interactive live reference at `/docs.html` during `pnpm dev`)
+- **Interactive backlog map**: [docs/roadmap.html](docs/roadmap.html) (self-contained — open directly in any browser or at `/docs/roadmap.html` during `pnpm dev`)
 - **Project rules & workflow**: [AGENTS.md](AGENTS.md)
 - **Art targets & references**: [docs/art/README.md](docs/art/README.md)
 
@@ -32,7 +33,8 @@ A priority map of the **44 open GitHub issues** (42 actionable issues + 2 umbrel
   <img alt="Open backlog effort and token cost versus impact map" src="docs/roadmap-effort-map-light.svg">
 </picture>
 
-> Regenerate both light and dark SVGs after closing or re-estimating issues: `node scripts/roadmap-svg.mjs`
+> **Interactive version:** open [docs/roadmap.html](docs/roadmap.html) locally in a browser (or `/docs/roadmap.html` on `pnpm dev`) for clickable issue inspection, category/tier filters, sortable token-cost bars, and the phased roadmap.
+> Regenerate both SVGs and `docs/roadmap.html` from one source after updating issues: `node scripts/roadmap-svg.mjs`
 
 ### Recommended execution order
 
