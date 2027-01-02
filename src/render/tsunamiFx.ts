@@ -247,7 +247,13 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Shallow land water breaks into puddles as it drains (noise threshold on the depth).
     const pn = foamNode.sample(P.xz.mul(0.31).add(0.11)).g;
     const landVis = smoothstep(pn.mul(0.06).add(0.004), pn.mul(0.06).add(0.03), h);
-    const waterVis = mix(landVis, smoothstep(0.05, 0.45, h), sea).mul(edgeN);
+    // The running front's foot: notch the wall's base where it meets the ground (depth cut-in noise along the
+    // crest, ~3 and ~1 tile scales) so the white curtain does not stand on a ruler-straight seam.
+    const acF = dot(P.xz, across);
+    const footR = foamNode.sample(vec2(acF.mul(0.19).add(0.13), 0.63)).g.mul(0.65).add(foamNode.sample(vec2(acF.mul(0.83).add(0.4), 0.21)).g.mul(0.35));
+    const footCut = smoothstep(0.3, 0.72, footR).mul(1.1).mul(smoothstep(0.05, 0.3, crest));
+    const footVis = smoothstep(footCut, footCut.add(0.15), h);
+    const waterVis = mix(landVis, smoothstep(0.05, 0.45, h), sea).mul(edgeN).mul(footVis);
     // Sun through the thin upper face: a bright green-cyan band below the lip, strongest against the light.
     const glow = smoothstep(0.38, 0.8, face).mul(crest).mul(float(1.0).sub(lipSh.mul(0.85)));
     const opac = mix(
@@ -324,22 +330,30 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const dryFront = smoothstep(0.0, 0.3, wn.mul(0.9).add(eW.mul(0.45)).sub(float(1.0).sub(wet).mul(1.15)));
     // A translucent film (~0.4), varied at two scales, so the grass shows through as muddy grass, not a khaki decal.
     const wn2 = foamNode.sample(P.xz.mul(0.37).add(0.21)).g;
-    const wetA = wet.mul(float(0.4).add(wn.sub(0.5).mul(0.25)).add(wn2.sub(0.5).mul(0.2))).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
+    // ~0.3 on average, from ~0.12 to ~0.5 with two scales of noise, so the drained area reads at the game camera as
+    // streaky mud over the grass rather than a uniform tint.
+    const mudN = smoothstep(0.2, 0.8, wn.mul(0.6).add(wn2.mul(0.4)));
+    const wetA = wet.mul(mix(float(0.2), float(0.62), mudN)).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
     const sheen = wet.mul(wet);
     // Silt film (~#6b5a3a): a lighter warm brown than the soil, so it reads as mud laid over the grass, not as shade.
-    const siltW = lin(vec3(0.42, 0.35, 0.23));
+    // Lighter and greyer where the film is thick (fresh silt), so it separates from the grass by value and hue.
+    const siltW = mix(lin(vec3(0.4, 0.34, 0.24)), lin(vec3(0.52, 0.46, 0.36)), mudN);
     const wetCol = siltW.mul(lit).mul(0.85).add(reflSky.mul(F.add(0.05)).mul(sheen).mul(0.7)).add(spec.mul(sheen).mul(0.8));
     // Puddles: low ground stays wet longest; a mirror of the sky over a dark silt bed, shrinking as the ground dries.
     // More, smaller pools: a finer noise (~1.5 tiles) breaks the low ground into separate puddles.
     const pn2 = foamNode.sample(P.xz.mul(0.71).add(0.43)).g;
     const pudM = low.add(wn.sub(0.5).mul(0.2)).add(pn2.sub(0.5).mul(0.55));
-    const pud = smoothstep(0.5, 0.6, pudM).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
+    // Soft edges: the pool fades in over a wide band of the mask (no cut-out paint outline).
+    const pud = smoothstep(0.4, 0.7, pudM).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
     const pudRing = smoothstep(0.42, 0.5, pudM).mul(float(1.0).sub(smoothstep(0.5, 0.56, pudM))).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
     const Fp = float(0.03).add(pow(float(1.0).sub(clamp(V.y, 0.0, 1.0)), 5.0).mul(0.97));
     // The sky in a puddle: the real Fresnel over a dark silt bed, the reflected sky varying from the pale horizon to the
     // zenith blue with the ripple noise, so the pools are not one flat paint colour.
-    const pudSky = mix(uHorizon, uZenith, wn2.mul(0.6).add(0.15));
-    const pudCol = mix(lin(vec3(0.24, 0.2, 0.14)).mul(lit).mul(0.42), pudSky, Fp.mul(0.75).add(0.24)).add(spec.mul(0.7));
+    // Dark silt bed (visible through the thin water, darker toward the pool's middle) and the sky in it only by the
+    // Fresnel, with a small floor and ripple noise, so a pool reads as wet and dark with a sheen, not as blue paint.
+    const pudSky = mix(uHorizon, uZenith, wn2.mul(0.6).add(0.15)).mul(0.8);
+    const pudBed = lin(vec3(0.2, 0.17, 0.12)).mul(lit).mul(mix(float(0.55), float(0.32), smoothstep(0.55, 0.8, pudM)));
+    const pudCol = mix(pudBed, pudSky, clamp(Fp.mul(0.9).add(0.08).add(wn2.sub(0.5).mul(0.08)), 0.0, 1.0)).add(spec.mul(0.7));
     // Tideline: a broken line of foam scum and flotsam along the outer rim of the wet ground, wide enough to read at
     // the game camera (~0.5 tiles), drying out with the film.
     const tide = smoothstep(0.0, 0.06, eW).mul(float(1.0).sub(smoothstep(0.14, 0.34, eW)));
@@ -813,7 +827,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           if (age < 0 || age > life) continue;
           const h1 = hash2(id * 13 + 11, j), h2 = hash2(id * 13 + 12, j), h3 = hash2(id * 13 + 13, j);
           const t = w.tiles[Math.min(nCoast - 1, Math.floor(h1 * nCoast))]!;
-          const sU = (h2 - 0.5) + 0.6 * (h3 - 0.5);
+          const sU = hash2(id * 13 + 14, j) - 0.5; // base jitter along dir, independent of the along-coast scatter
           const x = t.x + 0.5 + (h2 - 0.5) * 1.1 + fr.dx * sU, z = t.z + 0.5 + (h3 - 0.5) * 1.1 + fr.dz * sU;
           const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
           const a = age / life;
