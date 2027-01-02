@@ -91,6 +91,8 @@ const QS = new URLSearchParams(typeof location === 'undefined' ? '' : location.s
 /** scale=endgoal: the end-goal stress preset (implies perf=1). */
 const ENDGOAL = QS.get('scale') === 'endgoal';
 const PERF = QS.get('perf') === '1' || ENDGOAL;
+/** view=tsunami&terrace=1: a terraced south coast for the Tsunami (cascades over two steps). */
+const TERRACE_FIX = QS.get('view') === 'tsunami' && QS.get('terrace') === '1' && !ENDGOAL;
 /** The end-goal preset's world: the river fixture (rivers, falls, lake, delta) with villages and a forest. */
 const ENDGOAL_FIXTURE: RiverFixture | null = ENDGOAL ? createRiverFixture() : null;
 export const PREVIEW_HOUSES: PreviewHouse[] = buildHouses(PERF, ENDGOAL_FIXTURE);
@@ -116,6 +118,13 @@ class FakeTerrain implements Terrain {
       }
     }
     for (let i = 0; i < h.length; i++) this.propagate(i);
+    // view=tsunami&terrace=1 (#44): terrace the south coast (x 13..31) so the default wave there climbs two steps,
+    // pours down into a level-1 trough and climbs again: rows z 60..51 get levels 0 1 1 2 2 1 1 2 2 3.
+    if (TERRACE_FIX) {
+      const rows: Record<number, number> = { 60: 0, 59: 1, 58: 1, 57: 2, 56: 2, 55: 1, 54: 1, 53: 2, 52: 2, 51: 3 };
+      for (let z = 51; z <= 60; z++) for (let x = 13; x <= 31; x++) h[z * N + x] = rows[z]!;
+      for (let z = 51; z <= 60; z++) for (let x = 13; x <= 31; x++) this.propagate(z * N + x);
+    }
     // Flat village plateaus (level 2) with a raised castle terrace (level 3).
     const flatten = (x0: number, z0: number, x1: number, z1: number, lvl: number): void => {
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) h[z * N + x] = lvl;
@@ -177,7 +186,8 @@ class FakeTerrain implements Terrain {
  * view=tsunami (#44): a Tsunami from the sim's predictor (`predictTsunami`) aimed at tx,tz (default the blue village's
  * west coast) frozen tt ticks after the cast (fractions allowed; default 12; 30 = landfall), or tt=loop to play it;
  * houses and walkers on tiles the wave has reached are gone, as in the sim. With scale=endgoal (perf), tx,tz default
- * to the red village's south coast.
+ * to the east coast below the red village (51.5,43.5: ~60 lowland tiles flooded). terrace=1 terraces the south coast
+ * (levels 0 1 1 2 2 1 1 2 2 3 inland) and aims there (22.5,60.5), so the flood crosses steps and cascades.
  */
 export interface PreviewOptions {
   /** Called every frame after `view.update` (previewMain.ts wires the fire audio here). */
@@ -211,7 +221,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     world.walkers.push({ id: 100 + i, tribe: a.tribe, x: a.x + 0.5, z: a.z + 0.5, strength: 1 + (i % 5) });
   }
   // A 3x3 swamp patch (south-west on the island, on free lowland east of the red village in the end-goal preset).
-  const [swx, swz] = ENDGOAL ? [48, 49] : [27, 54];
+  const [swx, swz] = ENDGOAL ? [48, 49] : TERRACE_FIX ? [40, 57] : [27, 54];
   if (!riverView) for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) if (dx + dz < 4) world.swamps.push({ x: swx + dx, z: swz + dz, tribe: 1 });
   // scale=endgoal: ENDGOAL_FIRES houses spread over both villages burn at stages 1, 2, 3 (halfway through each).
   if (ENDGOAL && qs.get('view') !== 'fire') {
@@ -254,7 +264,7 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   const tsuWalkers: Walker[] = world.walkers.slice();
   const ttQ = qs.get('tt') ?? '12';
   if (tsuView) {
-    const [dx, dz] = ENDGOAL ? [43.5, 63.5] : [4.5, 16.5];
+    const [dx, dz] = ENDGOAL ? [51.5, 43.5] : TERRACE_FIX ? [22.5, 60.5] : [4.5, 16.5];
     let tx = Number(qs.get('tx') ?? dx), tz = Number(qs.get('tz') ?? dz);
     let plan = predictTsunami(world, tx, tz);
     // No coast in reach of the target: take the nearest target (rings of 1..16 tiles, fixed order) that has one.
@@ -452,6 +462,13 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
     if (PERF) {
       probe = createPerfProbe(view.renderer, view.scene, view.camera);
       Object.assign(window as object, { __perf: probe });
+    }
+    // view=tsunami with a frozen tt: show the layer the cast first (tick 0, every house standing), as the game does,
+    // so it records the houses on the wave's tiles and draws their wreckage at tt.
+    if (tsuWave && ttQ !== 'loop') {
+      applyTsunami(0);
+      view.update(world, undefined, 0);
+      tsuAlpha = applyTsunami(Number(ttQ) || 0);
     }
     loop();
   });
