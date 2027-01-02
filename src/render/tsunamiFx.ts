@@ -199,8 +199,14 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Land: clear turquoise over the ground, deeper teal where it runs deep, silt-laden at the front.
     const silt = lin(vec3(0.42, 0.40, 0.28)).mul(0.75);
     const faceDeep = lin(vec3(0.04, 0.2, 0.24)), faceMid = lin(vec3(0.07, 0.38, 0.4));
-    const seaBody = mix(mix(uDeep.mul(0.8), faceDeep, smoothstep(0.02, 0.2, h)), faceMid, smoothstep(0.15, 0.6, face))
-      .mul(float(1.0).sub(lipSh.mul(0.55)));
+    // From the game camera only the top third of the face shows, so it carries the colour: a near-navy foot, a teal
+    // middle and a bright, see-through green-cyan upper third under the lip.
+    const faceNavy = lin(vec3(0.02, 0.08, 0.16)), faceTop = lin(vec3(0.12, 0.56, 0.52));
+    const footW = smoothstep(0.0, 0.08, face).mul(float(1.0).sub(smoothstep(0.18, 0.42, face)));
+    const seaBody = mix(
+      mix(mix(mix(uDeep.mul(0.8), faceDeep, smoothstep(0.02, 0.2, h)), faceMid, smoothstep(0.15, 0.6, face)), faceNavy, footW.mul(0.85)),
+      faceTop, smoothstep(0.6, 0.92, face).mul(crest),
+    ).mul(float(1.0).sub(lipSh.mul(0.55)));
     const landDeep = smoothstep(0.08, 0.7, h);
     const landBody = mix(mix(uShallow.mul(1.05), silt, crest.mul(0.9).add(0.08)), mix(uDeep, faceMid, 0.35), landDeep.mul(0.75));
     const body = mix(landBody, seaBody, sea);
@@ -219,7 +225,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const glow = smoothstep(0.38, 0.8, face).mul(crest).mul(float(1.0).sub(lipSh.mul(0.85)));
     const opac = mix(
       mix(float(0.22), float(0.72), landDeep).add(fall.mul(0.3)),
-      mix(float(0.9), float(0.97), smoothstep(0.1, 1.2, h)).sub(glow.mul(0.12)),
+      mix(float(0.9), float(0.97), smoothstep(0.1, 1.2, h)).sub(glow.mul(0.2)),
       sea,
     );
     const back = pow(max(dot(V.negate(), Ld), 0.0), 2.0);
@@ -243,7 +249,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const patLand = str.mul(0.55).add(lace2.mul(0.2)).add(bub.mul(0.12)).add(strN.sub(0.5).mul(0.7));
     const pat = clamp(mix(patLand, patSea, sea), 0.0, 1.0);
     const rim = float(1.0).sub(smoothstep(0.3, 0.75, edge.add(brkE.sub(0.5).mul(0.9)))).mul(land).mul(0.85);
-    const cov = clamp(max(max(mix(min(foamA.mul(1.8), float(0.86)), foamA, sea), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(uFoamAmt), 0.0, 1.0);
+    // Lip foam broken along the crest into a few separate breaking sections (~6-10 tiles), with gaps and peaks.
+    const sect = foamNode.sample(vec2(dot(P.xz, across).mul(0.07).add(0.17), 0.41)).g;
+    const sectK = mix(float(1.0), smoothstep(0.25, 0.7, sect).mul(1.25).add(0.15), sea.mul(crest));
+    const cov = clamp(max(max(mix(min(foamA.mul(1.8), float(0.86)), foamA.mul(sectK), sea), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(uFoamAmt), 0.0, 1.0);
     const foam = max(smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.14), pat), smoothstep(0.93, 1.0, cov)).mul(smoothstep(0.0, 0.08, cov))
       .mul(max(waterVis, wet.mul(0.9)));
     // Streaks of white water sliding down the wave face under the lip, and down cascades.
