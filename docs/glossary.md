@@ -15,7 +15,7 @@
 | **House / tier** | A settlement with a level: 1 tent, 2 hut, 3 cottage, 4 manor, 5 castle. Level follows the free flat land around it. |
 | **Population** | People in a house (`pop`, fractional while growing) plus walker strength (`tribePopulation`). |
 | **Mana** | Per-tribe currency for powers and terrain edits (1 per edit), earned per housed person and walker strength each tick, capped at `maxMana`. |
-| **Power** | Swamp, Earthquake or Flood, cast for mana through a `power` action. |
+| **Power** | Swamp, Earthquake or Tsunami, cast for mana through a `power` action. |
 | **Stance** | Tribe-wide sim order: `settle`, `gather`, `attack`. The UI orders map onto them: Recall and Expand are `settle` without and with a banner, Defend is `gather`, Attack is `attack` ([orders](sim/orders.md)). |
 | **Recall** | `settle` without a banner; for 45 s distant walkers march back to the tribe's home hub. |
 | **Home hub** | A tribe's highest-level house (nearest on ties); the anchor for Recall and for Defend without a banner. |

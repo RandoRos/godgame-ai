@@ -11,7 +11,7 @@ import {
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel, isLookEnabled,
   createCommandBar, createGameOverOverlay, createAlertFeed,
   createLoadingScreen, nextPaint, createInspectTooltip, createAudio, createFireAudio,
-  createEditWarningCache, effectiveTerrainOp,
+  createEditWarningCache, effectiveTerrainOp, createTsunamiPreviewCache, parseSandbox, applySandboxCheats, formatGameTime,
   type PowerSource, type PickResult,
 } from './ui';
 
@@ -41,8 +41,21 @@ async function boot(): Promise<void> {
   loading.progress(0.4);
   await nextPaint();
   if (disposed) return;
-  const world = createWorld(terrain);
+  // Dev sandbox (`/?sandbox`, dev builds only): a premade world for testing expensive powers. See docs/ui/debug-panel.md.
+  const sandbox = parseSandbox(import.meta.env.DEV, location.search);
+  const world = createWorld(terrain, sandbox?.worldSeed ?? 1);
   const rng = mulberry32(12345);
+  if (sandbox) {
+    for (let i = 0; i < sandbox.warpTicks; i++) {
+      tickWorld(world, rng);
+      if (i % 600 === 0) drainEvents(world);
+    }
+    drainEvents(world);
+    applySandboxCheats(world);
+    console.info(`[sandbox] world seed ${sandbox.worldSeed}, starts at ${formatGameTime(world.tick)}; blue mana stays full, no power cooldowns`);
+  }
+  // One sim step; the sandbox refills the player's mana after each.
+  const step = sandbox ? () => { tickWorld(world, rng); applySandboxCheats(world); } : () => tickWorld(world, rng);
 
   if (!(await stage('paint'))) return;
   // Creates the renderer and starts its async init; texture bakes, sky, materials and layers are built here.
@@ -55,7 +68,7 @@ async function boot(): Promise<void> {
   if (disposed) return;
   const dom = view.renderer.domElement;
   const gy = (x: number, z: number) => groundY(terrain, x, z);
-  const startCam = startingCameraFor(world, 0);
+  const startCam = startingCameraFor(world, sandbox ? 1 : 0); // the sandbox opens on the rival's coastal village
   const camCtl = createCameraController(view.camera, dom, {
     size: terrain.size, groundY: gy, target: startCam.target, yaw: startCam.yaw,
   });
@@ -66,7 +79,7 @@ async function boot(): Promise<void> {
     powers: [
       { id: 'swamp', label: 'Swamp', cost: POWER_COST.swamp, key: '3' },
       { id: 'earthquake', label: 'Earthquake', cost: POWER_COST.earthquake, key: '4' },
-      { id: 'flood', label: 'Flood', cost: POWER_COST.flood, key: '5' },
+      { id: 'tsunami', label: 'Tsunami', cost: POWER_COST.tsunami, key: '5' },
     ],
     terrain: { raiseKey: '1', lowerKey: '2', cost: SCULPT_COST, onMode: (m) => { if (m !== null) disarmOrder(); } },
     locked: [
@@ -161,7 +174,7 @@ async function boot(): Promise<void> {
   const debug = createDebugPanel(container, {
     onSpeed: (m) => { speed = m; },
     onPause: (p) => { paused = p; },
-    onStep: () => tickWorld(world, rng),
+    onStep: step,
     onOpenSettings: () => settings.toggle(),
   });
   disposers.push(() => debug.dispose());
@@ -211,12 +224,13 @@ async function boot(): Promise<void> {
   let last = performance.now();
   const housesByLevel = [0, 0, 0, 0, 0];
   const editWarnings = createEditWarningCache(); // #115: warn (never block) before an edit costs the player houses
+  const tsunamiPreview = createTsunamiPreviewCache(); // #44: the predicted wave under the cursor
   view.renderer.setAnimationLoop((now: number) => {
     const dt = Math.max(0, Math.min(now - last, 250));
     last = now;
     fps += (1000 / Math.max(dt, 1) - fps) * 0.1;
     const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
-    for (let i = 0; i < steps; i++) tickWorld(world, rng);
+    for (let i = 0; i < steps; i++) step();
     const events = drainEvents(world);
     alerts.pushEvents(events, now);
     alerts.update(now);
@@ -227,7 +241,7 @@ async function boot(): Promise<void> {
       housesByLevel, mana: [world.mana[0], world.mana[1]],
     });
     camCtl.update(dt / 1000);
-    view.update(world, events);
+    view.update(world, events, clock.acc / TICK_MS); // sub-tick fraction for interpolating effects (Tsunami, #44)
     fireAudio.update(view.fireSounds(), view.camera);
     const order = commandBar.orderTarget();
     const tMode = powerBar.selected() === null && order === null ? powerBar.terrainMode() : null;
@@ -238,7 +252,9 @@ async function boot(): Promise<void> {
     const editCheck = op !== null && level !== 'level' && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
     const warning = op !== null && level !== 'level' && lastPick && editCheck?.ok ? editWarnings.evaluate(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
     const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level, warning !== null);
-    brush.setMode(mode);
+    const wave = mode.kind === 'power' && mode.power === 'tsunami' ? tsunamiPreview.evaluate(world, lastPick?.tile ?? null) : null;
+    brush.setTsunamiPlan(wave);
+    brush.setMode(mode.kind === 'power' && mode.power === 'tsunami' ? { ...mode, invalid: wave === null } : mode);
     brush.setWarnTiles(warning?.tiles ?? null);
     cursor.set(order !== null || mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
     brush.update(dt / 1000);

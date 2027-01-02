@@ -61,19 +61,19 @@ describe('pacing: whole-game targets (10 ticks = 1 s)', () => {
     }
   });
 
-  it('mana: slow ramp — Swamp after ~3-7 min, Earthquake noticeably later, Flood not within 10 min', () => {
+  it('mana: slow ramp — Swamp after ~3-7 min, Earthquake noticeably later, Tsunami not within 10 min', () => {
     for (const [ts, ws] of SEEDS) {
       const w = createWorld(createTerrain(GRID_SIZE, ts), ws);
       const rng = mulberry32(ws);
-      const at: Partial<Record<'swamp' | 'earthquake' | 'flood', number>> = {};
+      const at: Partial<Record<'swamp' | 'earthquake' | 'tsunami', number>> = {};
       for (let i = 1; i <= 10 * MIN; i++) {
         tickWorld(w, rng);
-        for (const p of ['swamp', 'earthquake', 'flood'] as const) if (at[p] === undefined && w.mana[0] >= POWER_COST[p]) at[p] = i;
+        for (const p of ['swamp', 'earthquake', 'tsunami'] as const) if (at[p] === undefined && w.mana[0] >= POWER_COST[p]) at[p] = i;
       }
       expect(at.swamp, `seeds ${ts},${ws}`).toBeGreaterThan(3 * MIN);
       expect(at.swamp, `seeds ${ts},${ws}`).toBeLessThan(8 * MIN);
       expect(at.earthquake! - at.swamp!, `seeds ${ts},${ws}`).toBeGreaterThan(1.5 * MIN);
-      expect(at.flood, `seeds ${ts},${ws}`).toBeUndefined();
+      expect(at.tsunami, `seeds ${ts},${ws}`).toBeUndefined();
     }
   }, 60000);
 });

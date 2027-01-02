@@ -455,6 +455,6 @@ describe('brushModeOf during a drag-to-level (#117 review, B2)', () => {
     expect(brushModeOf(raiseArmed, false, 'lower')).toEqual({ kind: 'lower', blocked: false, exact: true });
     expect(brushModeOf(raiseArmed, true, 'raise')).toEqual({ kind: 'raise', blocked: true, exact: true });
     expect(brushModeOf(raiseArmed, false, 'level')).toEqual({ kind: 'raise', exact: true, idle: true });
-    expect(brushModeOf({ selected: () => 'flood' as const }, false, 'lower').kind).toBe('power');
+    expect(brushModeOf({ selected: () => 'tsunami' as const }, false, 'lower').kind).toBe('power');
   });
 });

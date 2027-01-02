@@ -40,11 +40,15 @@ export const ICONS: Record<string, string> = {
 <path d="M40 30l4 5-3 4M14 38l3 3" fill="none" stroke="#2a1a10" stroke-width="1.6" stroke-linecap="round"/>
 <path d="M10 14l4 4M20 8l1 5M50 9l-3 4" stroke="#ffe9b0" stroke-width="2.2" stroke-linecap="round"/>`),
 
-  flood: svg(`
-<path d="M4 44c6-3 10-3 14 0s10 3 14 0 10-3 14 0 10 3 14 0v14H4z" fill="url(#gg-water)" ${O}/>
-<path d="M8 40C8 20 26 8 42 12c8 2 12 9 9 15-2 4-8 5-10 1 4-1 5-6 1-8-9-4-22 6-20 22z" fill="url(#gg-water)" ${O}/>
-<path d="M14 36c2-12 12-20 24-20" fill="none" stroke="#e6fbff" stroke-width="2" stroke-linecap="round" opacity=".9"/>
-<path d="M6 50c5-2 8-2 12 0s9 2 13 0 9-2 13 0 9 2 14 0" fill="none" stroke="#e6fbff" stroke-width="1.8" stroke-linecap="round" opacity=".75"/>`),
+  tsunami: svg(`
+<path d="M40 58l5-9h15v9z" fill="url(#gg-earth)" ${O}/>
+<path d="M45 49l2-3h13v3z" fill="url(#gg-grass)" ${O}/>
+<path d="M50 46v-5l3.5-3 3.5 3v5z" fill="#c8553d" ${O}/>
+<path d="M4 58V42C4 24 17 9 35 8c12-1 21 6 22 15 1 6-4 11-10 10-5-1-7-5-5-9 2 2 6 1 6-3-1-5-7-8-14-7-11 2-18 13-16 27l2 17z" fill="url(#gg-water)" ${O}/>
+<path d="M10 46c-1-15 9-28 24-31" fill="none" stroke="#e6fbff" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>
+<path d="M24 58c2-4 5-6 9-6s6 2 9 6" fill="#f4feff" ${O}/>
+<circle cx="51" cy="28" r="2.4" fill="#f4feff" ${O}/><circle cx="57" cy="32" r="1.8" fill="#f4feff" ${O}/>
+<circle cx="46" cy="33" r="1.5" fill="#f4feff"/><circle cx="55" cy="38" r="1.3" fill="#f4feff"/>`),
 
   volcano: svg(`
 <path d="M30 14c-4-4-2-10 4-10 2-4 9-3 9 2 5 0 6 7 1 8z" fill="#8a8f96" ${O}/>
@@ -94,7 +98,7 @@ export const PLATES: Record<string, string> = {
   lower: '#235c9c',
   swamp: '#3d6a22',
   earthquake: '#7a4a26',
-  flood: '#1d5f96',
+  tsunami: '#1a6a86',
   volcano: '#7a3a1e',
   knight: '#4a5560',
   armageddon: '#8a2418',

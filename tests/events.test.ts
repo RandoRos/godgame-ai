@@ -67,7 +67,7 @@ describe('sim events', () => {
     expect(castPower(w, 0, 'swamp', 10.5, 10.5, rng)).toBe(false);
     expect(drainEvents(w)).toEqual([]);
 
-    w.mana[0] = POWER_COST.swamp + POWER_COST.earthquake + POWER_COST.flood;
+    w.mana[0] = POWER_COST.swamp + POWER_COST.earthquake + POWER_COST.tsunami;
     expect(castPower(w, 0, 'swamp', 10.5, 10.5, rng)).toBe(true);
     const swampEvs = drainEvents(w);
     expect(swampEvs.filter((e) => e.kind === 'swampCreated').length).toBe(w.swamps.length);
@@ -78,10 +78,9 @@ describe('sim events', () => {
       { kind: 'powerCast', tick: 0, tribe: 0, power: 'earthquake', x: 10.5, z: 10.5 },
     ]);
 
-    expect(castPower(w, 0, 'flood', 10.5, 10.5, rng)).toBe(true);
-    expect(drainEvents(w)).toEqual([
-      { kind: 'powerCast', tick: 0, tribe: 0, power: 'flood', x: 10.5, z: 10.5 },
-    ]);
+    // No sea on this map: a Tsunami has no coastal target, so it is refused and emits nothing (see tsunami.test.ts).
+    expect(castPower(w, 0, 'tsunami', 10.5, 10.5, rng)).toBe(false);
+    expect(drainEvents(w)).toEqual([]);
   });
 
   it('emits walkerDied (drown & swamp), swampConsumed (triggered & flooded), and walkerMerged', () => {

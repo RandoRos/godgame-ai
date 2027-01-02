@@ -20,7 +20,7 @@ const SECTIONS: Section[] = [
   { id: 'calculator', title: 'Pacing calculator', icon: 'house', intro: 'How long things take in real time for a game speed, frame rate and village. Uses the real PACING values and the advanceClock catch-up cap.', render: renderCalculator },
   { id: 'presets', title: 'Render presets', icon: 'raise', intro: 'RenderSettings across the four quality presets, imported from src/render/settings.ts, with the settings panel ranges.', render: renderPresets },
   { id: 'modules', title: 'Module map', icon: 'earthquake', intro: 'Every source file, its exports and its import edges, parsed live. Architecture rules from AGENTS.md are checked below the map.', render: renderModules },
-  { id: 'keys', title: 'Controls', icon: 'flood', intro: 'Mouse and keyboard bindings, each verified against the source.', render: renderKeys },
+  { id: 'keys', title: 'Controls', icon: 'tsunami', intro: 'Mouse and keyboard bindings, each verified against the source.', render: renderKeys },
 ];
 
 function start(app: HTMLElement): void {

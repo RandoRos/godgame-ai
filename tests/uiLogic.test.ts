@@ -97,7 +97,7 @@ describe('terrain mode', () => {
     expect(decideInputMode(btn(), null, 'lower')).toEqual({ kind: 'lower' });
     expect(decideInputMode(btn(true), null, 'lower')).toEqual({ kind: 'raise' });
     expect(decideInputMode(btn(), null, 'raise')).toEqual({ kind: 'raise' });
-    expect(decideInputMode(btn(), 'flood', 'lower')).toEqual({ kind: 'power', power: 'flood' });
+    expect(decideInputMode(btn(), 'tsunami', 'lower')).toEqual({ kind: 'power', power: 'tsunami' });
   });
   it('the input controller reads terrainMode from the power source', () => {
     const out: PlayerAction[] = [];

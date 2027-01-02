@@ -51,6 +51,11 @@ export interface BalanceStats {
   quakes: number;
   /** People killed by earthquakes (#99), per tribe, from `disasterCasualties` events. */
   quakeKills: [number, number];
+  /** Tsunamis cast by the rival (#44). */
+  tsunamis: number;
+  /** People killed and houses destroyed by tsunamis, per tribe (`tsunamiEnded` totals). */
+  tsunamiKills: [number, number];
+  tsunamiHouses: [number, number];
   /** Mean tickWorld cost over the last 15 game minutes of the run (or the whole run if shorter). */
   usPerTickLate: number;
 }
@@ -72,7 +77,7 @@ export function runPassiveGame(seed: readonly [number, number], ticks: number): 
   const s: BalanceStats = {
     seed, ticks, firstWave: null, waves: 0, firstPower: null, eliminated: null, peaceCombat: 0, peaceRaids: 0,
     peaceBurns: 0, burned: [0, 0], tribeFlips: 0, maxFires: 0, housesAt: { 15: null, 30: null, 60: null }, rivalProvoked: null, rivalHousesToWater: 0, maxTrapped: 0, people: [0, 0], houses: [0, 0], hash: 0, usPerTick: 0, usPerTickLate: 0,
-    quakes: 0, quakeKills: [0, 0],
+    quakes: 0, quakeKills: [0, 0], tsunamis: 0, tsunamiKills: [0, 0], tsunamiHouses: [0, 0],
   };
   let time = 0, lateTime = 0, lateTicks = 0;
   const lateFrom = Math.max(0, ticks - 15 * MIN);
@@ -86,10 +91,16 @@ export function runPassiveGame(seed: readonly [number, number], ticks: number): 
     const peace = w.stances[0] === 'settle' && w.stances[1] === 'settle';
     const events = drainEvents(w);
     // Quake damage to houses is not a raid (#99): skip houseDamaged on ticks with a quake.
-    const quakeTick = events.some((e) => e.kind === 'powerCast' && e.power === 'earthquake');
+    // Tsunami damage (#44) is not a raid either: skip houseDamaged on ticks where a wave killed people.
+    const quakeTick = events.some((e) => (e.kind === 'powerCast' && e.power === 'earthquake') ||
+      (e.kind === 'disasterCasualties' && e.cause === 'tsunami'));
     for (const e of events) {
       if (e.kind === 'powerCast' && e.tribe === 1 && e.power === 'earthquake') s.quakes++;
-      if (e.kind === 'disasterCasualties') { s.quakeKills[0] += e.killed[0]; s.quakeKills[1] += e.killed[1]; }
+      if (e.kind === 'disasterCasualties' && e.cause === 'quake') { s.quakeKills[0] += e.killed[0]; s.quakeKills[1] += e.killed[1]; }
+      if (e.kind === 'powerCast' && e.tribe === 1 && e.power === 'tsunami') s.tsunamis++;
+      if (e.kind === 'tsunamiEnded') {
+        for (const t of [0, 1] as const) { s.tsunamiKills[t] += e.killed[t]; s.tsunamiHouses[t] += e.housesDestroyed[t]; }
+      }
       if (e.kind === 'stanceChanged' && e.tribe === 1 && e.stance === 'attack') { s.waves++; s.firstWave ??= e.tick; }
       else if (e.kind === 'powerCast' && e.tribe === 1) s.firstPower ??= e.tick;
       else if (e.kind === 'gameOver' && e.winner === 1) s.eliminated = e.tick;
@@ -130,12 +141,12 @@ const fmtMin = (t: number | null, none: string) => (t === null ? none : (t / MIN
 
 /** One markdown table row per run. */
 export function formatBalanceTable(rows: readonly BalanceStats[]): string {
-  const head = '| Seed | Rival provoked (min) | First wave (min) | Waves | First power (min) | Player eliminated (min) | Peace combat | Peace raids | Peace burns | Burned P/R | Houses P/R @15 / @30 / @60 | Max fires | Rival houses to water | Max trapped | People P/R | Quakes | Quake kills P/R | us/tick (all / last 15 min) |';
-  const sep = '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
+  const head = '| Seed | Rival provoked (min) | First wave (min) | Waves | First power (min) | Player eliminated (min) | Peace combat | Peace raids | Peace burns | Burned P/R | Houses P/R @15 / @30 / @60 | Max fires | Rival houses to water | Max trapped | People P/R | Quakes | Quake kills P/R | Tsunamis | Tsunami kills P/R | Tsunami houses P/R | us/tick (all / last 15 min) |';
+  const sep = '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
   const at = (v: [number, number] | null) => (v ? `${v[0]}/${v[1]}` : '-');
   const body = rows.map((r) =>
     `| (${r.seed[0]},${r.seed[1]}) | ${fmtMin(r.rivalProvoked, 'never')} | ${fmtMin(r.firstWave, 'none')} | ${r.waves} | ${fmtMin(r.firstPower, 'none')} | ` +
     `${fmtMin(r.eliminated, `alive at ${(r.ticks / MIN).toFixed(0)}`)} | ${r.peaceCombat} | ${r.peaceRaids} | ${r.peaceBurns} | ` +
-    `${r.burned[0]}/${r.burned[1]} | ${at(r.housesAt[15])} / ${at(r.housesAt[30])} / ${at(r.housesAt[60])} | ${r.maxFires} | ${r.rivalHousesToWater} | ${r.maxTrapped} | ${r.people[0]}/${r.people[1]} | ${r.quakes} | ${r.quakeKills[0]}/${r.quakeKills[1]} | ${r.usPerTick.toFixed(0)} / ${r.usPerTickLate.toFixed(0)} |`);
+    `${r.burned[0]}/${r.burned[1]} | ${at(r.housesAt[15])} / ${at(r.housesAt[30])} / ${at(r.housesAt[60])} | ${r.maxFires} | ${r.rivalHousesToWater} | ${r.maxTrapped} | ${r.people[0]}/${r.people[1]} | ${r.quakes} | ${r.quakeKills[0]}/${r.quakeKills[1]} | ${r.tsunamis} | ${r.tsunamiKills[0]}/${r.tsunamiKills[1]} | ${r.tsunamiHouses[0]}/${r.tsunamiHouses[1]} | ${r.usPerTick.toFixed(0)} / ${r.usPerTickLate.toFixed(0)} |`);
   return [head, sep, ...body].join('\n');
 }

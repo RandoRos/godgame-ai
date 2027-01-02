@@ -90,7 +90,7 @@ describe('power validation', () => {
     const w = mkWorld(createTerrain(32, 1));
     w.mana[0] = POWER_COST.earthquake - 1;
     const before = Array.from(w.terrain.heights);
-    for (const p of ['earthquake', 'swamp', 'flood'] as const) {
+    for (const p of ['earthquake', 'swamp', 'tsunami'] as const) {
       w.mana[0] = POWER_COST[p] - 0.5;
       expect(castPower(w, 0, p, 16, 16, mulberry32(1))).toBe(false);
       expect(w.mana[0]).toBe(POWER_COST[p] - 0.5);
@@ -103,7 +103,7 @@ describe('power validation', () => {
     const w = mkWorld(createTerrain(32, 1));
     w.mana[1] = 10_000;
     for (const [x, z] of [[-1, 4], [4, -0.1], [33, 0], [0, 32.5], [NaN, 3], [3, Infinity]])
-      for (const p of ['earthquake', 'swamp', 'flood'] as const) expect(castPower(w, 1, p, x!, z!, mulberry32(1))).toBe(false);
+      for (const p of ['earthquake', 'swamp', 'tsunami'] as const) expect(castPower(w, 1, p, x!, z!, mulberry32(1))).toBe(false);
     expect(w.mana[1]).toBe(10_000);
   });
 
@@ -210,38 +210,6 @@ describe('swamp', () => {
     expect(enemyDied).toBe(true);
     expect(w.swamps.length).toBe(total - 1); // exactly one swamp consumed
     expect(w.houses).toEqual([]);
-  });
-});
-
-describe('flood', () => {
-  it('lowers every land vertex by exactly 1 and leaves water vertices alone', () => {
-    const w = mkWorld(createTerrain(48, 3));
-    const before = Float32Array.from(w.terrain.heights);
-    w.mana[0] = POWER_COST.flood;
-    expect(castPower(w, 0, 'flood', 0, 0, mulberry32(1))).toBe(true);
-    expect(w.mana[0]).toBe(0);
-    for (let i = 0; i < before.length; i++)
-      expect(w.terrain.heights[i]).toBe(before[i]! > WATER_LEVEL ? before[i]! - 1 : before[i]!);
-    expect(stepRuleHolds(w.terrain)).toBe(true);
-  });
-
-  it('is rejected when there is no land', () => {
-    const w = mkWorld(fakeTerrain(8, () => WATER_LEVEL));
-    w.mana[0] = 1000;
-    expect(castPower(w, 0, 'flood', 4, 4, mulberry32(1))).toBe(false);
-    expect(w.mana[0]).toBe(1000);
-  });
-
-  it('drowns a house on a lone islet; its occupant dies with no land around', () => {
-    // Only vertices (4..5, 4..5) are land (height 1): tile (4,4) is flat, neighbours are shore.
-    const t = fakeTerrain(10, (x, z) => (x >= 4 && x <= 5 && z >= 4 && z <= 5 ? 1 : 0));
-    const w = mkWorld(t);
-    w.houses.push({ id: 1, tribe: 0, x: 4.5, z: 4.5, level: 1 });
-    w.mana[1] = POWER_COST.flood;
-    queueAction(w, { kind: 'power', tribe: 1, power: 'flood', x: 1, z: 1 });
-    tickWorld(w, mulberry32(1));
-    expect(w.houses).toEqual([]);
-    expect(w.walkers).toEqual([]);
   });
 });
 

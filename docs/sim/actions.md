@@ -1,7 +1,7 @@
 # Actions (`src/sim/actions.ts`)
 
-**Purpose.** The player/AI intent queue. UI and AI push [`PlayerAction`](../../src/sim/types.ts#L84)s; they apply only
-at the start of the next [`tickWorld`](../../src/sim/world.ts#L93), which keeps the sim replayable.
+**Purpose.** The player/AI intent queue. UI and AI push [`PlayerAction`](../../src/sim/types.ts#L132)s; they apply only
+at the start of the next [`tickWorld`](../../src/sim/world.ts#L94), which keeps the sim replayable.
 
 ## Action kinds (from `types.ts`)
 
@@ -9,7 +9,7 @@ at the start of the next [`tickWorld`](../../src/sim/world.ts#L93), which keeps 
 |---|---|---|---|
 | `raise` | `tribe, x, z` | integer tile, 0..size−1 | [`raiseTile`](../../src/sim/terrain.ts#L81), if [`canEditTile`](../../src/sim/actions.ts#L88) allows it; costs `SCULPT_COST` (1 mana) when a corner moves ([sculpt cost](sculpt-cost-and-territory.md)). |
 | `lower` | `tribe, x, z` | integer tile | [`lowerTile`](../../src/sim/terrain.ts#L86), same check and cost. |
-| `power` | `tribe, power, x, z` | continuous world point | [`castPower`](../../src/sim/powers.ts#L56) |
+| `power` | `tribe, power, x, z` | continuous world point | [`castPower`](../../src/sim/powers.ts#L64) |
 | `setStance` | `tribe, stance` | | Sets `world.stances[tribe]` to `settle`, `gather` or `attack`. `settle` with no banner opens the [Recall](orders.md#recall) window; anything else closes it. |
 | `placeBanner` | `tribe, x, z` | integer tile | Sets `world.banners[tribe]` and closes the recall window. Rejected on water or off-grid. Paired with an adjacent `setStance` it forms an atomic order (below). |
 | `clearBanner` | `tribe` | | Sets `world.banners[tribe] = null`. |
@@ -72,7 +72,7 @@ Tests: `tests/queuedHeights.test.ts` (including equality with `applyQueuedAction
   Recall and Cancel buttons queue `clearBanner` + `setStance: 'settle'`. Expand/Defend/Attack clicks queue `placeBanner` +
   `setStance` (`settle`, `gather`, `attack`; from [`actionsFor`](../../src/ui/inputLogic.ts#L47)), so a click on water changes
   neither the banner nor the stance ([orders](orders.md)).
-- AI: [`stepAI`](../../src/sim/ai.ts#L38) queues edits, stance changes, banners and powers.
+- AI: [`stepAI`](../../src/sim/ai.ts#L39) queues edits, stance changes, banners and powers.
 
 ## What to change
 
