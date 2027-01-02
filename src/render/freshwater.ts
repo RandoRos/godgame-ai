@@ -160,16 +160,18 @@ export function createFreshwater(
     const ambient = mix(uZenith, uHorizon, 0.45).mul(0.85);
     const z0 = float(0);
 
-    // Helper for frothy vertical waterfall ribbons (only evaluated on waterfall veils & steep faces).
+    // Helper for distinct frothy vertical waterfall streams (only evaluated on waterfall veils & steep faces).
     const sampleFallRibbons = () => {
       const fAcross = mix(dot(P.xz, acrossDir), fx, isVeil);
       const fAlong = mix(P.y.negate().mul(1.6), fy, isVeil);
-      const r1 = foamNode.sample(vec2(fAcross.mul(1.75), fAlong.mul(0.2).sub(t.mul(0.88)))).level(z0).g;
-      const r2 = foamNode.sample(vec2(fAcross.mul(3.6).add(0.41), fAlong.mul(0.42).sub(t.mul(1.28)))).level(z0).r;
-      const br = foamNode.sample(vec2(fAcross.mul(0.85).add(0.13), fAlong.mul(0.14).sub(t.mul(0.55)))).level(z0).g;
-      // Additive dual-scale vertical froth ribbons with soft organic breaks (readable at game zoom, streaky up close, #132).
+      const colStream = foamNode.sample(vec2(fAcross.mul(1.35), fAlong.mul(0.11).sub(t.mul(0.62)))).level(z0).g;
+      const r1 = foamNode.sample(vec2(fAcross.mul(2.4).add(0.23), fAlong.mul(0.22).sub(t.mul(0.95)))).level(z0).r;
+      const r2 = foamNode.sample(vec2(fAcross.mul(4.8).add(0.61), fAlong.mul(0.45).sub(t.mul(1.38)))).level(z0).g;
+      const br = foamNode.sample(vec2(fAcross.mul(0.9).add(0.13), fAlong.mul(0.14).sub(t.mul(0.55)))).level(z0).g;
+      // Distinct frothy columns separated by translucent turquoise/dark-rock channels (#132).
+      const streamEnv = smoothstep(0.28, 0.82, colStream);
       const patR = clamp(
-        r1.mul(0.62).add(r2.mul(0.54)).mul(mix(float(0.65), float(1.08), br)),
+        streamEnv.mul(0.58).add(r1.mul(0.42)).add(r1.mul(r2).mul(0.76)).mul(mix(float(0.46), float(1.1), br)),
         0.0,
         1.0,
       );
@@ -187,39 +189,39 @@ export function createFreshwater(
       // Ragged organic lateral & top/bottom veil edge fade (no straight polygonal borders).
       const { patR, br: fallBreak } = sampleFallRibbons();
       const edgeJit = fallBreak.sub(0.5).mul(0.32);
-      const lateralFade = float(1.0).sub(smoothstep(0.48, 0.98, fx.abs().add(edgeJit)));
-      const endFade = smoothstep(0.05, 0.55, fade.add(edgeJit.mul(0.5)));
-      const veilA = smoothstep(0.24, 0.74, patR)
+      const lateralFade = float(1.0).sub(smoothstep(0.46, 0.96, fx.abs().add(edgeJit)));
+      const endFade = smoothstep(0.05, 0.52, fade.add(edgeJit.mul(0.5)));
+      const veilA = smoothstep(0.28, 0.78, patR)
         .mul(lateralFade)
         .mul(endFade)
-        .mul(0.88)
+        .mul(0.9)
         .mul(uFoamAmt);
 
-      // Plunge-pool radial boiling foam: outward-advecting frothy boil dissolving organically into clear turquoise water.
+      // Plunge-pool radial boiling foam: dense frothy impact core dissolving into lacy bubble trails & aqua rings.
       const radQ = clamp(fx, 0.0, 1.0);
-      const pN1 = foamNode.sample(vec2(fy.mul(3.0), radQ.mul(1.8).sub(t.mul(0.55)))).level(z0).r;
-      const pN2 = foamNode.sample(P.xz.mul(0.75).sub(dir.mul(t.mul(0.35)))).level(z0).g;
-      const pBub = foamNode.sample(P.xz.mul(1.9).add(vec2(t.mul(-0.18), t.mul(0.24)))).level(z0).a;
-      const pRings = smoothstep(0.3, 0.82, fract(radQ.mul(2.1).sub(t.mul(0.58)).add(pN2.mul(0.45))));
-      const pCore = float(1.0).sub(smoothstep(0.08, 0.62, radQ));
-      const pEnv = float(1.0).sub(smoothstep(0.24, 0.98, radQ.add(pN2.sub(0.5).mul(0.32))));
-      const pLace = clamp(pN1.mul(0.55).add(pBub.mul(0.35)).add(pRings.mul(0.35)), 0.0, 1.0);
-      const plungeCov = clamp(pCore.mul(0.95).add(pEnv.mul(0.72)).mul(fade), 0.0, 1.0).mul(uFoamAmt);
-      const plungeA = smoothstep(float(1.0).sub(plungeCov), float(1.0).sub(plungeCov).add(0.28), pLace.mul(0.72).add(0.28))
+      const pN1 = foamNode.sample(vec2(fy.mul(3.2), radQ.mul(2.0).sub(t.mul(0.58)))).level(z0).r;
+      const pN2 = foamNode.sample(P.xz.mul(0.82).sub(dir.mul(t.mul(0.38)))).level(z0).g;
+      const pBub = foamNode.sample(P.xz.mul(2.2).add(vec2(t.mul(-0.18), t.mul(0.24)))).level(z0).a;
+      const pRings = smoothstep(0.32, 0.84, fract(radQ.mul(2.4).sub(t.mul(0.62)).add(pN2.mul(0.45))));
+      const pCore = float(1.0).sub(smoothstep(0.04, 0.42, radQ));
+      const pEnv = float(1.0).sub(smoothstep(0.18, 0.98, radQ.add(pN2.sub(0.5).mul(0.34))));
+      const pLace = clamp(pN1.mul(0.5).add(pBub.mul(0.42)).add(pRings.mul(0.36)), 0.0, 1.0);
+      const plungeCov = clamp(pCore.mul(0.92).add(pEnv.mul(0.58)).mul(fade), 0.0, 1.0).mul(uFoamAmt);
+      const plungeA = smoothstep(float(1.0).sub(plungeCov), float(1.0).sub(plungeCov).add(0.32), pLace)
         .mul(smoothstep(0.0, 0.1, plungeCov))
         .mul(pEnv)
         .mul(0.92);
 
-      // Dimensional waterfall & plunge foam shading: warm sunlit highlights on dense crests +
-      // cool translucent blue-teal shadow undertone in thinner/shaded foam regions.
+      // Dimensional waterfall & plunge foam shading: warm sunlit ivory on dense crests,
+      // cool translucent aqua-teal shadow undertone in thinner troughs so foam has crisp 3D depth.
       const foamDens = mix(
-        smoothstep(0.22, 0.8, patR),
-        smoothstep(0.2, 0.82, pLace.mul(0.72).add(pCore.mul(0.5))),
+        smoothstep(0.26, 0.82, patR),
+        smoothstep(0.18, 0.82, pLace.mul(0.68).add(pCore.mul(0.58))),
         isPlunge,
       );
-      const foamShadowCol = vec3(0.62, 0.82, 0.88).mul(ambient.mul(1.18).add(sunIrr.mul(0.28)));
-      const foamSunCol = vec3(1.06, 1.04, 1.0).mul(sunIrr.mul(float(0.62).add(NdLOverlay.mul(0.55))).add(ambient.mul(0.98)));
-      const overlayFoamCol = mix(foamShadowCol, foamSunCol, smoothstep(0.15, 0.85, foamDens.mul(0.72).add(NdLOverlay.mul(0.35))));
+      const foamShadowCol = vec3(0.44, 0.74, 0.84).mul(ambient.mul(1.1).add(sunIrr.mul(0.22)));
+      const foamSunCol = vec3(1.07, 1.05, 1.0).mul(sunIrr.mul(float(0.66).add(NdLOverlay.mul(0.58))).add(ambient.mul(0.96)));
+      const overlayFoamCol = mix(foamShadowCol, foamSunCol, smoothstep(0.14, 0.86, foamDens.mul(0.78).add(NdLOverlay.mul(0.32))));
 
       outCol.assign(overlayFoamCol);
       outAlpha.assign(clamp(mix(veilA, plungeA, isPlunge), 0.0, 1.0));
@@ -317,22 +319,22 @@ export function createFreshwater(
       const pat = clamp(lace.mul(0.5).add(lace2.mul(0.35)).add(bub.mul(0.3)), 0.0, 1.0);
 
       const face = smoothstep(0.18, 0.52, steep);
-      // Frothy vertical whitewater ribbons over waterfall drops with translucent aqua & wet-rock gaps (#132).
+      // Distinct vertical whitewater streams with translucent dark-rock & turquoise gaps between ribbons (#132).
       const fallFoam = float(0.0).toVar();
       If(steep.greaterThan(0.14), () => {
         const { patR } = sampleFallRibbons();
-        fallFoam.assign(face.mul(smoothstep(0.24, 0.72, patR).mul(0.88).add(0.12)).mul(uFoamAmt));
+        fallFoam.assign(face.mul(smoothstep(0.28, 0.76, patR).mul(0.92)).mul(uFoamAmt));
       });
       const rapid = smoothstep(1.3, 3.0, speed).mul(float(1.0).sub(face)).mul(0.48);
-      // Terrace drop chutes: frothy whitewater ribbons breaking over 1-tile steps so cascades read at game zoom (#132).
-      const chuteFoam = smoothstep(0.08, 0.28, steep).mul(float(1.0).sub(face)).mul(0.52);
+      // Terrace drop chutes: frothy whitewater ribbons breaking over 1-tile steps without muddying calm meanders (#132).
+      const chuteFoam = smoothstep(0.13, 0.34, steep).mul(float(1.0).sub(face)).mul(0.5);
       const chuteThreads = float(0.0).toVar();
       If(steep.greaterThan(0.08), () => {
         const csA = foamNode.sample(vec2(fq0.x.mul(3.4), fq0.y.mul(0.42))).level(z0).r;
         const csB = foamNode.sample(vec2(fq1.x.mul(3.4), fq1.y.mul(0.42))).level(z0).r;
         const csMix = clamp(csA.mul(w0).add(csB.mul(w1)).sub(0.5).mul(flowGain).add(0.5), 0.0, 1.0);
-        const threadMask = smoothstep(0.52, 0.82, csMix.mul(0.88).add(brk.mul(0.32)));
-        chuteThreads.assign(smoothstep(0.1, 0.32, steep).mul(float(1.0).sub(face.mul(0.55))).mul(threadMask).mul(0.82).mul(uFoamAmt));
+        const threadMask = smoothstep(0.46, 0.8, csMix.mul(0.9).add(brk.mul(0.34)));
+        chuteThreads.assign(smoothstep(0.12, 0.34, steep).mul(float(1.0).sub(face.mul(0.48))).mul(threadMask).mul(0.86).mul(uFoamAmt));
       });
 
       // Estuary: delicate wispy surf break-up where river meets ocean (zero milky blanket).
@@ -390,7 +392,7 @@ export function createFreshwater(
 
         // Apply caustics BEFORE Beer-Lambert absorption so they tint naturally with water depth.
         // Past 1.0 depth, gently accelerate optical thickness so deep lake pits read lush & deep.
-        const litScene = refr.sceneCol.add(sunIrr.mul(cau).mul(refr.sceneCol.mul(0.82).add(0.16)).mul(0.85));
+        const litScene = refr.sceneCol.add(sunIrr.mul(cau).mul(refr.sceneCol.mul(0.82).add(0.16)).mul(1.05));
         const deepBoost = smoothstep(0.95, 2.0, vDepth).mul(0.68);
         const pathLen = max(optDepth, depthBias.mul(0.18)).add(deepBoost).mul(mix(float(0.84), float(1.0), cosT));
         const Tv = exp(uAbsorb.negate().mul(pathLen));
