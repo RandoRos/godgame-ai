@@ -60,7 +60,7 @@ parameter does nothing there.
 - **Warp:** `boot()` simulates [`SANDBOX_WARP_MINUTES`](../../src/ui/devSandboxLogic.ts#L16) = 5 game minutes headless
   before the reveal (about 0.15 s), so both villages have grown. The game starts at 05:00, before the rival's power grace
   (6 min) and attack grace (8 min) end. Events from the warp are dropped.
-- **Cheats for blue:** [`applySandboxCheats`](../../src/ui/devSandboxLogic.ts#L44) runs after every tick and holds the
+- **Cheats for blue:** [`applySandboxCheats`](../../src/ui/devSandboxLogic.ts#L45) runs after every tick and holds the
   player's mana at `MAX_MANA` (500) and clears the player's power cooldowns, so Tsunami (300) and Earthquake can be cast
   back to back. It writes world state directly, outside the action queue. The rival plays normally.
 - **Camera:** opens on the rival's coastal village (`startingCameraFor(world, 1)`), which is a Tsunami target.
