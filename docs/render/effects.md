@@ -233,26 +233,18 @@ camera `x`, `z`, `angle`, `dist`, `height`, `lookY` (close shot: `&tt=27&dist=9&
 ### Budget and performance
 
 Hidden when no wave is active (0 draws). One active wave adds 2 draws (sheet and spray), +1 while wreckage shows. Measured
-on WebGPU (Apple M3 Pro, 1280×800, `perf=1&sunT=0&q=high`, `__perf.run(120, 30, { warmupMs: 3000 })`, two runs
-averaged). Idle is the same URL at a `tt` after the linger (same camera, no wave); `tt=-1` has no wave and so a different
+on WebGPU (Apple M3 Pro, 1280×800, `perf=1&sunT=0&q=high`, `__perf.run(120, 30, { warmupMs: 3000 })`, one run
+per page load). Idle is the same URL at a `tt` after the linger (same camera, no wave); `tt=-1` has no wave and so a different
 camera.
 
-| Scene | Calls | CPU avg | GPU avg |
+| Scene (`scale=endgoal&view=tsunami`) | Calls | CPU avg | GPU avg |
 |---|---|---|---|
-| `scale=endgoal&view=tsunami&tt=300` (idle) | 161 | 2.93 ms | 5.33 ms |
-| `tt=29` (breaking wall) | 164 | 3.75 ms | 5.44 ms |
-| `tt=45` (flood, wreckage) | 164 | 3.82 ms | 5.51 ms |
-| pass 4, same session: `tt=300` (idle) | 161 | 3.86 ms | 6.64 ms |
-| pass 4: `tt=29` / `33` / `45` / `60` | 163-164 | 4.73 / 4.58 / 4.63 / 4.03 ms | 7.10 / 6.83 / 6.59 / 6.73 ms |
-| pass 5, same session: `tt=300` (idle) | 161-162 | 2.61 ms | 6.85 ms |
-| pass 5: `tt=29` / `33` / `45` | 163-164 | 3.50 / 3.57 / 3.62 ms | 10.60 / 11.40 / 9.92 ms |
-| `view=tsunami&tt=200` (default map, idle) | 99 | 2.88 ms | 6.86 ms |
-| `view=tsunami&tt=29` (default map) | 101 | 3.53 ms | 7.52 ms |
+| `tt=300` (idle, 3 runs) | 162 | 3.43 / 3.88 / 3.80 ms | 6.93 / 6.71 / 8.19 ms |
+| `tt=29` (breaking wall) | 165 | 4.55 ms | 6.92 ms |
+| `tt=33` (landfall, 2 runs) | 165 | 4.65 / 4.67 ms | 6.69 / 6.98 ms |
+| `tt=45` (flood, wreckage) | 165 | 4.49 ms | 7.39 ms |
 
-The end-goal rows are pass 3; the default-map rows are pass 2. GPU times drift between sessions on this machine (one
-idle run read 8.45 ms, a repeat 5.33 ms), so compare deltas over idle measured in the same session: pass 3 adds
-+0.8 ms CPU and +0.1-0.2 ms GPU at `tt=29` and `tt=45` (pass 2: +1.17 / +0.64 ms at `tt=29`). Pass 4 (a slower session overall) adds +0.87 / +0.72 / +0.77 / +0.17 ms CPU and
-+0.46 / +0.19 / -0.05 / +0.09 ms GPU over idle at `tt=29` / `33` / `45` / `60`. Pass 5 adds +0.89 / +0.96 / +1.01 ms CPU and
-+3.75 / +4.55 / +3.07 ms GPU over idle at `tt=29` / `33` / `45`; the pass-4 shader measured in the same session read the
-same (`tt=33` 11.9 ms against 11.2 ms for pass 5, idle 7.5 ms for both), so the larger GPU delta is this session's
-timing, not the pass-5 changes. It is over the +1.5 ms budget as measured and needs a clean re-measure.
+Measured after pass 5 with idle and wave runs interleaved in one session, one fresh page load per run. GPU times drift
+by more than the tsunami's own cost between runs and sessions on this machine (idle read 6.71 to 8.19 ms here), so
+compare against idle from the same session. The tsunami adds about +0.8 to +1.0 ms CPU and +3 draw calls at its
+heaviest; its GPU cost is within the run-to-run noise (under about +0.5 ms).
