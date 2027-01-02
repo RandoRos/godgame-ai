@@ -3,7 +3,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
   Fn, uniform, attribute, uv, vec2, vec3, vec4, float, floor, fract, dot, mix, smoothstep,
-  clamp, sin, cos, length, positionLocal, cameraWorldMatrix,
+  clamp, sin, cos, length, positionLocal, positionWorld, cameraWorldMatrix, cameraPosition,
 } from 'three/tsl';
 import { FLOW_DIRS } from '../sim/hydrology';
 import { isWaterTile } from '../sim/terrain';
@@ -304,7 +304,9 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const lift = cycle.mul(0.32);
     const swayX = sin(uTime.mul(1.35).add(ph.mul(6.28))).mul(0.08).mul(cycle);
     const swayZ = cos(uTime.mul(1.15).add(ph.mul(9.1))).mul(0.08).mul(cycle);
-    const grow = float(0.65).add(cycle.mul(0.6));
+    // Game-zoom plume: puffs swell with camera distance so each fall foot reads as a white break (#132).
+    const farM = smoothstep(16.0, 40.0, length(cameraPosition.sub(positionLocal)));
+    const grow = float(0.65).add(cycle.mul(0.6)).mul(mix(float(1.0), float(1.8), farM));
     const camRight = cameraWorldMatrix.mul(vec4(1.0, 0.0, 0.0, 0.0)).xyz;
     const camUp = cameraWorldMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz;
     const off = uv().sub(vec2(0.5, 0.5)).mul(size).mul(grow);
@@ -321,10 +323,11 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     const n1 = rNoise(puv.mul(3.4).add(vec2(ph.mul(7.3), uTime.mul(-0.35))));
     const n2 = rNoise(puv.mul(6.8).add(vec2(ph.mul(13.1), uTime.mul(-0.55))));
     const billow = n1.mul(0.65).add(n2.mul(0.35));
-    const a = soft.mul(soft).mul(life).mul(float(0.11).add(billow.mul(0.24)));
+    const farM = smoothstep(16.0, 40.0, length(cameraPosition.sub(positionWorld)));
+    const a = soft.mul(soft).mul(life).mul(float(0.11).add(billow.mul(0.24))).mul(mix(float(1.0), float(2.1), farM));
     // Sunlit warm-white puff crown over cool aqua-mist underside (tight localized base spray, #132).
     const mistRgb = mix(vec3(0.74, 0.86, 0.91), vec3(0.99, 0.99, 0.98), clamp(puv.y.mul(0.7).add(billow.mul(0.4)), 0.0, 1.0));
-    return vec4(mistRgb, clamp(a, 0.0, 0.28));
+    return vec4(mistRgb, clamp(a, 0.0, mix(float(0.28), float(0.55), farM)));
   })();
 
   const mistMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
