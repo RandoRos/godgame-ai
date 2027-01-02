@@ -224,15 +224,23 @@ describe('paused mana & power projection (#135)', () => {
     expect(q.mana(world, 0)).toBe(0);
     expect(q.canEdit(world, 0, 2, 2, 'raise')).toEqual({ ok: false, reason: 'mana' });
 
+    // Drain the queue and confirm the sim matches the projected mana and cooldown.
+    const projMana = q.mana(world, 0);
+    applyQueuedActions(world, mulberry32(7));
+    expect(world.mana[0]).toBe(projMana);
+    expect(q.powerCooldownLeft(world, 0, 'earthquake')).toBe(powerCooldownTicks('earthquake'));
+
     // Heights still return the live array when only powers are queued (no copy).
     const powerOnly = gridWorld(8, () => 2);
     powerOnly.mana[0] = POWER_COST.swamp;
     queueAction(powerOnly, { kind: 'power', tribe: 0, power: 'swamp', x: 4.5, z: 4.5 });
     expect(q.heights(powerOnly)).toBe(powerOnly.terrain.heights);
     expect(q.canAffordPower(powerOnly, 0, 'swamp')).toBe(false);
+    applyQueuedActions(powerOnly, mulberry32(8));
+    expect(powerOnly.mana[0]).toBe(0);
   });
 
-  it('earthquake cooldown and tsunami coastal check work accurately while paused', () => {
+  it('earthquake cooldown and tsunami coastal check work accurately while paused and match drained sim', () => {
     // Earthquake has a 600-tick cooldown: even with 2x mana, queuing one blocks a second while paused.
     const qWorld = gridWorld(12, () => 2);
     qWorld.mana[0] = POWER_COST.earthquake * 2;
@@ -243,12 +251,16 @@ describe('paused mana & power projection (#135)', () => {
     expect(q.mana(qWorld, 0)).toBe(POWER_COST.earthquake);
     expect(q.powerCooldownLeft(qWorld, 0, 'earthquake')).toBe(eqCd);
     expect(q.canAffordPower(qWorld, 0, 'earthquake')).toBe(false);
+    applyQueuedActions(qWorld, mulberry32(11));
+    expect(qWorld.mana[0]).toBe(POWER_COST.earthquake);
 
-    // Inland tsunami target (no reachable sea) does not deduct mana.
+    // Inland tsunami target (no reachable sea) does not deduct mana in projection or sim.
     const inland = gridWorld(10, () => 2);
     inland.mana[0] = POWER_COST.tsunami;
     queueAction(inland, { kind: 'power', tribe: 0, power: 'tsunami', x: 5.5, z: 5.5 });
     expect(q.mana(inland, 0)).toBe(POWER_COST.tsunami);
+    applyQueuedActions(inland, mulberry32(12));
+    expect(inland.mana[0]).toBe(POWER_COST.tsunami);
 
     // Valid coastal tsunami deducts mana and blocks a second click while paused.
     const coast = gridWorld(14, (x) => (x <= 3 ? 0 : x === 4 ? 1 : 2));
@@ -258,7 +270,7 @@ describe('paused mana & power projection (#135)', () => {
     expect(q.canAffordPower(coast, 0, 'tsunami')).toBe(false);
 
     let casts = 0;
-    let selected: PowerId | null = 'tsunami';
+    const selected: PowerId = 'tsunami';
     const ctl = createInputController({
       pick: () => ({ tile: { x: 5, z: 7 }, vertex: { x: 5, z: 7 }, point: { x: 5.5, z: 7.5 } }),
       emit(a) { casts++; queueAction(coast, a); },
@@ -270,7 +282,112 @@ describe('paused mana & power projection (#135)', () => {
     ctl.down({ clientX: 50, clientY: 50, button: 0, shiftKey: false, ctrlKey: false, pointerId: 2 });
     ctl.end(2);
     expect(casts).toBe(0);
-    selected = null;
+    applyQueuedActions(coast, mulberry32(13));
+    expect(coast.mana[0]).toBe(0);
+    expect(coast.tsunamis).toHaveLength(1);
+  });
+
+  it('swamp projection skips invalid targets and stops charging once candidate tiles fill up (#135 review)', () => {
+    const q = createQueuedHeights();
+
+    // Sloped terrain with zero flat tiles: Swamp is refused by both projection and sim (25 mana kept).
+    const sloped = gridWorld(8, (x) => x);
+    sloped.mana[0] = POWER_COST.swamp;
+    queueAction(sloped, { kind: 'power', tribe: 0, power: 'swamp', x: 4.5, z: 4.5 });
+    expect(q.mana(sloped, 0)).toBe(POWER_COST.swamp);
+    applyQueuedActions(sloped, mulberry32(21));
+    expect(sloped.mana[0]).toBe(POWER_COST.swamp);
+    expect(sloped.swamps).toHaveLength(0);
+
+    // 6 Swamps queued on one flat spot (13 candidate tiles in SWAMP_RADIUS=2 -> 4 apply, 2 refused).
+    const flat = gridWorld(12, () => 2);
+    flat.mana[0] = POWER_COST.swamp * 6;
+    for (let i = 0; i < 6; i++) queueAction(flat, { kind: 'power', tribe: 0, power: 'swamp', x: 6.5, z: 6.5 });
+    const proj = q.mana(flat, 0);
+    applyQueuedActions(flat, mulberry32(22));
+    expect(proj).toBe(flat.mana[0]);
+    expect(flat.mana[0]).toBe(POWER_COST.swamp * 2);
+  });
+
+  it('earthquake followed by MAX_HEIGHT raises charges conservatively so zero edits drop (#135 review)', () => {
+    const q = createQueuedHeights();
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const world = gridWorld(14, () => MAX_HEIGHT);
+      world.mana[0] = POWER_COST.earthquake + SCULPT_COST * 5;
+      queueAction(world, { kind: 'power', tribe: 0, power: 'earthquake', x: 7.5, z: 7.5 });
+      for (let i = 0; i < 10; i++) {
+        if (q.canEdit(world, 0, 7, 7, 'raise').ok) queueAction(world, { kind: 'raise', tribe: 0, x: 7, z: 7 });
+      }
+      // At most 5 raises queued (covering the 5 mana left after earthquake); never exceeds remaining mana.
+      expect(world.actions.filter((a) => a.kind === 'raise').length).toBe(5);
+      expect(q.mana(world, 0)).toBe(0);
+      applyQueuedActions(world, mulberry32(seed));
+      expect(world.mana[0]).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('refreshes cache on mana and powerReadyAt changes, and handles mixed tribe-0/tribe-1 queues', () => {
+    const world = gridWorld(12, () => 2);
+    world.mana[0] = POWER_COST.earthquake + SCULPT_COST * 2;
+    world.mana[1] = POWER_COST.swamp + SCULPT_COST * 3;
+    const q = createQueuedHeights();
+
+    queueAction(world, { kind: 'raise', tribe: 1, x: 9, z: 9 });
+    queueAction(world, { kind: 'power', tribe: 1, power: 'swamp', x: 8.5, z: 8.5 });
+    queueAction(world, { kind: 'raise', tribe: 0, x: 2, z: 2 });
+    expect(q.mana(world, 0)).toBe(POWER_COST.earthquake + SCULPT_COST);
+    expect(q.mana(world, 1)).toBe(SCULPT_COST * 2);
+
+    // Mutate mana directly (cache must refresh).
+    world.mana[0] = SCULPT_COST;
+    expect(q.mana(world, 0)).toBe(0);
+    expect(q.canAffordPower(world, 0, 'earthquake')).toBe(false);
+
+    // Mutate powerReadyAt table reference (cache must refresh).
+    world.mana[0] = POWER_COST.earthquake + SCULPT_COST;
+    expect(q.canAffordPower(world, 0, 'earthquake')).toBe(true);
+    world.powerReadyAt = [{ earthquake: world.tick + 50 }, {}];
+    expect(q.powerCooldownLeft(world, 0, 'earthquake')).toBe(50);
+    expect(q.canAffordPower(world, 0, 'earthquake')).toBe(false);
+
+    // Drain mixed queue and verify both tribes match projection.
+    const proj0 = q.mana(world, 0);
+    const proj1 = q.mana(world, 1);
+    applyQueuedActions(world, mulberry32(31));
+    expect(world.mana[0]).toBe(proj0);
+    expect(world.mana[1]).toBe(proj1);
+  });
+
+  it('matches drained mana and heights across random mixed queues over several seeds (#135 review)', () => {
+    const q = createQueuedHeights();
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const world = createWorld(createTerrain(32, seed), seed);
+      const rng = mulberry32(seed);
+      for (let i = 0; i < 300; i++) tickWorld(world, rng);
+      world.actions.length = 0;
+      world.mana[0] = 90;
+      world.mana[1] = 90;
+      const pick = mulberry32(seed * 13 + 7);
+      for (let i = 0; i < 40; i++) {
+        const tribe: 0 | 1 = pick() < 0.6 ? 0 : 1;
+        const r = pick();
+        if (r < 0.85) {
+          const x = Math.floor(pick() * 32), z = Math.floor(pick() * 32);
+          queueAction(world, { kind: pick() < 0.5 ? 'raise' : 'lower', tribe, x, z });
+        } else {
+          // Test Swamp and Tsunami (deterministic terrain impact) alongside sculpt edits.
+          const power: PowerId = pick() < 0.6 ? 'swamp' : 'tsunami';
+          queueAction(world, { kind: 'power', tribe, power, x: Math.floor(pick() * 32) + 0.5, z: Math.floor(pick() * 32) + 0.5 });
+        }
+      }
+      const projH = Array.from(q.heights(world));
+      const projM0 = q.mana(world, 0);
+      const projM1 = q.mana(world, 1);
+      applyQueuedActions(world, rng);
+      expect(Array.from(world.terrain.heights), `heights seed ${seed}`).toEqual(projH);
+      expect(world.mana[0], `mana[0] seed ${seed}`).toBeCloseTo(projM0, 5);
+      expect(world.mana[1], `mana[1] seed ${seed}`).toBeCloseTo(projM1, 5);
+    }
   });
 
   it('no-op edits at MAX_HEIGHT do not consume projected mana', () => {

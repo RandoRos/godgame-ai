@@ -5,7 +5,8 @@ import { ICONS } from './icons';
 import { acquireTheme, createPanel, injectCss, releaseTheme, svgEl } from './theme';
 
 export interface Hud {
-  update(world: WorldState): void;
+  /** Refresh bars from world state (optional projected mana overrides keep the HUD in sync with queued actions while paused). */
+  update(world: WorldState, projectedMana?: readonly [number, number]): void;
   /** Root element (for layout tweaks or tests). */
   readonly element: HTMLElement;
   dispose(): void;
@@ -162,11 +163,11 @@ export function createHud(container: HTMLElement, opts: HudOptions = {}): Hud {
   };
 
   return {
-    update(world: WorldState): void {
+    update(world: WorldState, projectedMana?: readonly [number, number]): void {
       const pb = tribePopulation(world, 0);
       const pr = tribePopulation(world, 1);
-      const mb = Math.floor(world.mana[0]);
-      const mr = Math.floor(world.mana[1]);
+      const mb = Math.floor(projectedMana?.[0] ?? world.mana[0]);
+      const mr = Math.floor(projectedMana?.[1] ?? world.mana[1]);
       let hb = 0;
       let hr = 0;
       for (const h of world.houses) { if (h.tribe === 0) hb++; else hr++; }

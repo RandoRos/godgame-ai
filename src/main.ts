@@ -267,7 +267,7 @@ async function boot(): Promise<void> {
       cooldownLeft: (id) => queuedHeights.powerCooldownLeft(world, 0, id),
     });
     commandBar.update(world);
-    hud.update(world);
+    hud.update(world, [queuedHeights.mana(world, 0), queuedHeights.mana(world, 1)]);
     gameOver.update(world);
     view.render();
   });

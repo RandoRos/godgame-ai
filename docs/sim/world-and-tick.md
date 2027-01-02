@@ -41,7 +41,7 @@ optional `ecology` and `bothTribesActive` (optional in the type; `createWorld` s
 1. `world.tick++`.
 2. If both tribes have at least one house or walker, set `world.bothTribesActive = true`. The flag lives on `WorldState`,
    so a cloned or serialized world keeps it. A world without the field (hand-built in tests) is treated as not yet active.
-3. [`applyQueuedActions`](../../src/sim/actions.ts#L210): drain `world.actions` FIFO ([actions](actions.md)), then
+3. [`applyQueuedActions`](../../src/sim/actions.ts#L213): drain `world.actions` FIFO ([actions](actions.md)), then
    [`stepTsunamis`](../../src/sim/tsunami.ts#L190): advance Tsunamis in flight ([powers](powers.md#tsunami)).
 4. [`stepPeople`](../../src/sim/people.ts#L1300): evictions, drowning, swamps, settling, bridge building, movement, merging, combat,
    raids, house consolidation, house growth and releases ([people and houses](people-and-houses.md)).

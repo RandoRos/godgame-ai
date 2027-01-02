@@ -4,7 +4,10 @@ import { bumpEcoVersion, clearForestAround } from './ecology';
 import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
 import { PACING } from './pacing';
-import { canCast, castPower, POWER_COST, powerCooldownLeft, powerCooldownTicks } from './powers';
+import {
+  canCast, castPower, EARTHQUAKE_RADIUS, POWER_COST, powerCooldownLeft, powerCooldownTicks,
+  SWAMP_RADIUS, SWAMP_TILES,
+} from './powers';
 import { isWaterTile, lowerTile, raiseTile, terrainOverHeights, tileEditFootprint } from './terrain';
 import { predictTsunami } from './tsunami';
 import type { PlayerAction, PowerId, Terrain, TribeId, TribeStance, WorldState } from './types';
@@ -275,7 +278,24 @@ function replayQueuedState(
   // canEditTile / canCast read only terrain, houses, mana, tick and powerReadyAt.
   const view: WorldState = { ...world, terrain: scratch, mana: outMana, powerReadyAt: ready };
   const h = scratch.heights;
-  const n = scratch.size + 1;
+  const size = scratch.size;
+  const n = size + 1;
+  let quakes: Array<[number, number]> | null = null;
+  let occupiedSwamp: Set<number> | null = null;
+
+  const ensureOccupiedSwamp = (): Set<number> => {
+    if (occupiedSwamp) return occupiedSwamp;
+    occupiedSwamp = new Set<number>();
+    for (const hs of world.houses) {
+      const hx = Math.floor(hs.x), hz = Math.floor(hs.z);
+      if (hx >= 0 && hz >= 0 && hx < size && hz < size) occupiedSwamp.add(hz * size + hx);
+    }
+    for (const sw of world.swamps) {
+      if (sw.x >= 0 && sw.z >= 0 && sw.x < size && sw.z < size) occupiedSwamp.add(sw.z * size + sw.x);
+    }
+    return occupiedSwamp;
+  };
+
   for (const a of world.actions) {
     if (a.kind === 'raise' || a.kind === 'lower') {
       if (!canEditTile(view, a.tribe, a.x, a.z, a.kind).ok) continue;
@@ -283,12 +303,38 @@ function replayQueuedState(
       const c0 = h[i]!, c1 = h[i + 1]!, c2 = h[i + n]!, c3 = h[i + n + 1]!;
       if (a.kind === 'raise') raiseTile(scratch, a.x, a.z);
       else lowerTile(scratch, a.x, a.z);
-      if (h[i] !== c0 || h[i + 1] !== c1 || h[i + n] !== c2 || h[i + n + 1] !== c3) {
+      const changed = h[i] !== c0 || h[i + 1] !== c1 || h[i + n] !== c2 || h[i + n + 1] !== c3;
+      // An earlier queued earthquake can lower/raise a MAX/MIN_HEIGHT tile before this edit runs (#135 review),
+      // so conservatively charge edits within EARTHQUAKE_RADIUS + 1 of any queued quake even if scratch didn't move.
+      const nearQuake = !changed && quakes !== null && quakes.some(
+        ([qx, qz]) => Math.hypot(a.x + 0.5 - qx, a.z + 0.5 - qz) <= EARTHQUAKE_RADIUS + 1.5,
+      );
+      if (changed || nearQuake) {
         outMana[a.tribe] = Math.max(0, outMana[a.tribe] - SCULPT_COST);
       }
     } else if (a.kind === 'power') {
       if (!canCast(view, a.tribe, a.power, a.x, a.z)) continue;
       if (a.power === 'tsunami' && predictTsunami(view, a.x, a.z) === null) continue;
+      if (a.power === 'swamp') {
+        // Match powers.ts swamp(): refuse (0 mana) when no flat, house-free, swamp-free tile lies within SWAMP_RADIUS,
+        // and reserve up to SWAMP_TILES candidate tiles so repeated queued Swamps stop once the patch fills (#135 review).
+        const occ = ensureOccupiedSwamp();
+        const r = SWAMP_RADIUS;
+        const cands: number[] = [];
+        for (let tz = Math.floor(a.z - r - 1); tz <= Math.floor(a.z + r); tz++) {
+          for (let tx = Math.floor(a.x - r - 1); tx <= Math.floor(a.x + r); tx++) {
+            if (tx < 0 || tz < 0 || tx >= size || tz >= size) continue;
+            if ((tx + 0.5 - a.x) ** 2 + (tz + 0.5 - a.z) ** 2 > r * r) continue;
+            const ti = tz * size + tx;
+            if (occ.has(ti) || !scratch.isFlat(tx, tz)) continue;
+            cands.push(ti);
+          }
+        }
+        if (cands.length === 0) continue;
+        for (let k = 0; k < SWAMP_TILES && k < cands.length; k++) occ.add(cands[k]!);
+      } else if (a.power === 'earthquake') {
+        (quakes ??= []).push([a.x, a.z]);
+      }
       outMana[a.tribe] = Math.max(0, outMana[a.tribe] - POWER_COST[a.power]);
       const cd = powerCooldownTicks(a.power);
       if (cd > 0) {
