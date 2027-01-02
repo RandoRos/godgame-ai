@@ -51,11 +51,6 @@ const ISSUES = [
     rec: 'Bundle into #66 so Hard/Normal rivals reach castles reliably while Easy stays chill.' },
 
   // Bugs & UX
-  { n: 135, short: 'Paused mana', title: 'Held brush while paused queues more edits than mana allows', cat: 'ux', tier: 'Mid', size: 'S', minK: 50,  maxK: 95,   impact: 8.0, highlight: true,
-    labels: ['bug','sim','ui'],
-    costWhy: 'Focused fix tracking queued mana spend in ui/sim + Vitest unit tests. Mid tier, 1 pass.',
-    deps: 'None.',
-    rec: 'Great immediate warm-up PR: real player bug, cheap tokens, clean fix.' },
   { n: 85,  short: 'Look tints',  title: 'Make terrain and foliage tints tunable in the Look panel', cat: 'ux', tier: 'Mid', size: 'S', minK: 75,  maxK: 140,  impact: 8.2, highlight: true,
     labels: ['enhancement','render','ui','dev-tools'],
     costWhy: 'Exposes existing uniforms in Look panel UI + 1 WebGPU check. Mid tier.',
@@ -249,10 +244,10 @@ const ISSUES = [
 const ROADMAP = [
   {
     phase: 'Phase 0 — Immediate Unblockers & Cheap Wins (Do First)',
-    est: '~140k – 270k tokens total',
+    est: '~95k – 190k tokens total',
     badge: 'Start Here',
-    desc: 'Zero-waste setup: lock roof design, fix the paused-brush bug, and add live Look-panel tint sliders so every graphics PR after this takes fewer passes.',
-    items: [143, 135, 85, 142],
+    desc: 'Zero-waste setup: lock roof design and add live Look-panel tint sliders so every graphics PR after this takes fewer passes.',
+    items: [143, 85, 142],
   },
   {
     phase: 'Phase 1 — High-ROI Visual & Gameplay Foundation',
@@ -485,7 +480,7 @@ function buildSvg(mode) {
   lines.push(`    </style>`);
   lines.push(`  </defs>`);
   lines.push(`  <rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="10" fill="${t.bg}" stroke="${t.border}" />`);
-  lines.push(`  <text x="${pad.left}" y="26" fill="${t.text}" font-size="15" font-weight="700">Open Backlog: Estimated Token Cost vs. Player &amp; Visual Impact (42 Issues + 2 Epics)</text>`);
+  lines.push(`  <text x="${pad.left}" y="26" fill="${t.text}" font-size="15" font-weight="700">Open Backlog: Estimated Token Cost vs. Player &amp; Visual Impact (${ISSUES.length} Issues + 2 Epics)</text>`);
   lines.push(`  <text x="${pad.left}" y="44" fill="${t.muted}" font-size="11.5">Log-scale token budget (context + multi-pass WebGPU checks + review). Circle size = AGENTS.md model tier (largest = Top + max effort).</text>`);
 
   let lx = pad.left;
@@ -717,7 +712,7 @@ function buildInteractiveHtml() {
   <div class="wrap">
     <header>
       <div>
-        <div class="eyebrow">godgame-ai Backlog Analysis · 44 Open Issues (42 Actionable + 2 Epics)</div>
+        <div class="eyebrow">godgame-ai Backlog Analysis · ${ISSUES.length + 2} Open Issues (${ISSUES.length} Actionable + 2 Epics)</div>
         <h1>Effort, Token Cost &amp; Recommended Priority Map</h1>
         <p class="sub">
           Token estimates factor in <strong>AGENTS.md</strong> model tiers (Epic #78 graphics require Top tier + max effort + multi-pass WebGPU screenshots + Top review, ~2.5–3.5× Mid-tier code tasks).

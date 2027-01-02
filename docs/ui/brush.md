@@ -17,7 +17,7 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
   targeted, so jitter on the edge of a just-raised tile can't double-step. Repeat ticks re-pick under the last pointer position
   (a panning camera keeps working), but a re-pick that lands on a neighbour keeps the current cadence instead of firing an extra
   step. Every emit first asks `canEdit(x, z, op)`; a blocked tile (the edit would move a corner inside enemy territory, or too
-  little mana, from [`canEditTile`](../../src/sim/actions.ts#L88)) emits nothing and uses up no timing
+  little mana, from [`canEditTile`](../../src/sim/actions.ts#L89)) emits nothing and uses up no timing
   ([sculpt cost](../sim/sculpt-cost-and-territory.md)).
 - **Drag-to-level** ([#117](https://github.com/RandoRos/godgame-ai/issues/117), when `cornerHeights` is passed, as `main.ts` and
   `previewMain.ts` do): the first tile gets the armed op (a click is one step, a hold repeats it). When the pointer first moves
@@ -30,7 +30,7 @@ The logic is in the DOM-free state machine [`createInputController`](../../src/u
   can disturb shared corners of tiles already passed; re-entering a tile corrects it.
   - **Queued edits.** Emitted actions wait in `world.actions` until the next `tickWorld` (100 ms at 1×, longer when slowed,
     never while paused). `cornerHeights` must therefore return the heights *after* the queue: `main.ts` and `previewMain.ts` pass
-    [`createQueuedHeights`](../../src/sim/actions.ts#L286)`().cornerHeights(world, x, z)` ([actions](../sim/actions.md#projecting-the-queue)).
+    [`createQueuedHeights`](../../src/sim/actions.ts#L325)`().cornerHeights(world, x, z)` ([actions](../sim/actions.md#projecting-the-queue)).
     Without that, a fast drag or a paused hold would queue steps against stale heights and overshoot the target. The controller
     keeps no prediction of its own.
   - **`levelOp()`** on the handle returned by `attachInput` (and on the controller) reports, once the target is captured, the op

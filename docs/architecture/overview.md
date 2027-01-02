@@ -4,7 +4,7 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 
 | Folder | Owns | Imports | Key entry points |
 |---|---|---|---|
-| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L33), [`tickWorld`](../../src/sim/world.ts#L94), [`queueAction`](../../src/sim/actions.ts#L102), [`drainEvents`](../../src/sim/events.ts#L19) |
+| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L33), [`tickWorld`](../../src/sim/world.ts#L94), [`queueAction`](../../src/sim/actions.ts#L103), [`drainEvents`](../../src/sim/events.ts#L19) |
 | `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L115), [`RenderSettings`](../../src/render/settings.ts#L7) |
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L60), [`attachInput`](../../src/ui/brush.ts#L311) |
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L18), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L19) |
@@ -55,13 +55,13 @@ them in reverse and clears `#app`; `boot()` checks `disposed` after every `await
 7. [`view.update`](../../src/render/worldView.ts#L481)`(world, events)` syncs render state. With `events` given it rebuilds only what
    the events say changed (terrain, houses, swamps, banners) and spawns effects.
 8. Brush feedback, cursor and the [inspect tooltip](../ui/inspect-tooltip.md) follow the power bar and command bar state
-   (with [`canEditTile`](../../src/sim/actions.ts#L88) for the hovered tile while Raise/Lower is armed), then minimap, power
+   (with [`canEditTile`](../../src/sim/actions.ts#L89) for the hovered tile while Raise/Lower is armed), then minimap, power
    bar, command bar, HUD and game-over overlay update from `world`.
 9. [`view.render()`](../../src/render/worldView.ts#L584) draws: LOD and culling, sky and water uniforms, the optional ocean
    reflection pass, then either the post pipeline or a direct render.
 
 Input does not touch the world directly. Pointer and key handlers call `emit`, which calls
-[`queueAction`](../../src/sim/actions.ts#L102). Queued actions apply at the start of the next `tickWorld`.
+[`queueAction`](../../src/sim/actions.ts#L103). Queued actions apply at the start of the next `tickWorld`.
 Power actions arrive from the UI with integer tile coordinates; `emit` in `main.ts` shifts them to the
 tile centre (`x + 0.5`, `z + 0.5`) because the sim treats power targets as continuous points.
 

@@ -1,5 +1,5 @@
 import {
-  createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, canEditTile, createQueuedHeights,
+  createTerrain, createWorld, tickWorld, mulberry32, queueAction, drainEvents, POWER_COST, SCULPT_COST, createQueuedHeights,
 } from './sim';
 import type { PlayerAction } from './sim';
 import { createWorldView } from './render';
@@ -124,11 +124,13 @@ async function boot(): Promise<void> {
     brush.pulse();
     queueAction(world, a.kind === 'power' ? { ...a, x: a.x + 0.5, z: a.z + 0.5 } : a);
   };
+  // Drag-to-level and paused mana/cooldown checks read the projected state after queued actions (#117, #135).
+  const queuedHeights = createQueuedHeights();
   const powerSource: PowerSource = {
     selected: () => powerBar.selected(),
-    affordable: (id) => powerBar.affordable(id),
+    affordable: (id) => queuedHeights.canAffordPower(world, 0, id),
     terrainMode: () => powerBar.terrainMode(),
-    canEdit: (x, z, op) => canEditTile(world, 0, x, z, op).ok,
+    canEdit: (x, z, op) => queuedHeights.canEdit(world, 0, x, z, op).ok,
     orderTarget: () => commandBar.orderTarget(),
     onOrderIssued: () => commandBar.setOrderTarget(null),
     onRightCancel: () => {
@@ -136,8 +138,6 @@ async function boot(): Promise<void> {
       else if (powerBar.hasActiveTool()) powerBar.clearAll();
     },
   };
-  // Drag-to-level reads heights after the still-queued edits, so fast drags and paused holds don't overshoot (#117).
-  const queuedHeights = createQueuedHeights();
   const input = attachInput(dom, picker, powerSource, emit, {
     cornerHeights: (x, z) => queuedHeights.cornerHeights(world, x, z),
     onHover: (p, screen) => {
@@ -249,7 +249,7 @@ async function boot(): Promise<void> {
     // else the armed tool inverted while Shift/Ctrl is held. Warn (never block) before it costs the player houses (#115).
     const level = tMode !== null ? input.levelOp() : null;
     const op = level === 'raise' || level === 'lower' ? level : effectiveTerrainOp(tMode, brush.inverted());
-    const editCheck = op !== null && level !== 'level' && lastPick ? canEditTile(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
+    const editCheck = op !== null && level !== 'level' && lastPick ? queuedHeights.canEdit(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
     const warning = op !== null && level !== 'level' && lastPick && editCheck?.ok ? editWarnings.evaluate(world, 0, lastPick.tile.x, lastPick.tile.z, op) : null;
     const mode = order !== null ? { kind: 'none' as const } : brushModeOf(powerBar, editCheck ? !editCheck.ok : false, level, warning !== null);
     const wave = mode.kind === 'power' && mode.power === 'tsunami' ? tsunamiPreview.evaluate(world, lastPick?.tile ?? null) : null;
@@ -262,7 +262,10 @@ async function boot(): Promise<void> {
     inspectTip.setEditWarning(warning?.text ?? null);
     inspectTip.update(world, order === null && mode.kind === 'none');
     minimap.update(world, camCtl, now);
-    powerBar.update(world);
+    powerBar.update(world, {
+      mana: queuedHeights.mana(world, 0),
+      cooldownLeft: (id) => queuedHeights.powerCooldownLeft(world, 0, id),
+    });
     commandBar.update(world);
     hud.update(world);
     gameOver.update(world);

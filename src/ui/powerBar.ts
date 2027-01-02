@@ -44,9 +44,15 @@ export interface PowerBarOptions {
   showMana?: boolean;
 }
 
+/** Optional projected mana/cooldown overrides (e.g. accounting for queued edits while paused, #135). */
+export interface PowerBarProjection {
+  mana?: number;
+  cooldownLeft?(id: PowerId): number;
+}
+
 export interface PowerBar {
-  /** Refresh affordability and the mana orb from tribe 0 mana. Call once per frame. */
-  update(world: WorldState): void;
+  /** Refresh affordability and the mana orb from tribe 0 mana (or projected mana while queued). Call once per frame. */
+  update(world: WorldState, projected?: PowerBarProjection): void;
   selected(): PowerId | null;
   /** Programmatic selection (null deselects). Fires onSelect if it changes. */
   select(id: PowerId | null): void;
@@ -380,8 +386,8 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
   window.addEventListener('keydown', onKey);
 
   return {
-    update(world: WorldState): void {
-      const mana = world.mana[PLAYER_TRIBE];
+    update(world: WorldState, projected?: PowerBarProjection): void {
+      const mana = projected?.mana ?? world.mana[PLAYER_TRIBE];
       if (terrainCost > 0) {
         const ok = canAfford(mana, terrainCost);
         if (ok !== terrainAffordable) {
@@ -390,7 +396,7 @@ export function createPowerBar(container: HTMLElement, opts: PowerBarOptions): P
         }
       }
       for (const { def, el, cd, cdText } of buttons) {
-        const left = powerCooldownLeft(world, PLAYER_TRIBE, def.id);
+        const left = projected?.cooldownLeft ? projected.cooldownLeft(def.id) : powerCooldownLeft(world, PLAYER_TRIBE, def.id);
         if (left !== (coolLeft.get(def.id) ?? 0)) {
           coolLeft.set(def.id, left);
           el.classList.toggle('gg-cool', left > 0);
