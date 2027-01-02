@@ -7,7 +7,7 @@ rivers block walkers unless settlers bridge them. Pure and deterministic.
 
 ## Data
 
-Stored in `world.ecology` ([`WorldEcology`](../../src/sim/types.ts#L107)), arrays of `size × size` tiles, index `z * size + x`:
+Stored in `world.ecology` ([`WorldEcology`](../../src/sim/types.ts#L155)), arrays of `size × size` tiles, index `z * size + x`:
 
 | Field | Type | Meaning |
 |---|---|---|

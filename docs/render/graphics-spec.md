@@ -90,9 +90,10 @@ This document maps Three.js **r188** (`WebGPURenderer` + TSL) rendering technolo
   * Dark basalt rock with scrolling glowing magma fissures driven by `emissiveNode` + `BloomNode` + `AgXToneMapping` for natural yellow-white hot cores.
 * **Swamp:**
   * Murky green-brown depth-tinted water plane with animated bubbling normal/displacement ripples and low ground mist particles.
-* **Earthquake & Flood:**
+* **Earthquake & Tsunami:**
   * Earthquake: fractured rock decals, dust burst emitters, and camera shake.
-  * Flood: rising translucent water plane reusing the depth-foam TSL water shader.
+  * Tsunami (#44): a breaking wave with foam that rises at `world.tsunamis[i].origin`, rolls inland along `dir` over the
+    predicted tiles in their hit order (`tiles[].tick`), then drains back until `recedeTick`.
 
 ---
 

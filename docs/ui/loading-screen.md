@@ -67,7 +67,7 @@ which also compiles initially hidden banners, effects and prop meshes; they were
 | `land` Shaping the land | `createTerrain`, `createWorld` (hydrology, ecology) | 1 | 25 ms | 170 ms | 33 ms |
 | `paint` Painting the world | `createWorldView` (texture bakes, sky, materials; starts `renderer.init()`), every HUD widget, first full `view.update(world)` | 6 | 800 ms | 860 ms | 900 ms |
 | `renderer` Waking the renderer | awaits `view.ready`, logs the backend | 0.5 | 2 ms | 3 ms | 2 ms |
-| `shaders` Compiling shaders | [`view.warmUp`](../../src/render/worldView.ts#L734): `renderer.compileAsync(scene, camera)` with hidden objects temporarily shown, per-pipeline progress | 4 | 170 ms | 1120 ms | 860 ms |
+| `shaders` Compiling shaders | [`view.warmUp`](../../src/render/worldView.ts#L745): `renderer.compileAsync(scene, camera)` with hidden objects temporarily shown, per-pipeline progress | 4 | 170 ms | 1120 ms | 860 ms |
 | `light` First light | two warm-up `update` + `render` frames | 2 | 260 ms | not logged | 780 ms (6060 ms cold) |
 
 Time to reveal (from navigation): about 1.3 to 1.7 s warm on WebGPU, 2.9 s cold; 2.7 s warm on WebGL2, 8 s cold.

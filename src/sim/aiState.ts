@@ -4,6 +4,7 @@
 // Unlike the index it cannot be rebuilt from WorldState: a cloned or deserialized world starts with a fresh
 // memory (not provoked, no wave, no cooldown; a wave in progress drafts a fresh budget).
 import { PACING } from './pacing';
+import { predictTsunami } from './tsunami';
 import type { PowerId, TribeId, WorldState } from './types';
 
 export interface AiMemory {
@@ -112,13 +113,18 @@ export function isProvoked(world: WorldState, tribe: TribeId): boolean {
 }
 
 /**
- * True when a power cast by `caster` at (x, z) counts as an attack on the other tribe: Flood always does
- * (it is global); Earthquake and Swamp do when an enemy house lies within `aiProvokeRadius` tiles (Chebyshev).
+ * True when a power cast by `caster` at (x, z) counts as an attack on the other tribe: when an enemy house lies within
+ * `aiProvokeRadius` tiles (Chebyshev) of the target, and for a Tsunami also when its predicted path
+ * (`predictTsunami`) reaches an enemy house.
  */
 export function powerProvokes(world: WorldState, caster: TribeId, power: PowerId, x: number, z: number): boolean {
-  if (power === 'flood') return true;
   const r = PACING.aiProvokeRadius;
   for (const h of world.houses)
     if (h.tribe !== caster && Math.max(Math.abs(h.x - x), Math.abs(h.z - z)) <= r) return true;
-  return false;
+  if (power !== 'tsunami') return false;
+  const plan = predictTsunami(world, x, z);
+  if (!plan) return false;
+  const n = world.terrain.size;
+  const hit = new Set(plan.tiles.map((c) => c.z * n + c.x));
+  return world.houses.some((h) => h.tribe !== caster && hit.has(Math.floor(h.z) * n + Math.floor(h.x)));
 }
