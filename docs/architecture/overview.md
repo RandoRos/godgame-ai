@@ -4,13 +4,8 @@ The code is split into three modules with one-way dependencies, plus an entry fi
 
 | Folder | Owns | Imports | Key entry points |
 |---|---|---|---|
-<<<<<<< HEAD
 | `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L33), [`tickWorld`](../../src/sim/world.ts#L94), [`queueAction`](../../src/sim/actions.ts#L106), [`drainEvents`](../../src/sim/events.ts#L19) |
 | `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L120), [`RenderSettings`](../../src/render/settings.ts#L7) |
-=======
-| `src/sim/` | Terrain, people, houses, powers, AI, hydrology, ecology, events. Pure TypeScript. | Nothing outside `src/sim`. | [`createWorld`](../../src/sim/world.ts#L33), [`tickWorld`](../../src/sim/world.ts#L94), [`queueAction`](../../src/sim/actions.ts#L106), [`drainEvents`](../../src/sim/events.ts#L19) |
-| `src/render/` | Draws a `WorldState` with three.js `WebGPURenderer` (WebGPU, with automatic WebGL2 fallback). Never writes sim state. | `three`, sim types. | [`createWorldView`](../../src/render/worldView.ts#L120), [`RenderSettings`](../../src/render/settings.ts#L7) |
->>>>>>> origin/main
 | `src/ui/` | Camera, picking, pointer input, HUD widgets, debug and settings panels. Changes the world only by queueing actions. | `three`, `src/sim`. | [`createCameraController`](../../src/ui/camera.ts#L60), [`attachInput`](../../src/ui/brush.ts#L311) |
 | `src/main.ts` | Creates terrain, world, view and every widget, runs the fixed-timestep loop. | Everything. | [`TICK_MS`](../../src/main.ts#L18), [`MAX_STEPS_PER_FRAME`](../../src/main.ts#L19) |
 | `src/docs/` | The interactive `docs.html` reference. | `src/sim`, `src/render/settings.ts`, three.js-free UI helpers. | [`src/docs/main.ts`](../../src/docs/main.ts) |
