@@ -94,7 +94,7 @@ band sits where both shares meet below `SEA_Y + 0.55`. Outside the map and with 
 | `G` (oceanWaves.ts) | `9.8 × 0.32` | Game-scale gravity (one unit is a tile). |
 | `windAngle` (ocean.ts) | 0.62 rad | Wind direction for the spectrum. |
 | [`DEFAULT_REFLECTION_CULL`](../../src/render/ocean.ts#L84) | list of prefixes | Grass, flowers, bushes, rocks, walkers, small props, animals, VFX, `rivers`, `river-falls`, `river-mist` and `river-rocks` are not reflected. |
-| Water colours | `uShallowCol` / `uDeepCol` / `uSubsurfaceCol` + adaptive `uAbsorb` from [`seaWaterPalette`](../../src/render/look.ts#L248) | Default `#14ada8`: shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB converted to linear) by depth; live-overridable via `applyLook`. |
+| Water colours | `uShallowCol` / `uDeepCol` / `uSubsurfaceCol` + adaptive `uAbsorb` from [`seaWaterPalette`](../../src/render/look.ts#L279) | Default `#14ada8`: shallow `(0.08, 0.68, 0.66)` to deep `(0.032, 0.21, 0.36)` (sRGB converted to linear) by depth; live-overridable via `applyLook`. |
 
 ## Textures (`oceanTextures.ts`)
 
@@ -109,6 +109,6 @@ Generated once on the CPU with fixed seeds: [`makeWaterNormalTexture`](../../src
 | Wave size and chop at runtime | `waveHeight`, `waveChoppiness` settings. |
 | Wavelength range | `maxLen`/`minLen` defaults of `makeSpectrum`. |
 | Refraction / depth guard / dispersion | [`sampleRefractedScene`](../../src/render/waterViewport.ts#L96) in `waterViewport.ts`. |
-| Water colour | [`DEFAULT_LOOK`](../../src/render/look.ts#L99) / [`seaWaterPalette`](../../src/render/look.ts#L248) (or live via `ocean.applyLook`). |
+| Water colour | [`DEFAULT_LOOK`](../../src/render/look.ts#L115) / [`seaWaterPalette`](../../src/render/look.ts#L279) (or live via `ocean.applyLook`). |
 | What appears in reflections | `DEFAULT_REFLECTION_CULL`. |
 | Reflection cost | `reflectionScale`, or turn `reflections` off (the `low` preset does). |

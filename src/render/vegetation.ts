@@ -9,6 +9,7 @@ import { surfaceHeight } from './terrainMesh';
 import { layoutSettlements, isClaimed, CLAIM_RES } from './props';
 import type { SettlementLayout } from './props';
 import { ChunkedInstances } from './instanceChunks';
+import { foliageLookPalette, type FoliageLookKey, type LookSettings } from './look';
 import { FOLIAGE_LOOKS, FoliageTextures, createFoliageSun, foliageMaterial, leafCardMaterial, loadLeafCards, tuftMaterial } from './foliage';
 import { geometricNormalMRT } from './sceneNormals';
 import { ContactSkirts, SkirtCells, createContactShadowMaterial, PLANT_SKIRTS, PLANT_SKIRT_SOFT } from './contactShadows';
@@ -701,6 +702,8 @@ export interface VegetationLayer {
   setGrass(on: boolean): void;
   /** Per frame: world direction toward the sun and its colour × intensity (foliage translucency). */
   setSun(dir: THREE.Vector3, color: THREE.Color, intensity: number): void;
+  /** Live-update foliage leaf & trunk tint multipliers from the Look panel without rebuilding geometry (#85). */
+  applyLook(look: Pick<LookSettings, FoliageLookKey>): void;
   /** Resolves once the foliage detail maps and leaf-card atlas have loaded (or failed cleanly). */
   ready(): Promise<void>;
   /** Bumped when shadow-casting instances change. */
@@ -1019,6 +1022,13 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
     setSun(dir, color, intensity) {
       sun.dir.value.copy(dir);
       sun.color.value.copy(color).multiplyScalar(intensity);
+    },
+    applyLook(look) {
+      const p = foliageLookPalette(look);
+      broadleafMat.setTint(p.broadleaf, p.trunk);
+      cardMat.setTint(p.broadleaf);
+      bushMat.setTint(p.bush, p.trunk);
+      coniferMat.setTint(p.conifer, p.trunk);
     },
     ready() {
       return Promise.all([foliageTex.ready(), cardAtlas.ready]).then(() => {});

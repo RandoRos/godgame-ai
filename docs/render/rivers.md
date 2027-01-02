@@ -68,7 +68,7 @@ waters match. It compiles to WGSL and GLSL. Inputs: `uv`, `aWater` (steep, foam,
 - **Lighting**: sky + drifting cloud reflections ([`makeSkyCloudReflFn`](../../src/render/waterViewport.ts#L152)), bank occlusion
   (two steps along the reflected ray over the height field), restrained Fresnel on steep chutes so cascades show their foam
   threads rather than turning into sky mirrors, GGX sun glints, and Beer–Lambert body colour
-  (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L279), live-overridable via `applyLook`).
+  (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L310), live-overridable via `applyLook`).
 - **White water**: fall-face streaks, rapids on fast reaches, crisp downstream chute whitewater threads on sloped reaches,
   lip and plunge churn (`aWater.y`, reduced on fall faces so cascades stay streaked rather than flat white), dimensional
   sun/sky-shaded waterfall foam (warm sunlit crests, cool shadowed troughs), shore and scene-depth boulder contact foam, and
@@ -92,7 +92,7 @@ Tuning knobs are listed in [tuning](../tuning.md#water-look).
 | `river-wheels` | `InstancedMesh` of spinning watermill wheels. | 1 |
 | `river-rocks` | `InstancedMesh` of bank rocks (3 wet stones per instance, per-instance yaw, scale and squash, and a hashed tint: cool slate, warm stone or mossy grey). Excluded from the ocean reflection. | 1 |
 
-Every mesh stays within 7 vertex buffers ([`countVertexBuffers`](../../src/render/propsKit.ts#L212)); `tests/renderFreshwater.test.ts`
+Every mesh stays within 7 vertex buffers ([`countVertexBuffers`](../../src/render/propsKit.ts#L208)); `tests/renderFreshwater.test.ts`
 checks it on the fixture.
 
 ## Falls

@@ -24,11 +24,6 @@ const CATEGORIES = {
 // impact = 1..10 combined player & visual end-goal value.
 const ISSUES = [
   // Decisions & Blockers
-  { n: 143, short: 'Roofs',       title: 'Design: roof colours, natural materials or tribe-tinted', cat: 'decision', tier: 'Fast', size: 'XS', minK: 15,  maxK: 35,   impact: 8.5, highlight: true,
-    labels: ['art','render','design'],
-    costWhy: 'Textures already prepared in docs/art/textures/. Once you pick Natural vs Hybrid vs Tribe-tinted, flipping albedo/tint is tiny.',
-    deps: 'Unblocks #102 palette balance and locks village look.',
-    rec: 'Decide first (takes 1 minute). Natural roofs + clear tribe banners/trim match end-goal concepts best.' },
   { n: 142, short: 'CI scope',    title: 'Add CI workflow (blocked: token needs workflow scope)', cat: 'decision', tier: 'Fast', size: 'XS', minK: 5,   maxK: 15,   impact: 5.5,
     labels: ['dev-tools','build'],
     costWhy: 'Commit db74b25 is already written locally; blocked only by GitHub PAT missing workflow scope.',
@@ -56,11 +51,6 @@ const ISSUES = [
     costWhy: 'Focused fix tracking queued mana spend in ui/sim + Vitest unit tests. Mid tier, 1 pass.',
     deps: 'None.',
     rec: 'Great immediate warm-up PR: real player bug, cheap tokens, clean fix.' },
-  { n: 85,  short: 'Look tints',  title: 'Make terrain and foliage tints tunable in the Look panel', cat: 'ux', tier: 'Mid', size: 'S', minK: 75,  maxK: 140,  impact: 8.2, highlight: true,
-    labels: ['enhancement','render','ui','dev-tools'],
-    costWhy: 'Exposes existing uniforms in Look panel UI + 1 WebGPU check. Mid tier.',
-    deps: 'Force-multiplier for #102, #89, #90 (avoids code-edit-reload loops!).',
-    rec: 'Do right before #102/#89 — pays back its token cost in faster art passes.' },
   { n: 96,  short: 'Camera UX',   title: 'Camera: keyboard rotation, trackpad gestures and tilt', cat: 'ux', tier: 'Mid', size: 'S', minK: 85,  maxK: 160,  impact: 7.8, highlight: true,
     labels: ['enhancement','ui'],
     costWhy: 'Self-contained in src/ui/camera.ts + unit tests + quick browser gesture check.',
@@ -249,10 +239,10 @@ const ISSUES = [
 const ROADMAP = [
   {
     phase: 'Phase 0 — Immediate Unblockers & Cheap Wins (Do First)',
-    est: '~140k – 270k tokens total',
+    est: '~55k – 110k tokens total',
     badge: 'Start Here',
-    desc: 'Zero-waste setup: lock roof design, fix the paused-brush bug, and add live Look-panel tint sliders so every graphics PR after this takes fewer passes.',
-    items: [143, 135, 85, 142],
+    desc: 'Remaining Phase 0 unblockers: paused-brush mana fix (#135) and CI workflow push (#142).',
+    items: [135, 142],
   },
   {
     phase: 'Phase 1 — High-ROI Visual & Gameplay Foundation',
@@ -485,7 +475,7 @@ function buildSvg(mode) {
   lines.push(`    </style>`);
   lines.push(`  </defs>`);
   lines.push(`  <rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="10" fill="${t.bg}" stroke="${t.border}" />`);
-  lines.push(`  <text x="${pad.left}" y="26" fill="${t.text}" font-size="15" font-weight="700">Open Backlog: Estimated Token Cost vs. Player &amp; Visual Impact (42 Issues + 2 Epics)</text>`);
+  lines.push(`  <text x="${pad.left}" y="26" fill="${t.text}" font-size="15" font-weight="700">Open Backlog: Estimated Token Cost vs. Player &amp; Visual Impact (${ISSUES.length} Issues + 2 Epics)</text>`);
   lines.push(`  <text x="${pad.left}" y="44" fill="${t.muted}" font-size="11.5">Log-scale token budget (context + multi-pass WebGPU checks + review). Circle size = AGENTS.md model tier (largest = Top + max effort).</text>`);
 
   let lx = pad.left;
@@ -717,7 +707,7 @@ function buildInteractiveHtml() {
   <div class="wrap">
     <header>
       <div>
-        <div class="eyebrow">godgame-ai Backlog Analysis · 44 Open Issues (42 Actionable + 2 Epics)</div>
+        <div class="eyebrow">godgame-ai Backlog Analysis · ${ISSUES.length + 2} Open Issues (${ISSUES.length} Actionable + 2 Epics)</div>
         <h1>Effort, Token Cost &amp; Recommended Priority Map</h1>
         <p class="sub">
           Token estimates factor in <strong>AGENTS.md</strong> model tiers (Epic #78 graphics require Top tier + max effort + multi-pass WebGPU screenshots + Top review, ~2.5–3.5× Mid-tier code tasks).

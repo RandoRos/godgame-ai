@@ -14,9 +14,9 @@ import { decodeImageRgba, packPhotoLayer, type DeriveParams } from './terrainPho
  * models and the texture only adds variation. Until the images arrive (or if they fail) every layer is neutral
  * (albedo = mean, flat normal), which renders the plain vertex colours.
  *
- * Memory: 4 layers × 512² × 4 B × 2 arrays = 8 MB, 10.7 MB with mips. Download: about 1 MB of WebP.
+ * Memory: 6 layers × 512² × 4 B × 2 arrays = 12 MiB, 16 MiB with mips. Download: about 1.2 MB of WebP.
  */
-export const BUILDING_LAYERS = { stone: 0, thatch: 1, plaster: 2, timber: 3 } as const;
+export const BUILDING_LAYERS = { stone: 0, thatch: 1, plaster: 2, timber: 3, shingle: 4, slate: 5 } as const;
 export type BuildingLayer = keyof typeof BUILDING_LAYERS;
 export const BUILDING_LAYER_NAMES = Object.keys(BUILDING_LAYERS) as BuildingLayer[];
 export const BUILDING_TEX_SIZE = 512;
@@ -33,6 +33,8 @@ export const BUILDING_TILE: Record<BuildingLayer, readonly [number, number]> = {
   thatch: [0.56, 0.56],
   plaster: [0.7, 0.7],
   timber: [0.36, 0.36],
+  shingle: [0.36, 0.36],
+  slate: [0.34, 0.34],
 };
 /** Timber tile for beams and posts: wider planks so a plank seam rarely splits a beam, grain stretched 2×. */
 export const WOOD_TILE: readonly [number, number] = [0.6, 1.2];
@@ -43,6 +45,8 @@ export const BUILDING_PARAMS: Record<BuildingLayer, Pick<DeriveParams, 'roughLo'
   thatch: { roughLo: 0.98, roughHi: 0.8, cavLo: 0.7, cavHi: 1.0 },
   plaster: { roughLo: 0.95, roughHi: 0.84, cavLo: 0.86, cavHi: 1.0 },
   timber: { roughLo: 0.92, roughHi: 0.7, cavLo: 0.74, cavHi: 1.0 },
+  shingle: { roughLo: 0.94, roughHi: 0.72, cavLo: 0.76, cavHi: 1.0 },
+  slate: { roughLo: 0.86, roughHi: 0.6, cavLo: 0.76, cavHi: 1.0 },
 };
 
 export function buildingAlbedoUrl(layer: BuildingLayer, base = '/'): string {
