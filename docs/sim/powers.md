@@ -94,9 +94,10 @@ the sim):
 
 Each tick, `stepTsunamis` emits `tsunamiHit` at landfall, then hits together every tile whose `tick` has come:
 1. People on those tiles die: `applyDisasterCasualties` with `TSUNAMI_CASUALTIES`, intensity `1 − d / tsunamiReach`
-   (1 at the coast). A walker is hit at most once per wave. The cap `tsunamiMaxKillShare` (50%) applies per batch, to the
-   people on the tiles hit that tick. Walkers: hit chance 40% to 80%, loss 1 to 4 (cause `tsunami`). Houses lose 30% to
-   60% of their people, keeping at least one.
+   (1 at the coast). A walker is hit at most once per wave. `tsunamiMaxKillShare` is 1 (no cap per batch). Walkers: hit
+   chance 85% to 100%, and a hit walker drowns outright (`tsunamiWalkerLoss` = `maxStrength`, cause `tsunami`). Houses
+   lose 75% to 95% of their people, keeping at least one. About 85% of the people in the path die (20-seed test, range
+   about 80–92%); the survivors are mostly in the far half of the reach.
 2. Every house on those tiles is destroyed ([`destroyHouse`](../../src/sim/people.ts#L326)): `houseDestroyed`, and its
    survivors walk out on the nearest land tile (as when a tile tilts). They are not hit again by the same wave.
 

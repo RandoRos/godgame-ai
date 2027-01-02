@@ -16,7 +16,7 @@ The interactive [`docs.html`](../../docs.html) page lists these values live and 
 | [`startWalkers`](../../src/sim/pacing.ts#L9) | 4 | walkers | | Walkers per tribe from `createWorld`. | `START_WALKERS` in world.ts |
 | [`walkerMoveTicks`](../../src/sim/pacing.ts#L11) | 15 | ticks | 1.5 s | Step period of a settling walker. On a road tile the period is `max(4, round(period × 0.75))`. | `stepPeople` |
 | [`marchMoveTicks`](../../src/sim/pacing.ts#L13) | 10 | ticks | 1.0 s | Step period under `gather` or `attack`, and for settle-stance walkers that are engaging an enemy, recalling, or marching to an Expand banner. Same road rule. | `stepPeople` |
-| [`settleChance`](../../src/sim/pacing.ts#L15) | 0.05 | per tick | ~2 s mean wait | Chance a walker standing on a valid building site founds a tent this tick (settle stance, not engaging, recalling or expanding away). | `stepPeople` |
+| [`settleChance`](../../src/sim/pacing.ts#L18) | 0.05 | per tick | ~2 s mean wait | Chance a walker standing on a valid building site founds a tent this tick (settle stance, not engaging, recalling or expanding away). | `stepPeople` |
 | [`settleSiteChance`](../../src/sim/pacing.ts#L22) | `[0, 0.002, 1, 1, 1, 1]` | × settleChance, by supported level | tent-only land: ~17 min of standing on it | Multiplier on `settleChance` by the level the site's land supports (#114). Below 1 the walker does not wait on the site: it rolls while standing there and otherwise walks on, so roomy land fills first. | `stepPeople` |
 | [`settleChoosyHouses`](../../src/sim/pacing.ts#L27) | 8 | houses | | Below this many houses a tribe is less choosy: `settleSiteChance` rises linearly toward 1 as its house count falls to 0, so a young village settles rough land at once (#114). Expand pioneers at their banner always use 1. | `stepPeople` |
 | [`settleSiteScore`](../../src/sim/pacing.ts#L32) | `[0, 0.3, 1.5, 3, 3.5, 4]` | chooseStep score, by supported level | | Score for stepping onto a building site whose land supports that level (#114): settlers head for room to grow. Tiles with no free site get none. | `chooseStep` |
@@ -59,7 +59,7 @@ See [burning houses](combat-stances-banners.md#burning-houses-77).
 |---|---|---|---|---|
 | [`fireStageTicks`](../../src/sim/pacing.ts#L111) | `[0, 80, 200, 1200]` | ticks, per stage | 8 s, 20 s, 2 min | Ignition, fully engulfed, smoldering ruin. The ruin blocks building on its tile until it clears. |
 | [`fireFleeShare`](../../src/sim/pacing.ts#L116) | 0.5 | share of people | | `floor(people × share)` flee as one walker when the house ignites; the rest die. |
-| [`fireSpread`](../../src/sim/pacing.ts#L118) | false | on/off | | Fire spread to houses and forest. Off: fires never spread. |
+| [`fireSpread`](../../src/sim/pacing.ts#L119) | false | on/off | | Fire spread to houses and forest. Off: fires never spread. |
 | [`fireSpreadHouseChance`](../../src/sim/pacing.ts#L120) | 0.003 | chance per tick per house | | With spread on: each burning fire ignites each reachable house within the radius with this chance. |
 | [`fireSpreadForestChance`](../../src/sim/pacing.ts#L122) | 0.004 | chance per tick per tile | | With spread on: same for wooded tiles (`forest ≥ FOREST_TREE_THRESHOLD`). |
 | [`fireSpreadRadius`](../../src/sim/pacing.ts#L124) | 2 | tiles (Chebyshev) | | 2 reaches the nearest possible neighbour house (`minHouseSpacing`). |
@@ -129,10 +129,10 @@ Tsunami tuning (#44). Pairs are [at full reach, at the coast], linear in the dis
 | [`tsunamiTicksPerTile`](../../src/sim/pacing.ts#L232) | 3 | ticks | Time per tile inland (8 tiles = 2.4 s). |
 | [`tsunamiRecedeTicks`](../../src/sim/pacing.ts#L234) | 40 | ticks | The wave stays in `world.tsunamis` this long after its last tile, for the drain-back visual. |
 | [`tsunamiOffshore`](../../src/sim/pacing.ts#L236) | 8 | tiles | How far out at sea the wave rises (its `origin`, for the renderer). |
-| [`tsunamiWalkerHitChance`](../../src/sim/pacing.ts#L238) | [0.4, 0.8] | chance | Chance a walker in the path is hit (once per wave). |
-| [`tsunamiWalkerLoss`](../../src/sim/pacing.ts#L240) | [1, 4] | people | Strength a hit walker loses; at 0 it dies (cause `tsunami`). |
-| [`tsunamiHouseLossShare`](../../src/sim/pacing.ts#L242) | [0.3, 0.6] | share of people | Share of a house's people who die before the house is destroyed; each keeps at least one. |
-| [`tsunamiMaxKillShare`](../../src/sim/pacing.ts#L244) | 0.5 | share of people | Cap on people killed per hit batch (the tiles the front reaches on one tick). |
+| [`tsunamiWalkerHitChance`](../../src/sim/pacing.ts#L238) | [0.85, 1] | chance | Chance a walker in the path is hit (once per wave). |
+| [`tsunamiWalkerLoss`](../../src/sim/pacing.ts#L240) | [8, 8] | people | Strength a hit walker loses: both are `maxStrength`, so a hit walker always drowns (cause `tsunami`). |
+| [`tsunamiHouseLossShare`](../../src/sim/pacing.ts#L242) | [0.75, 0.95] | share of people | Share of a house's people who die before the house is destroyed; each keeps at least one. |
+| [`tsunamiMaxKillShare`](../../src/sim/pacing.ts#L244) | 1 | share of people | Cap on people killed per hit batch (the tiles the front reaches on one tick); 1 = no cap. |
 | [`aiTsunamiMinHouses`](../../src/sim/pacing.ts#L246) | 3 | houses | The rival casts Tsunami only where the predicted path holds at least this many player houses. |
 
 ## Rivers and bridges
