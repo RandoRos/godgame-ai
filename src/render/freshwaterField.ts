@@ -662,9 +662,9 @@ export function buildSurfaceGrid(
         // (Never raise it to the ground: at a cliff-top corner that would drape the sheet up the wall.)
         yy = Math.min(yy, g - 0.05);
         // Dry ground well below the level (outer side of a perched rim): fade the sheet out rather
-        // than draping a glassy film down the slope.
-        // Soft per-vertex ramp by the drop, so a rim reads as a fading edge, not a tile step.
+        // than draping a glassy film down the slope. Outer ring corners beyond reach of wet tiles fade to 0.
         if (Number.isFinite(lo)) fade[v] = 1 - smooth01((lo - g - 0.06) / 0.18);
+        else fade[v] = 0;
         // Against a bank wall that rises out of the water, the sheet in front of the submerged wall
         // keeps the pool's optical depth (else it reads as a milky shallow film over the strata).
         if (g > yy + 0.04) ringBias = Math.max(0, Math.min(0.7, loD * 0.8)) * Math.min(1, (g - yy - 0.04) / 0.08);
