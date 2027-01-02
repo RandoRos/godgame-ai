@@ -7,6 +7,7 @@ export * from './inputLogic';
 export * from './powerBar';
 export * from './highlight';
 export * from './debugPanelLogic';
+export * from './devSandboxLogic';
 export * from './debugPanel';
 export * from './theme';
 export * from './icons';

@@ -11,7 +11,7 @@ import {
   createMinimap, createBrushFeedback, brushModeOf, applyGodCursor, createSettingsPanel, isLookEnabled,
   createCommandBar, createGameOverOverlay, createAlertFeed,
   createLoadingScreen, nextPaint, createInspectTooltip, createAudio, createFireAudio,
-  createEditWarningCache, effectiveTerrainOp, createTsunamiPreviewCache,
+  createEditWarningCache, effectiveTerrainOp, createTsunamiPreviewCache, parseSandbox, applySandboxCheats, formatGameTime,
   type PowerSource, type PickResult,
 } from './ui';
 
@@ -41,8 +41,21 @@ async function boot(): Promise<void> {
   loading.progress(0.4);
   await nextPaint();
   if (disposed) return;
-  const world = createWorld(terrain);
+  // Dev sandbox (`/?sandbox`, dev builds only): a premade world for testing expensive powers. See docs/ui/debug-panel.md.
+  const sandbox = parseSandbox(import.meta.env.DEV, location.search);
+  const world = createWorld(terrain, sandbox?.worldSeed ?? 1);
   const rng = mulberry32(12345);
+  if (sandbox) {
+    for (let i = 0; i < sandbox.warpTicks; i++) {
+      tickWorld(world, rng);
+      if (i % 600 === 0) drainEvents(world);
+    }
+    drainEvents(world);
+    applySandboxCheats(world);
+    console.info(`[sandbox] world seed ${sandbox.worldSeed}, starts at ${formatGameTime(world.tick)}; blue mana stays full, no power cooldowns`);
+  }
+  // One sim step; the sandbox refills the player's mana after each.
+  const step = sandbox ? () => { tickWorld(world, rng); applySandboxCheats(world); } : () => tickWorld(world, rng);
 
   if (!(await stage('paint'))) return;
   // Creates the renderer and starts its async init; texture bakes, sky, materials and layers are built here.
@@ -55,7 +68,7 @@ async function boot(): Promise<void> {
   if (disposed) return;
   const dom = view.renderer.domElement;
   const gy = (x: number, z: number) => groundY(terrain, x, z);
-  const startCam = startingCameraFor(world, 0);
+  const startCam = startingCameraFor(world, sandbox ? 1 : 0); // the sandbox opens on the rival's coastal village
   const camCtl = createCameraController(view.camera, dom, {
     size: terrain.size, groundY: gy, target: startCam.target, yaw: startCam.yaw,
   });
@@ -161,7 +174,7 @@ async function boot(): Promise<void> {
   const debug = createDebugPanel(container, {
     onSpeed: (m) => { speed = m; },
     onPause: (p) => { paused = p; },
-    onStep: () => tickWorld(world, rng),
+    onStep: step,
     onOpenSettings: () => settings.toggle(),
   });
   disposers.push(() => debug.dispose());
@@ -217,7 +230,7 @@ async function boot(): Promise<void> {
     last = now;
     fps += (1000 / Math.max(dt, 1) - fps) * 0.1;
     const { steps } = advanceClock(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME);
-    for (let i = 0; i < steps; i++) tickWorld(world, rng);
+    for (let i = 0; i < steps; i++) step();
     const events = drainEvents(world);
     alerts.pushEvents(events, now);
     alerts.update(now);
