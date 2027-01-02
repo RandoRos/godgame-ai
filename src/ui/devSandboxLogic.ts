@@ -29,9 +29,10 @@ export function parseSandbox(isDev: boolean, search: string): SandboxConfig | nu
   const v = (q.get('sandbox') ?? '').trim().toLowerCase();
   if (v === '0' || v === 'false') return null;
   const seed = Number(q.get('seed'));
-  const warp = Number(q.get('warp'));
+  const warpRaw = (q.get('warp') ?? '').trim();
+  const warp = Number(warpRaw);
   const worldSeed = q.has('seed') && Number.isInteger(seed) && seed >= 1 && seed <= 0x7fffffff ? seed : SANDBOX_WORLD_SEED;
-  const minutes = q.has('warp') && q.get('warp') !== '' && Number.isFinite(warp)
+  const minutes = warpRaw !== '' && Number.isFinite(warp)
     ? Math.min(Math.max(warp, 0), SANDBOX_MAX_WARP_MINUTES)
     : SANDBOX_WARP_MINUTES;
   return { worldSeed, warpTicks: Math.round(minutes * 60 * TICKS_PER_SECOND) };

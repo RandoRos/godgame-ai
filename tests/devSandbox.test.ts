@@ -60,7 +60,7 @@ describe('parseSandbox', () => {
     expect(parseSandbox(true, `?sandbox&warp=${SANDBOX_MAX_WARP_MINUTES}`)!.warpTicks).toBe(SANDBOX_MAX_WARP_MINUTES * 600);
   });
 
-  it.each(['abc', ''])('warp=%s falls back to the default warp', (v) => {
+  it.each(['abc', '', '%20'])('warp=%s falls back to the default warp', (v) => {
     expect(parseSandbox(true, `?sandbox&warp=${v}`)).toEqual(DEFAULT);
   });
 
