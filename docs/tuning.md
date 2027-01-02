@@ -219,7 +219,7 @@ None of the bindings are exported constants; they are literals in the files belo
 | `` ` `` | Toggle debug panel | [`createDebugPanel`](../src/ui/debugPanel.ts#L96) |
 | `Space` / `.` | Pause / single step | debugPanel.ts |
 | `F2` / `G` | Toggle settings panel | [`createSettingsPanel`](../src/ui/settingsPanel.ts#L233) |
-| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L187) |
+| `q` (preview.html only) | Toggle high/low preset | [`startPreview`](../src/render/preview.ts#L197) |
 
 Raise/lower hold: [`createInputController`](../src/ui/brush.ts#L146) steps at once, waits [`HOLD_DELAY_MS`](../src/ui/brush.ts#L60) (330 ms), then repeats every [`HOLD_REPEAT_MS`](../src/ui/brush.ts#L62) (200 ms) ([#116](https://github.com/RandoRos/godgame-ai/issues/116)).
 

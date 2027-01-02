@@ -122,9 +122,9 @@ The Tsunami wave (#44), drawn from `world.tsunamis` every frame (read-only). Art
 [`reference-tsunami-wave.jpg`](../art/reference-tsunami-wave.jpg) (the incoming wall and landfall),
 [`reference-tsunami-flood.jpg`](../art/reference-tsunami-flood.jpg) (the flood over the village), palette from
 [`reference-water.jpg`](../art/reference-water.jpg) and [`reference-riverbanks.jpg`](../art/reference-riverbanks.jpg):
-turquoise to deep teal, white foam, no outlines. [`createTsunamiLayer`](../../src/render/tsunamiFx.ts#L85)`(scene, light?)`
-returns a [`TsunamiLayer`](../../src/render/tsunamiFx.ts#L40) with
-`update(waves, tick, alpha, terrain, ground, camera, terrainChanged)`, `applySettings`, `applyLook`, `stats()` and
+turquoise to deep teal, white foam, no outlines. [`createTsunamiLayer`](../../src/render/tsunamiFx.ts#L105)`(scene, light?)`
+returns a [`TsunamiLayer`](../../src/render/tsunamiFx.ts#L51) with
+`update(waves, tick, alpha, terrain, ground, camera, terrainChanged, houses?)`, `applySettings`, `applyLook`, `stats()` and
 `dispose()`. `worldView.ts` calls `update` on both update paths; `main.ts` passes the sub-tick fraction
 `clock.acc / TICK_MS` as the third argument of `view.update`, so the wave moves smoothly at every game speed. Pure maths
 (phases, wave frame, arrival field, water height and foam) lives in [`tsunamiFxLogic.ts`](../../src/render/tsunamiFxLogic.ts)
@@ -134,33 +134,53 @@ and is unit-tested (`tests/tsunamiFx.test.ts`).
 
 | Mesh | Cap | What it draws |
 |---|---|---|
-| `vfx-tsunami-0..2` | [`MAX_WAVES`](../../src/render/tsunamiFx.ts#L34) = 3 | One pooled grid sheet per wave in the wave's own frame (0.25-tile spacing, 14 tiles wide (`GRID_HALF_W` = 7), up to 128 rows along `dir`). |
-| `vfx-tsunami-spray` | [`MAX_SPRAY`](../../src/render/tsunamiFx.ts#L36) = 1024 (rates halved on Low) | Instanced spray sprites from a procedural spray atlas ([`tsunamiTextures.ts`](../../src/render/tsunamiTextures.ts): clump, sheet, droplets, burst; 256² RGBA8, painted once from a fixed seed). Each particle is a stateless hash of (wave, emitter, index) and the timeline, so frozen or fast-forwarded ticks give the same picture. |
+| `vfx-tsunami-0..2` | [`MAX_WAVES`](../../src/render/tsunamiFx.ts#L36) = 3 | One pooled grid sheet per wave in the wave's own frame (0.25-tile spacing, 24 tiles wide ([`GRID_HALF_W`](../../src/render/tsunamiFxLogic.ts#L39) = 12, wider than the sim band so the swell's ends break as surf on the shore beside it), up to 128 rows along `dir`). |
+| `vfx-tsunami-spray` | [`MAX_SPRAY`](../../src/render/tsunamiFx.ts#L38) = 1024 (rates halved on Low) | Instanced spray sprites from a procedural spray atlas ([`tsunamiTextures.ts`](../../src/render/tsunamiTextures.ts): clump, sheet, droplets, burst; 256² RGBA8, painted once from a fixed seed). Each particle is a stateless hash of (wave, emitter, index) and the timeline, so frozen or fast-forwarded ticks give the same picture. |
+| `vfx-tsunami-wreck` | [`MAX_WRECK`](../../src/render/tsunamiFx.ts#L40) = 160 pieces, [`MAX_HOUSE_REC`](../../src/render/tsunamiFx.ts#L42) = 32 houses | One instanced box mesh (+1 draw while any piece shows): beams, planks and roof slabs in thatch, timber and tribe roof colours. Houses are snapshotted (`TsunamiHouse`, from `world.houses` passed by `worldView`) when a wave takes a slot and resolved at their tile's hit tick, so no sim event or sim change is needed. Pieces are thrown up with the splash, float on the flood surface drifting with the flow, strand at the tideline as it drains and fade a few seconds after the recede. No persistent ruin. |
 
-- **Arrival field.** [`buildWaveField`](../../src/render/tsunamiFxLogic.ts#L179) runs once per wave (and on terrain
+- **Arrival field.** [`buildWaveField`](../../src/render/tsunamiFxLogic.ts#L222) runs once per wave (and on terrain
   change). Land vertices take their arrival time only from the sim's hit tiles (`tiles[].tick`, minus
-  [`ARRIVAL_LEAD`](../../src/render/tsunamiFxLogic.ts#L43) ticks), so the water covers exactly the tiles the sim floods
-  and never climbs a cliff beside the band. Sea vertices interpolate from `castTick` at the origin to `landfallTick` at the coast.
-- **Wave shape.** The crest grows from 0.28 to 1 × [`CREST_HEIGHT`](../../src/render/tsunamiFxLogic.ts#L49) = 3.8
-  (about three cottages) as it nears the coast, is full height across `CREST_HALF_W` = 2.4 tiles either side of the
-  centre line with rounded shoulders and a noise-varied crest line (`crestTaper`), and fades out at the grid side. The
-  profile is built in tiles from the crest speed (`WaveClock.speed`): a steep translucent front face, a lip that curls
-  forward (`curl`), a long back slope, and cap, foot and breaking foam bands (`breaking`, over the last 4 ticks). It
-  collapses into the land bore over 4 ticks after landfall.
-- **Fingered front.** Land vertices arrive up to [`FRONT_JITTER`](../../src/render/tsunamiFxLogic.ts#L143) ticks early
+  [`ARRIVAL_LEAD`](../../src/render/tsunamiFxLogic.ts#L46) ticks). Sea vertices follow the sea timeline from `castTick` at
+  the origin to `landfallTick` at the coast plus [`crestLag`](../../src/render/tsunamiFxLogic.ts#L169) (`field.seaArr`):
+  the crest's ends lag its centre by up to `CREST_BOW` = 4 ticks, so the crest line bows toward the coast.
+- **Flood outline.** A signed box distance to the hit tiles (5×5 search) is pushed in and out by two scales of value
+  noise and a spill/back-off term from the ground slope ([`outlineEdge`](../../src/render/tsunamiFxLogic.ts#L179)), then
+  clamped to at most [`OUTLINE_SPILL`](../../src/render/tsunamiFxLogic.ts#L164) = 1 tile past a hit tile and
+  [`OUTLINE_SHRINK`](../../src/render/tsunamiFxLogic.ts#L166) = 0.7 tiles inside one (a hit tile's centre always stays
+  wet). Spill vertices arrive a little after their nearest hit tile. The shader breaks the edge further with a third,
+  broad noise scale and draws a thin foam rim. The drained wet ground uses the same outline, so it is never a rectangle.
+- **Shore and surf.** Two masks on the sea vertices, a 2-pass box blur across the wave plus a chamfer distance to the
+  nearest dry land vertex: `shore` lowers the swell against a dry cliff beside the band, `burst` turns it into a churned
+  white surf band at the rock foot. Sea vertices are never cut by the cliff mask, so the wave's foot has no sawtooth.
+- **Wave shape.** The crest grows from 0.28 to 1 × [`CREST_HEIGHT`](../../src/render/tsunamiFxLogic.ts#L52) = 5.2
+  (about four cottages) as it nears the coast, is full height across [`CREST_HALF_W`](../../src/render/tsunamiFxLogic.ts#L54)
+  = 5 tiles either side of the centre line and thins to a rounded point 0.75 tiles before the grid side
+  ([`crestTaper`](../../src/render/tsunamiFxLogic.ts#L524), no blunt ends). The profile is built in tiles from the crest
+  speed (`WaveClock.speed`): a concave front face, a lip thrown forward over the top ~30% (`curl`) with a shaded
+  underside, a long back slope. The face under the lip is pulled forward with it but never past the row ahead, so the
+  grid doesn't fold. Breaking (`breaking`) runs from 2.5 ticks before landfall to 0.5 after; then the crest collapses
+  into the land bore over 4 ticks.
+- **Face colour.** Dark teal foot, a bright translucent green-cyan upper third lit through from behind (`glow`,
+  `back`), white only in a narrow band on the lip (cap foam), at the foot and in the breaking zone. Thin streaks from
+  two warped noise scales drag down the face from the lip and fade toward the foot. CPU normals are not flipped to +y:
+  under the lip the face goes past vertical, and a flip lit those patches as open sea (blocky pale patches).
+- **Fingered front.** Land vertices arrive up to [`FRONT_JITTER`](../../src/render/tsunamiFxLogic.ts#L162) ticks early
   by value noise (`field.jit`), never late, so the leading edge is irregular but always over a tile when the sim hits it.
 - **Cascades.** A ground step between two wet vertices stays in the sheet; the shader turns steep land water into falling
-  white water, and [`MAX_FALLS`](../../src/render/tsunamiFxLogic.ts#L53) cascade points (`field.falls`) emit mist.
-  Only a step up to dry land cuts the sheet, so terraces never show glassy walls.
-- **Spray emitters** (all rates × `sprayScale`): crest whitewater and spindrift while incoming; tall landfall plumes
-  and sheets (sharp clumps that erode by an age-driven alpha threshold, stretched along their velocity and turned to the
-  camera about it); front spray along the tiles the sim is hitting; mist at cascade points while water runs over them.
-- **Phases** ([`fxPhase`](../../src/render/tsunamiFxLogic.ts#L60)): incoming swell with a curling foam lip
-  ([`CREST_HEIGHT`](../../src/render/tsunamiFxLogic.ts#L49) tiles, shoaling near the coast), landfall burst, a foamy sheet
-  running inland over the hit tiles, then a drain (`recedeTick`; [`DRAIN_SHARE`](../../src/render/tsunamiFxLogic.ts#L47)) that
-  leaves patchy wet ground and foam streaks for [`LINGER_TICKS`](../../src/render/tsunamiFxLogic.ts#L45).
-- **Per frame.** [`waveClock`](../../src/render/tsunamiFxLogic.ts#L333) and
-  [`sampleWater`](../../src/render/tsunamiFxLogic.ts#L385) rewrite `position`, `aTsu` and `aFlow` over the live rows only
+  white water (`fallFoam`), and [`MAX_FALLS`](../../src/render/tsunamiFxLogic.ts#L58) cascade points (`field.falls`) emit
+  mist. Only a step up to dry land cuts the sheet, so terraces never show glassy walls.
+- **Spray emitters** (all rates × `sprayScale`): crest whitewater riding the lip, spindrift torn up and back, and
+  wind-drifted mist off the back while incoming; landfall plumes 1.5-3× the wave's height that drift inland and fall
+  back, white-water sheets along the coast, and a low whitewater sheet thrown 2-3 tiles inland on the landfall tick
+  (only over tiles the sim floods); front spray along the tiles the sim is hitting; a burst at each house the wave
+  destroys; mist at cascade points. Every sprite fades over its last 0.55 tiles above the ground (`aSpray.w` = ground
+  height), so spray never hard-cuts where it meets the terrain.
+- **Drained ground.** After the drain (`recedeTick`; [`DRAIN_SHARE`](../../src/render/tsunamiFxLogic.ts#L50)) the flood
+  outline leaves a silt-brown film with a sheen that dries first, dark puddles in the low cells (`field.low`) that shrink
+  as it dries, and a broken foam-scum tideline at the furthest reach, all fading out over
+  [`LINGER_TICKS`](../../src/render/tsunamiFxLogic.ts#L48).
+- **Per frame.** [`waveClock`](../../src/render/tsunamiFxLogic.ts#L492) and
+  [`sampleWater`](../../src/render/tsunamiFxLogic.ts#L550) rewrite `position`, `aTsu` and `aFlow` over the live rows only
   (`addUpdateRange`, `setDrawRange`). Dry land vertices are tucked under the sea so no triangle stands up against the rock.
   No allocations per frame.
 - **Material.** `MeshBasicNodeMaterial` with the freshwater shading and `seaWaterPalette` (foam and normal textures
@@ -173,17 +193,28 @@ and is unit-tested (`tests/tsunamiFx.test.ts`).
 ### Preview
 
 `preview.html?view=tsunami&tt=<ticks since cast>&sunT=0&q=high`: a deterministic wave on the village island. `tt=loop`
-replays it, `tt=-1` shows the idle scene. Landfall is at `tt=30`. Add `scale=endgoal` for the stress map (target
-`tx`, `tz`; camera `x`, `z`, `angle`, `dist`, `height`, `lookY`). `window.__tsunami()` returns the wave.
+replays it, `tt=-1` shows the idle scene (no wave, so the default camera). Landfall is at `tt=30`. Target `tx`, `tz`;
+camera `x`, `z`, `angle`, `dist`, `height`, `lookY` (close shot: `&tt=27&dist=9&height=8&lookY=1.5`).
+`window.__tsunami()` returns the wave.
+
+- `scale=endgoal`: the stress map; the wave now aims at the east coast below the red village (51.5, 43.5), where the
+  sim floods ~60 lowland tiles.
+- `terrace=1` (default map only): the south coast is terraced (levels 0 1 1 2 2 1 1 2 2 3 inland) and the wave aims
+  there (22.5, 60.5), so the flood climbs two steps, pours down into a trough and climbs again, with cascades.
 
 ### Budget and performance
 
-Hidden when no wave is active (0 draws). One active wave adds 2 draws (sheet and spray). Measured on WebGPU (Apple M3 Pro,
-1280×800, `sunT=0&q=high`, `__perf.run(120, 30, { warmupMs: 3000 })`, `scale=endgoal`):
+Hidden when no wave is active (0 draws). One active wave adds 2 draws (sheet and spray), +1 while wreckage shows. Measured
+on WebGPU (Apple M3 Pro, 1280×800, `perf=1&sunT=0&q=high`, `__perf.run(120, 30, { warmupMs: 3000 })`, two runs
+averaged). Idle is the same URL at a `tt` after the linger (same camera, no wave); `tt=-1` has no wave and so a different
+camera.
 
 | Scene | Calls | CPU avg | GPU avg |
 |---|---|---|---|
-| `view=tsunami&tt=100` (idle, wave done) | 137 | 3.76 ms | 6.33 ms |
-| `tt=29` (breaking wall) | 139 | 3.84 ms | 6.95 ms |
-| `tt=31` (landfall burst) | 139 | 4.15 ms | 7.53 ms |
-| `tt=45` (flood, drain starting) | 139 | 4.31 ms | 7.29 ms |
+| `scale=endgoal&view=tsunami&tt=300` (idle) | 161 | 3.70 ms | 6.72 ms |
+| `tt=29` (breaking wall) | 164 | 4.87 ms | 7.36 ms |
+| `tt=33` (landfall plumes) | 164 | 4.19 ms | 8.11 ms |
+| `tt=45` (flood, wreckage) | 164 | 4.35 ms | 8.19 ms |
+| `tt=60` (drain) | 164 | 4.38 ms | 7.58 ms |
+| `view=tsunami&tt=200` (default map, idle) | 99 | 2.88 ms | 6.86 ms |
+| `view=tsunami&tt=29` (default map) | 101 | 3.53 ms | 7.52 ms |
