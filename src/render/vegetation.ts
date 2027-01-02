@@ -1,9 +1,6 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
-import type { UniformNode } from 'three/webgpu';
-import {
-  Fn, uniform, attribute, vec2, vec3, vec4, float, sin, cos, positionLocal, modelWorldMatrix,
-} from 'three/tsl';
+import { uniform } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FOREST_TREE_THRESHOLD, ROAD_CLEAR_THRESHOLD, ROAD_THRESHOLD } from '../sim/ecology';
 import { WATER_LEVEL } from '../sim/types';
@@ -12,7 +9,7 @@ import { surfaceHeight } from './terrainMesh';
 import { layoutSettlements, isClaimed, CLAIM_RES } from './props';
 import type { SettlementLayout } from './props';
 import { ChunkedInstances } from './instanceChunks';
-import { instanceOrigin } from './propsKit';
+import { FOLIAGE_LOOKS, FoliageTextures, createFoliageSun, foliageMaterial, leafCardMaterial, loadLeafCards, tuftMaterial } from './foliage';
 import { geometricNormalMRT } from './sceneNormals';
 import { ContactSkirts, SkirtCells, createContactShadowMaterial, PLANT_SKIRTS, PLANT_SKIRT_SOFT } from './contactShadows';
 import type { ContactShadowMaterial, SkirtPlantKind, SkirtShape } from './contactShadows';
@@ -136,14 +133,33 @@ function blob(r: number, at: THREE.Vector3, canopyC: THREE.Vector3, seed: number
   return g;
 }
 
-function leafColor(dark: THREE.Color, mid: THREE.Color, light: THREE.Color, yLo: number, yHi: number) {
+/** Canopy lobe in plant space: centre x, y, z and radius. */
+type Lobe = readonly [number, number, number, number];
+
+/**
+ * Leaf vertex colour: canopy-height gradient (deep forest underside to golden-olive crown), each lobe's own
+ * top-to-bottom cluster gradient, and baked lobe-crease AO (#104): vertices close to a neighbouring lobe's surface
+ * sit in the crevice between clusters and darken, which gives the canopy its cauliflower value structure.
+ */
+function leafColor(dark: THREE.Color, mid: THREE.Color, light: THREE.Color, yLo: number, yHi: number, lobes: readonly Lobe[] = [], self = -1, occK = 0.6) {
+  const own = lobes[self];
   return (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color): void => {
     const t = sstep(yLo, yHi, p.y);
     const up = Math.max(0, n.y);
     const side = Math.max(0, Math.hypot(n.x, n.z));
-    out.copy(dark).lerp(mid, t * 0.8 + side * 0.25).lerp(light, up * up * (0.35 + 0.65 * t));
+    const lobeUp = own ? Math.max(-1, Math.min(1, (p.y - own[1]) / own[3])) : 0;
+    out.copy(dark).lerp(mid, Math.min(1, t * 0.65 + side * 0.2 + (lobeUp * 0.5 + 0.5) * 0.3)).lerp(light, up * up * (0.3 + 0.7 * t) * (0.55 + 0.45 * Math.max(0, lobeUp)));
+    let occ = 0;
+    for (let j = 0; j < lobes.length; j++) {
+      if (j === self) continue;
+      const l = lobes[j]!;
+      const d = Math.hypot(p.x - l[0], p.y - l[1], p.z - l[2]) / l[3];
+      occ += 1 - sstep(0.9, 1.45, d);
+    }
+    // Undersides of the lobe stay in the crevice longer than tops.
+    occ = Math.min(1, occ * (0.75 - 0.35 * lobeUp));
     const j = (vnoise(p.x * 30 + 7, p.z * 30 + p.y * 20, 5) - 0.5) * 0.22;
-    out.multiplyScalar(1 + j);
+    out.multiplyScalar((1 + j) * (1 - occK * occ));
   };
 }
 
@@ -201,6 +217,85 @@ function conifer(lo = false): THREE.BufferGeometry {
   return merge(parts);
 }
 
+/** Oak canopy lobes (x, y, z, r), their vertical stretch and the canopy centre the lobe normals lean away from. */
+const OAK_LOBES: readonly Lobe[] = [
+  [0, 0.9, 0, 0.24], [0.21, 0.76, 0.05, 0.19], [-0.2, 0.78, 0.08, 0.19], [0.05, 0.74, 0.21, 0.18],
+  [-0.04, 0.76, -0.21, 0.19], [0.15, 0.62, -0.13, 0.15], [-0.15, 0.62, -0.1, 0.15], [0.1, 1.04, 0.06, 0.14],
+];
+const OAK_SY = 0.92;
+const OAK_CENTRE = new THREE.Vector3(0, 0.76, 0);
+const BIRCH_LOBES: readonly Lobe[] = [
+  [0, 0.82, 0, 0.11], [0.07, 0.68, 0.03, 0.1], [-0.07, 0.66, -0.02, 0.1], [0.01, 0.56, 0.06, 0.09], [-0.02, 0.6, -0.07, 0.09],
+];
+const BIRCH_SY = 1.35;
+const BIRCH_CENTRE = new THREE.Vector3(0, 0.68, 0);
+
+/**
+ * Outer leaf-tuft cards (#104): alpha-tested quads half sunk into the canopy lobes' upper and outer surface, so leaf
+ * sprigs break the smooth lobe silhouette. Each card picks one of the four sprigs in the atlas (2×2 cells), with its
+ * own size, tilt and in-plane rotation. Normals lean out from the canopy centre like the lobes', so cards shade with
+ * the volume instead of as flat paper. Attributes: position, normal, uv, aWind (no colour: instance tint only).
+ * Cards inside a neighbouring lobe are dropped.
+ */
+function leafCards(lobes: readonly Lobe[], sy: number, centre: THREE.Vector3, H: number, perR: number, size: number, seed: number): THREE.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [], uv: number[] = [], wind: number[] = [];
+  const d = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3();
+  const q = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), corner = new THREE.Vector3();
+  let k = 0;
+  lobes.forEach(([lx, ly, lz, r], li) => {
+    const count = Math.max(2, Math.round(perR * r));
+    for (let i = 0; i < count; i++, k++) {
+      // Fibonacci directions over the upper ~70 % of the lobe, jittered.
+      const f = (i + 0.5) / count;
+      const y = 1 - f * 1.35 + (hash3(li, i, seed) - 0.5) * 0.2;
+      const a = i * 2.39996 + li * 1.7 + seed;
+      const rr = Math.sqrt(Math.max(0, 1 - Math.min(1, y * y)));
+      d.set(Math.cos(a) * rr, Math.max(-0.35, y), Math.sin(a) * rr).normalize();
+      c.set(lx + d.x * r * 0.84, ly + d.y * r * 0.84 * sy, lz + d.z * r * 0.84);
+      let inside = false;
+      for (let j = 0; j < lobes.length && !inside; j++) {
+        if (j === li) continue;
+        const o = lobes[j]!;
+        if (Math.hypot(c.x - o[0], (c.y - o[1]) / sy, c.z - o[2]) < o[3] * 0.85) inside = true;
+      }
+      if (inside) continue;
+      // Card plane faces out (tilted up a little); random in-plane rotation.
+      n.copy(d).addScaledVector(up, 0.35).normalize();
+      t.crossVectors(Math.abs(n.y) > 0.95 ? q.set(1, 0, 0) : up, n).normalize();
+      b.crossVectors(n, t);
+      const rot = hash3(li, i, seed + 1) * Math.PI * 2;
+      const cs = Math.cos(rot), sn = Math.sin(rot);
+      const s = size * r * (0.8 + 0.45 * hash3(li, i, seed + 2));
+      const cell = Math.floor(hash3(li, i, seed + 3) * 4) % 4;
+      const u0 = (cell % 2) * 0.5, v0 = Math.floor(cell / 2) * 0.5;
+      // Shading normal: blend of the card's outward direction and the radial from the canopy centre, biased up.
+      q.copy(c).sub(centre).normalize().lerp(d, 0.5).normalize();
+      q.y += 0.25;
+      q.normalize();
+      const quad: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      const vs = quad.map(([x, z]) => {
+        const px = x * cs - z * sn, pz = x * sn + z * cs;
+        corner.copy(c).addScaledVector(t, px * s * 0.5).addScaledVector(b, pz * s * 0.5);
+        return [corner.x, corner.y, corner.z, u0 + (x * 0.5 + 0.5) * 0.5, v0 + (z * 0.5 + 0.5) * 0.5] as const;
+      });
+      for (const vi of [0, 1, 2, 0, 2, 3]) {
+        const v = vs[vi]!;
+        pos.push(v[0], v[1], v[2]);
+        nrm.push(q.x, q.y, q.z);
+        uv.push(v[3], v[4]);
+        wind.push(Math.min(1, v[1] / H));
+      }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nrm), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
+  g.setAttribute('aWind', new THREE.BufferAttribute(new Float32Array(wind), 1));
+  g.computeBoundingSphere();
+  return g;
+}
+
 /** Broadleaf (oak): stout trunk with branches and a big rounded canopy of clustered clumps. ~1.15 tall. */
 function oak(lo = false): THREE.BufferGeometry {
   const H = 1.15;
@@ -223,16 +318,15 @@ function oak(lo = false): THREE.BufferGeometry {
     br.translate(0, 0.36 + i * 0.04, 0);
     parts.push(finish(br, trunkColor(bark), (p) => (p.y / H) * 0.6));
   }
-  const cc = new THREE.Vector3(0, 0.76, 0);
-  const leafC = leafColor(lin('#1a3a14'), lin('#376c20'), lin('#7aac3c'), 0.5, 1.12);
-  const spots: [number, number, number, number][] = [
-    [0, 0.9, 0, 0.24], [0.21, 0.76, 0.05, 0.19], [-0.2, 0.78, 0.08, 0.19], [0.05, 0.74, 0.21, 0.18],
-    [-0.04, 0.76, -0.21, 0.19], [0.15, 0.62, -0.13, 0.15], [-0.15, 0.62, -0.1, 0.15], [0.1, 1.04, 0.06, 0.14],
-  ];
+  const cc = OAK_CENTRE;
+  const oakDark = lin('#1a3a14'), oakMid = lin('#3a7020'), oakLight = lin('#8ab83e');
+  const spots = OAK_LOBES;
   // LOD: the five biggest clumps, one subdivision level lower.
-  (lo ? spots.filter(([, , , r]) => r >= 0.18) : spots).forEach(([x, y, z, r], i) => {
+  const oakLobes: Lobe[] = (lo ? spots.filter(([, , , r]) => r >= 0.18) : spots).map(([x, y, z, r]) => [x, y, z, lo ? r * 1.08 : r]);
+  oakLobes.forEach(([x, y, z, r], i) => {
     const detail = r > 0.17 ? 2 : 1;
-    parts.push(finish(blob(lo ? r * 1.08 : r, new THREE.Vector3(x, y, z), cc, i * 3.1, 0.92, lo ? detail - 1 : detail), leafC, (p) => Math.min(1, p.y / H)));
+    const leafC = leafColor(oakDark, oakMid, oakLight, 0.5, 1.12, oakLobes, i);
+    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 3.1, OAK_SY, lo ? detail - 1 : detail), leafC, (p) => Math.min(1, p.y / H)));
   });
   return merge(parts);
 }
@@ -248,13 +342,13 @@ function birch(lo = false): THREE.BufferGeometry {
     const m = hash3(Math.round(p.y * 40) / 40, Math.round(Math.atan2(p.x, p.z) * 2), 7);
     out.copy(pale).lerp(mark, m > 0.78 ? 0.85 : 0);
   }, (p) => (p.y / H) * 0.5));
-  const cc = new THREE.Vector3(0, 0.68, 0);
-  const leafC = leafColor(lin('#355a1e'), lin('#66a036'), lin('#b4d462'), 0.45, 0.95);
-  const spots: [number, number, number, number][] = [
-    [0, 0.82, 0, 0.11], [0.07, 0.68, 0.03, 0.1], [-0.07, 0.66, -0.02, 0.1], [0.01, 0.56, 0.06, 0.09], [-0.02, 0.6, -0.07, 0.09],
-  ];
-  (lo ? spots.slice(0, 3) : spots).forEach(([x, y, z, r], i) => {
-    parts.push(finish(blob(lo ? r * 1.15 : r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, 1.35, lo ? 0 : 1), leafC, (p) => Math.min(1, p.y / H)));
+  const cc = BIRCH_CENTRE;
+  const bDark = lin('#2e541a'), bMid = lin('#62a034'), bLight = lin('#b4d462');
+  const spots = BIRCH_LOBES;
+  const birchLobes: Lobe[] = (lo ? spots.slice(0, 3) : spots).map(([x, y, z, r]) => [x, y, z, lo ? r * 1.15 : r]);
+  birchLobes.forEach(([x, y, z, r], i) => {
+    const leafC = leafColor(bDark, bMid, bLight, 0.45, 0.95, birchLobes, i);
+    parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 5.7 + 2, BIRCH_SY, lo ? 0 : 1), leafC, (p) => Math.min(1, p.y / H)));
   });
   return merge(parts);
 }
@@ -263,9 +357,11 @@ function birch(lo = false): THREE.BufferGeometry {
 function bush(lo = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const cc = new THREE.Vector3(0, 0.05, 0);
-  const leafC = leafColor(lin('#22441a'), lin('#3f7428'), lin('#86b448'), 0.0, 0.18);
   const spots: [number, number, number, number][] = [[0, 0.07, 0, 0.085], [0.07, 0.05, 0.03, 0.068], [-0.05, 0.05, -0.04, 0.066]];
-  spots.forEach(([x, y, z, r], i) => parts.push(finish(blob(r * 1.35, new THREE.Vector3(x * 1.35, y * 1.2, z * 1.35), cc, i * 7.7 + 9, 0.85, lo ? 0 : 1), leafC, (p) => Math.min(1, p.y / 0.16) * 0.6)));
+  const bushLobes: Lobe[] = spots.map(([x, y, z, r]) => [x * 1.35, y * 1.2, z * 1.35, r * 1.35]);
+  const bushDark = lin('#22441a'), bushMid = lin('#3f7428'), bushLight = lin('#86b448');
+  bushLobes.forEach(([x, y, z, r], i) => parts.push(finish(blob(r, new THREE.Vector3(x, y, z), cc, i * 7.7 + 9, 0.85, lo ? 0 : 1),
+    leafColor(bushDark, bushMid, bushLight, 0.0, 0.18, bushLobes, i, 0.3), (p) => Math.min(1, p.y / 0.16) * 0.6)));
   const petal = lin('#f2eee4'), pink = lin('#e89ab8');
   for (let i = 0; i < (lo ? 0 : 5); i++) {
     const a = i * 2.4, rr = 0.06 + (i % 3) * 0.015;
@@ -299,7 +395,7 @@ function rock(): THREE.BufferGeometry {
 /** Grass tuft: tapered, curved blades; normals point up so tufts shade like the ground below. */
 function tuft(flowers: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const base = lin('#3d6a22'), tip = lin('#b4d468');
+  const base = lin('#557a2a'), tip = lin('#a8c85c');
   const BL = 9;
   for (let i = 0; i < BL; i++) {
     const a = (i / BL) * Math.PI * 2 + hash3(i, 1, 2) * 0.7;
@@ -341,36 +437,6 @@ function tuft(flowers: boolean): THREE.BufferGeometry {
     }
   }
   return merge(parts);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Material with wind sway
-// ---------------------------------------------------------------------------------------------
-
-function windMaterial(
-  uTime: UniformNode<'float'>,
-  amp: number,
-  flutter: number,
-  opts: { side?: THREE.Side; flatShading?: boolean } = {},
-): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, ...opts });
-  const aWind = attribute('aWind', 'float');
-  // positionNode runs after three applies the instance matrix, so read the instance's own origin for a
-  // per-plant phase (the mesh origin is (0,0,0) for every chunk, which made all plants sway in lockstep).
-  mat.positionNode = Fn(() => {
-    const ip = modelWorldMatrix.mul(vec4(instanceOrigin(), 1.0)).xyz;
-    const ph = ip.x.mul(0.37).add(ip.z.mul(0.61));
-    const gust = float(0.55).add(sin(uTime.mul(0.4).add(ip.x.mul(0.07)).add(ip.z.mul(0.05))).mul(0.45));
-    const w = aWind.mul(aWind);
-    const sway1 = vec2(sin(uTime.mul(1.3).add(ph)), cos(uTime.mul(1.05).add(ph.mul(1.3)))).mul(amp).mul(gust).mul(w);
-    const sway2 = vec2(
-      sin(uTime.mul(5.3).add(ph.mul(3.0)).add(positionLocal.y.mul(23.0))),
-      cos(uTime.mul(4.7).add(ph.mul(2.0)).add(positionLocal.x.mul(19.0))),
-    ).mul(flutter).mul(aWind);
-    const sway = sway1.add(sway2);
-    return positionLocal.add(vec3(sway.x, 0.0, sway.y));
-  })();
-  return mat;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -631,7 +697,12 @@ export interface VegetationLayer {
   setForceLod(forceLo: boolean): void;
   /** 0..1.5; below 1 drops a stable hash-selected fraction, above 1 adds extra grass and bushes. */
   setDensity(d: number): void;
+  /** Grass tufts, flowers and the leaf-tuft cards (#104) on or off (off on the Low preset). */
   setGrass(on: boolean): void;
+  /** Per frame: world direction toward the sun and its colour × intensity (foliage translucency). */
+  setSun(dir: THREE.Vector3, color: THREE.Color, intensity: number): void;
+  /** Resolves once the foliage detail maps and leaf-card atlas have loaded (or failed cleanly). */
+  ready(): Promise<void>;
   /** Bumped when shadow-casting instances change. */
   readonly version: number;
   /** Debug: instances per kind as [near, far LOD, hidden]. */
@@ -650,6 +721,10 @@ const VEG_BUDGET_MS = 1;
 const VEG_SCAN_INTERVAL_MS = 100;
 /** Tree and bush contact skirts are not drawn beyond this (world units). */
 const VEG_SKIRT_DISTANCE = 140;
+/** Leaf cards per world unit of lobe radius (a 0.24 oak lobe gets ~7). */
+export const LEAF_CARDS_PER_R = { oak: 40, birch: 44 };
+/** Colour (linear RGB) the tree and bush contact skirts darken toward: deep moss green. */
+export const GROVE_SHADE: [number, number, number] = [0.018, 0.04, 0.008];
 
 /**
  * `skirtMaterial`: shared contact-shadow material (worldView's drapes over the height field); without it the layer
@@ -657,8 +732,18 @@ const VEG_SKIRT_DISTANCE = 140;
  */
 export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: ContactShadowMaterial): VegetationLayer {
   const time = uniform(0);
-  const treeMat = windMaterial(time, 0.03, 0.004, {});
-  const tuftMat = windMaterial(time, 0.022, 0.003, { side: THREE.DoubleSide });
+  // Canopies (#104): triplanar leaf-cluster detail, crevice AO and backlit translucency; broadleaf map for oaks,
+  // birches and bushes (bushes at a finer scale), needle map for conifers.
+  const sun = createFoliageSun();
+  const foliageTex = new FoliageTextures();
+  const treeWind = { amp: 0.03, flutter: 0.004 };
+  const broadleafMat = foliageMaterial(time, treeWind, FOLIAGE_LOOKS.broadleaf, foliageTex.get('broadleaf'), sun);
+  const bushMat = foliageMaterial(time, treeWind, FOLIAGE_LOOKS.bush, foliageTex.get('broadleaf'), sun);
+  const coniferMat = foliageMaterial(time, treeWind, FOLIAGE_LOOKS.conifer, foliageTex.get('conifer'), sun);
+  const treeMats: Partial<Record<Kind, MeshStandardNodeMaterial>> = { oak: broadleafMat, birch: broadleafMat, bush: bushMat, conifer: coniferMat };
+  const cardAtlas = loadLeafCards();
+  const cardMat = leafCardMaterial(time, treeWind, cardAtlas, sun, FOLIAGE_LOOKS.broadleaf.translucency);
+  const tuftMat = tuftMaterial(time, { amp: 0.022, flutter: 0.003 });
   // Tuft normals point up (ground shading); GTAO gets the blades' real facet normals instead.
   tuftMat.mrtNode = geometricNormalMRT();
   const rockMat = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, flatShading: true });
@@ -673,6 +758,13 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
   };
   const loGeos: Partial<Record<Kind, THREE.BufferGeometry>> = { conifer: conifer(true), oak: oak(true), birch: birch(true), bush: bush(true) };
   const kinds = Object.keys(geos) as Kind[];
+  // Outer leaf-tuft cards on near oaks and birches (#104): their own layers, drawn only within VEG_LOD_DISTANCE.
+  const cardGeos: Partial<Record<Kind, THREE.BufferGeometry>> = {
+    oak: leafCards(OAK_LOBES, OAK_SY, OAK_CENTRE, 1.15, LEAF_CARDS_PER_R.oak, 0.72, 3),
+    birch: leafCards(BIRCH_LOBES, BIRCH_SY, BIRCH_CENTRE, 0.95, LEAF_CARDS_PER_R.birch, 0.9, 11),
+  };
+  const cardLayers: Partial<Record<Kind, ChunkedInstances>> = {};
+  let cardsOn = true;
   const grassKinds = new Set<Kind>(['tuft', 'flower']);
   const layers = {} as Record<Kind, ChunkedInstances>;
   for (const k of kinds) {
@@ -683,18 +775,28 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
       lodGeometry: loGeos[k],
       lodDistance: VEG_LOD_DISTANCE,
       maxDistance: grass ? GRASS_RADIUS : Infinity,
-      material: k === 'rock' ? rockMat : grass ? tuftMat : treeMat,
+      material: k === 'rock' ? rockMat : grass ? tuftMat : treeMats[k]!,
       // Grass is too small to cast useful shadows; rocks and bushes are tiny too but sit on slopes.
       castShadow: !grass,
       chunk: VEG_CHUNK,
     });
   }
 
+  for (const k of Object.keys(cardGeos) as Kind[]) {
+    cardLayers[k] = new ChunkedInstances(scene, {
+      name: `veg-${k}-cards`, geometry: cardGeos[k]!, material: cardMat, maxDistance: VEG_LOD_DISTANCE, castShadow: false, chunk: VEG_CHUNK,
+    });
+  }
+  const cardList = Object.values(cardLayers) as ChunkedInstances[];
+
   // Contact-shadow skirts (#103) under trees and bushes: records are cached per 16-tile re-scatter chunk and the
   // skirt layer (32-tile chunks, a quarter of the draws) is rebuilt for the chunks a re-scatter touched.
   const ownSkirtMat = skirtMaterial ? null : createContactShadowMaterial();
+  // Mossy shade (#104): tree and bush skirts darken toward a deep moss green, so overlapping skirts under a grove build
+  // a dark green forest floor instead of grey-black.
+  const groveSkirtMat = (skirtMaterial ?? ownSkirtMat!).tinted(new THREE.Color().setRGB(...GROVE_SHADE));
   const skirts = new ContactSkirts(scene, {
-    name: 'skirts-trees', material: skirtMaterial ?? ownSkirtMat!, segments: 2, chunk: 32, maxDistance: VEG_SKIRT_DISTANCE,
+    name: 'skirts-trees', material: { material: groveSkirtMat }, segments: 2, chunk: 32, maxDistance: VEG_SKIRT_DISTANCE,
   });
   const skirtCells = new SkirtCells(VEG_CHUNK);
   /** Canopy (xz) radius per skirted kind at scale 1, from the near geometry's bounds. */
@@ -735,6 +837,7 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
     const warm = hash3(x, z, 4) - 0.5;
     tint.setRGB(b * (1 + warm * 0.12), b, b * (1 - warm * 0.12));
     layers[kind].push(m4.elements, tint, undefined, scale * 1.1);
+    cardLayers[kind]?.push(m4.elements, tint, undefined, scale * 1.1);
     const r = canopyR[kind as SkirtPlantKind];
     if (r !== undefined) skirtCells.add(x, y, z, rot, r * sv.x, r * sv.z, plantShape[kind as SkirtPlantKind], skirtOnly);
   }
@@ -743,6 +846,7 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
   function scatterInto(world: WorldState, layout: SettlementLayout, chunk?: number): void {
     const only = chunk === undefined ? undefined : [chunk];
     for (const k of kinds) layers[k].begin(only);
+    for (const c of cardList) c.begin(only);
     skirtCells.clear(chunk);
     skirtOnly = chunk === undefined ? undefined : new Set(only);
     const h = world.terrain.heights;
@@ -766,6 +870,7 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
       }
     }, region, layout);
     for (const k of kinds) layers[k].end();
+    for (const c of cardList) c.end();
     skirtCells.flush(skirts, only);
     skirtOnly = undefined;
     version++;
@@ -791,6 +896,7 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
     if (world.terrain.size !== size) {
       size = world.terrain.size;
       for (const k of kinds) layers[k].setMapSize(size);
+      for (const c of cardList) c.setMapSize(size);
       skirts.setMapSize(size);
       skirtCells.setMapSize(size);
     }
@@ -888,11 +994,14 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
       camAt.copy(cam);
       let changed = false;
       for (const k of kinds) if (layers[k].updateView(cam)) changed = true;
+      if (cardsOn) for (const c of cardList) c.updateView(cam);
       skirts.updateView(cam);
       return changed;
     },
     setForceLod(forceLo) {
       for (const k of kinds) layers[k].setForceLod(forceLo);
+      // The reflection pass draws far LODs only: no cards there.
+      for (const c of cardList) c.group.visible = cardsOn && !forceLo;
     },
     setDensity(d) {
       const v = Math.min(1.5, Math.max(0, d));
@@ -903,11 +1012,22 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
     setGrass(on) {
       grassOn = on;
       for (const k of grassKinds) layers[k].setEnabled(grassOn);
+      // Leaf cards are fine detail like grass: the Low preset (grass off) drops them too.
+      cardsOn = on;
+      for (const c of cardList) c.setEnabled(on);
+    },
+    setSun(dir, color, intensity) {
+      sun.dir.value.copy(dir);
+      sun.color.value.copy(color).multiplyScalar(intensity);
+    },
+    ready() {
+      return Promise.all([foliageTex.ready(), cardAtlas.ready]).then(() => {});
     },
     get version() { return version; },
     stats() {
       const out: Record<string, [number, number, number]> = {};
       for (const k of kinds) out[k] = layers[k].stats();
+      for (const [k, c] of Object.entries(cardLayers)) out[`${k}Cards`] = c!.stats();
       // [full rebuilds, chunk re-scatters, chunks pending]
       out.skirts = skirts.stats();
       out.rescatter = [fullRebuilds, rebuiltChunks, pending.size];
@@ -922,9 +1042,16 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
         geos[k].dispose();
         loGeos[k]?.dispose();
       }
+      for (const c of cardList) c.dispose();
+      for (const g of Object.values(cardGeos)) g!.dispose();
+      cardMat.dispose();
+      cardAtlas.tex.dispose();
       skirts.dispose();
       ownSkirtMat?.dispose();
-      treeMat.dispose();
+      broadleafMat.dispose();
+      bushMat.dispose();
+      coniferMat.dispose();
+      foliageTex.dispose();
       tuftMat.dispose();
       rockMat.dispose();
     },

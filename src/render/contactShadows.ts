@@ -106,6 +106,11 @@ export interface ContactShadowMaterial {
   /** Global strength (setting `contactSkirts`); 0 hides every skirt. */
   setStrength(s: number): void;
   readonly strength: number;
+  /**
+   * A variant that darkens toward `color` (linear RGB) instead of black, sharing this material's height field,
+   * profile and strength (#104: mossy shade under groves). Disposed with this material.
+   */
+  tinted(color: THREE.Color): MeshBasicNodeMaterial;
   dispose(): void;
 }
 
@@ -158,6 +163,7 @@ export function createContactShadowMaterial(): ContactShadowMaterial {
   mat.mrtNode = overlayMRT();
 
   let strength = SKIRT_STRENGTH_DEFAULT;
+  const variants: MeshBasicNodeMaterial[] = [];
   return {
     material: mat,
     setHeightField(tex, width, texelsPerUnit) {
@@ -169,9 +175,25 @@ export function createContactShadowMaterial(): ContactShadowMaterial {
       strength = Math.max(0, Math.min(1.5, s));
       uStrength.value = strength;
       mat.visible = strength > 0;
+      for (const v of variants) v.visible = mat.visible;
     },
     get strength() { return strength; },
+    tinted(color) {
+      const v = new MeshBasicNodeMaterial({
+        transparent: true, depthWrite: false, depthTest: true, fog: true,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+      });
+      v.name = 'contact-skirt-tinted';
+      v.positionNode = mat.positionNode;
+      v.colorNode = uniform(color.clone());
+      v.opacityNode = mat.opacityNode;
+      v.mrtNode = mat.mrtNode;
+      v.visible = mat.visible;
+      variants.push(v);
+      return v;
+    },
     dispose() {
+      for (const v of variants) v.dispose();
       mat.dispose();
       placeholder.dispose();
     },
@@ -189,7 +211,7 @@ export function makeSkirtGeometry(seg: number): THREE.BufferGeometry {
 
 export interface ContactSkirtsOptions {
   name: string;
-  material: ContactShadowMaterial;
+  material: ContactShadowMaterial | { material: MeshBasicNodeMaterial };
   /** Grid cells per side of the decal quad. */
   segments: number;
   chunk: number;
