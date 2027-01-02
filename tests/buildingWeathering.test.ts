@@ -8,7 +8,9 @@ import {
   buildingAlbedoUrl,
   buildingDetailUrl,
   createBuildingTextures,
+  getBuildingTextures,
   loadBuildingTextures,
+  waitForBuildingTextures,
 } from '../src/render/texturesBuildings';
 
 /** A tagged part like the ones Kit.add produces: position, normal, color (vec4), aMat (vec4). */
@@ -150,5 +152,20 @@ describe('weathered house models', () => {
       expect(m.normalNode, mode).toBeTruthy();
       m.dispose();
     }
+  });
+
+  it('disposes the shared building textures once the last entity material disposes and resolves readiness', async () => {
+    const m1 = makeEntityMaterial('instanced');
+    const t1 = getBuildingTextures();
+    await expect(waitForBuildingTextures()).resolves.toBeUndefined();
+    const m2 = makeEntityMaterial('walker');
+    expect(getBuildingTextures()).toBe(t1);
+    m1.dispose();
+    expect(getBuildingTextures()).toBe(t1); // still referenced by m2
+    m2.dispose();
+    // After the last material disposes, the next acquisition creates a fresh BuildingTextures instance.
+    const m3 = makeEntityMaterial('batched');
+    expect(getBuildingTextures()).not.toBe(t1);
+    m3.dispose();
   });
 });

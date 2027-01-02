@@ -163,6 +163,8 @@ export async function loadBuildingTextures(tex: BuildingTextures, opts: Building
 }
 
 let shared: BuildingTextures | null = null;
+let sharedReady: Promise<void> | null = null;
+let sharedRefs = 0;
 
 /**
  * The process-wide building texture set used by every entity material. The first call creates neutral arrays and,
@@ -174,10 +176,35 @@ export function getBuildingTextures(): BuildingTextures {
   shared = createBuildingTextures();
   if (typeof window !== 'undefined' && typeof fetch === 'function' && typeof createImageBitmap === 'function') {
     const tex = shared;
-    void loadBuildingTextures(tex, { base: import.meta.env.BASE_URL }).then((ms) => {
+    sharedReady = loadBuildingTextures(tex, { base: import.meta.env.BASE_URL }).then((ms) => {
       const ok = BUILDING_LAYER_NAMES.filter((n) => tex.loaded[n]);
       console.info(`[buildings] textures ${ok.join(' ') || '-'} in ${Math.round(ms)} ms`);
     });
+  } else {
+    sharedReady = Promise.resolve();
   }
   return shared;
+}
+
+/** Acquires a ref-counted handle to the shared building textures; pair with `releaseBuildingTextures()`. */
+export function acquireBuildingTextures(): BuildingTextures {
+  const tex = getBuildingTextures();
+  sharedRefs++;
+  return tex;
+}
+
+/** Releases one handle to the shared building textures; disposes the GPU arrays once the last holder disposes. */
+export function releaseBuildingTextures(): void {
+  if (sharedRefs <= 0) return;
+  sharedRefs--;
+  if (sharedRefs === 0 && shared) {
+    shared.dispose();
+    shared = null;
+    sharedReady = null;
+  }
+}
+
+/** Resolves once the shared building textures have finished loading (or failed cleanly). */
+export function waitForBuildingTextures(): Promise<void> {
+  return sharedReady ?? Promise.resolve();
 }

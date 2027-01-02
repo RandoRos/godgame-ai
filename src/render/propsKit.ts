@@ -9,7 +9,10 @@ import {
 } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { BUILDING_ALBEDO_MEAN, BUILDING_LAYERS, BUILDING_TILE, WOOD_TILE, getBuildingTextures } from './texturesBuildings';
+import {
+  BUILDING_ALBEDO_MEAN, BUILDING_LAYERS, BUILDING_TILE, WOOD_TILE,
+  acquireBuildingTextures, releaseBuildingTextures,
+} from './texturesBuildings';
 
 /**
  * Shared kit for procedural entity models (houses, props, animals, villagers): the part merger,
@@ -808,7 +811,13 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
   const walkerTint = mix(vec3(TRIBE_COLORS[0].r, TRIBE_COLORS[0].g, TRIBE_COLORS[0].b), vec3(TRIBE_COLORS[1].r, TRIBE_COLORS[1].g, TRIBE_COLORS[1].b), attribute('aWalk', 'vec4').z);
   const instTint = resolved === 'batched' ? batchColor.rgb : resolved === 'walker' ? walkerTint : instanceColor;
 
-  const bTex = getBuildingTextures();
+  const bTex = acquireBuildingTextures();
+  let released = false;
+  mat.addEventListener('dispose', () => {
+    if (released) return;
+    released = true;
+    releaseBuildingTextures();
+  });
   // Instance translation for per-building texture offsets (InstancedMesh only; BatchedMesh gets none).
   const instOrigin = resolved === 'batched' ? null : instanceOrigin();
   // Walkers keep their limb pivot in color.a and are not buildings: no height weathering.
