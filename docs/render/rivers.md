@@ -44,23 +44,38 @@ hides the ring: the shoreline is where the flat surface meets the ground. The ri
 `min(0.7, depth × 0.8 + lift × 1.2)` so lifted channels don't show a ledge.
 
 Where water sits above a lower terrace, the grid follows the cliff face (like [`fallSurface`](../../src/render/freshwaterField.ts#L257))
-and the per-vertex `fade` hides the film on the sides of a fall sheet and on perched rims (soft drop ramp, no blocky tile edges).
+and the per-vertex `fade` hides the film on the sides of a fall sheet and on perched rims (soft drop ramp, no blocky tile edges;
+outer shore-ring corners beyond 1.6 units also clamp `fade = 0` so no ghost triangle skirts leak past estuaries or shelves).
 Each vertex carries steepness, lip and plunge churn, flow direction and speed, a still flag and an optical depth floor.
 
 ## Material (`createFreshwater`)
 
-A `MeshBasicNodeMaterial` lit in the shader with the ocean's sun and sky uniforms, so both waters match. It compiles to WGSL and
-GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed, kind 0 river / 1 lake / 2 veil, flow dir).
+A `MeshBasicNodeMaterial` (`renderOrder = 2`) lit in the shader with the ocean's sun, sky, cloud and viewport uniforms, so both
+waters match. It compiles to WGSL and GLSL. Inputs: `uv`, `aWater` (steep, foam, depth bias, fade) and `aInfo` (speed, kind
+`0` river / `1` lake / `2` veil sheet / `3` plunge-pool ring, flow dir).
 
-- **Depth** comes from the shared smoothed height texture (`uHeightTex`), so colour, clarity and shore foam follow the real ground.
-- **Flow map**: two phases of the ripple and foam textures advected along the flow direction and cross-faded; lakes drift with the wind.
-  Since #32 the advection is slower (phase rate 0.18, velocity scale 1.9; fall-face streaks 0.85 and 1.25), and surface speed
-  from steepness is `st × 1.6 + min(1, max(0, (st − 0.08) × 3.5))` in `buildSurfaceGrid`.
-- **Lighting**: analytic sky reflection, bank occlusion (two steps along the reflected ray over the height field), GGX sun glints,
-  Beer–Lambert body colour over the bed (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L279), live-overridable via `applyLook`), caustics in the shallows.
-- **White water**: fall-face streaks, rapids on fast reaches, chutes on sloped reaches, lip and plunge churn (`aWater.y`, reduced to
-  25% on fall faces so cascades don't turn into a flat white sheet), shore foam, and an estuary churn band.
-- **Veils** (kind 2): aerated curtains with gaps, fading at the sheet edges.
+- **Depth & screen-space refraction** (since #126): when the shared [`WaterViewport`](../../src/render/waterViewport.ts#L20) is
+  active (`medium` / `high` / `ultra`), river and lake surfaces sample [`sampleRefractedScene`](../../src/render/waterViewport.ts#L74)
+  to distort the real pebble bed, boulders and bridge piers underneath, apply RGB Beer–Lambert transmittance over the refracted
+  background, and project 3D Voronoi caustics onto `bedWorld`. Lake basins deepen optical thickness slightly so central pools
+  shift into rich teal depth while rocky rims stay clear. On `low` (or when no viewport is passed), depth falls back to the
+  shared smoothed height texture (`uHeightTex`) with zero framebuffer copy.
+- **Flow map**: two phases of the ripple and foam textures advected along the flow direction with **variance-preserving
+  normal blending** (`1 / sqrt(w0² + w1²)` so half-cycle cross-fades never wash ripples flat), velocity-stretched anisotropic
+  normal layers aligned along the channel, plus a 4th fine streamline layer; lakes drift gently with the wind. Phase rate is
+  0.18, velocity scale 1.9, fall-face streaks 0.85 and 1.25; surface speed from steepness is
+  `st × 1.6 + min(1, max(0, (st − 0.08) × 3.5))` in `buildSurfaceGrid`.
+- **Lighting**: sky + drifting cloud reflections ([`makeSkyCloudReflFn`](../../src/render/waterViewport.ts#L130)), bank occlusion
+  (two steps along the reflected ray over the height field), restrained Fresnel on steep chutes so cascades show their foam
+  threads rather than turning into sky mirrors, GGX sun glints, and Beer–Lambert body colour
+  (`uShallowCol`/`uMidCol`/`uDeepCol` from [`riverWaterPalette`](../../src/render/look.ts#L279), live-overridable via `applyLook`).
+- **White water**: fall-face streaks, rapids on fast reaches, crisp downstream chute whitewater threads on sloped reaches,
+  lip and plunge churn (`aWater.y`, reduced on fall faces so cascades stay streaked rather than flat white), dimensional
+  sun/sky-shaded waterfall foam (warm sunlit crests, cool shadowed troughs), shore and scene-depth boulder contact foam, and
+  an estuary churn band.
+- **Overlay short-circuit (`kind >= 2`)**: waterfall veils (`kind = 2`, aerated curtains with gaps fading at the edges) and
+  plunge-pool foam rings (`kind = 3`, organic radial foam bursts with noisy outer dissipation) short-circuit the full
+  refraction and sky-reflection path inside a WGSL-safe `If(...)` branch (`level(0)` fetches), keeping `river-falls` cheap.
 - **Estuary**: with a mask set (`setEstuaryMask`), freshwater fades out by the mask's sea share, broken by noise so mouths don't end
   on a straight seam. Without it, freshwater fades by height just above sea level.
 
@@ -70,8 +85,8 @@ Tuning knobs are listed in [tuning](../tuning.md#water-look).
 
 | Name | What | Draws |
 |---|---|---|
-| `rivers` | Surface grid (measured water) or fallback ribbons, plus pool discs. | 1 |
-| `river-falls` | Two layered veil sheets per fall, standing off the face, and a flat plunge-pool churn ring at the base. Same material, kind 2. | 1 |
+| `rivers` | Surface grid (measured water) or fallback ribbons, plus pool discs. Excluded from ocean planar reflection. | 1 |
+| `river-falls` | Two layered veil sheets per fall (`kind = 2`), standing off the face, and a flat plunge-pool churn ring (`kind = 3`) at the base. Excluded from ocean planar reflection. | 1 |
 | `river-mist` | Rising soft quads at each fall base (spray). | 1 |
 | `river-props` | Group of six `InstancedMesh`es, `river-shrine`, `river-bridge`, `river-watermill`, `river-boulder`, `river-reeds`, `river-lilies` (lilies cast no shadow). Since #32 they replace one `BatchedMesh`, which expanded into many draws on WebGPU. | ≤ 6 (empty kinds are hidden) |
 | `river-wheels` | `InstancedMesh` of spinning watermill wheels. | 1 |
@@ -87,7 +102,8 @@ A fall is detected along each traced chain where the surface steepness drops fro
 
 - veil sheets over the steep samples,
 - a mist cluster,
-- a plunge ring: an 18-segment annulus flat at pool level, stretched 35% downstream, faded out where it would climb the face or a dry bank,
+- a plunge ring (`kind = 3`): an 18-segment annulus flat at pool level, stretched 35% downstream, faded out where it would
+  climb the cliff face/dry bank (`gy > cy + 0.08`) or overhang a lower terrace drop-off (`gy < cy - 0.14`),
 - two flanking boulders and up to 9 rocks round the pool rim (on the shore or just breaking the surface).
 
 Lip churn sits on the 0.45 tiles above each fall, plunge churn decays over about 0.55 tiles below it.
