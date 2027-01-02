@@ -10,6 +10,7 @@
 //     reach limit: the sheet stops where the sim stops).
 //   - `d`: inland run in tiles (the sim's `d`; negative at sea), which sets the bore height and the drain order.
 // Every frame `sampleWater` turns (now - arrival) into height above the base, forward curl, foam and wetness.
+import { PACING } from '../sim/pacing';
 import type { Terrain } from '../sim/types';
 import { WATER_LEVEL } from '../sim/types';
 
@@ -29,14 +30,25 @@ export interface TsunamiFxSource {
   tiles: readonly { x: number; z: number; d: number; tick: number }[];
 }
 
-/** Grid spacing in tiles along and across the wave. */
-export const GRID_DU = 0.25;
-export const GRID_DV = 0.25;
 /**
- * Half width of the grid across the wave (tiles). The sim band is 3.5 each side (PACING.tsunamiHalfWidth); the swell
- * at sea is wider than that (it breaks as surf on the shore beside the band), the water on land stays on the band.
+ * Grid spacing in tiles along and across the wave. Across is a third of a tile (was a quarter on the 7-tile band): the
+ * 14-tile band's grid is 32 tiles wide, and at 1/3 it keeps the old 97 columns, so the per-frame CPU cost stays put.
+ * Along stays a quarter tile (the crest profile, the foot and the running front need it).
  */
-export const GRID_HALF_W = 12;
+export const GRID_DU = 0.25;
+export const GRID_DV = 1 / 3;
+/** Half width (tiles) of the swell at full height: the sim's band (PACING.tsunamiHalfWidth, 7 = a 14-tile band). */
+export const CREST_HALF_W = PACING.tsunamiHalfWidth;
+/**
+ * Tiles past the band over which the crest tapers to a rounded point and the side swell breaks as surf on the shore
+ * beside the band (the crest reaches 0 at GRID_HALF_W - 0.75).
+ */
+export const CREST_END_W = 9;
+/**
+ * Half width of the grid across the wave (tiles, a whole number of GRID_DV steps): the band plus the tapered ends. The
+ * swell at sea is wider than the band, the water on land stays on the band.
+ */
+export const GRID_HALF_W = Math.ceil((CREST_HALF_W + CREST_END_W) / GRID_DV - 1e-6) * GRID_DV;
 export const GRID_NV = Math.round((2 * GRID_HALF_W) / GRID_DV) + 1;
 /** Vertices along the wave (fixed pool size); a wave longer than (GRID_NU_MAX - 1) * GRID_DU is clipped inland. */
 export const GRID_NU_MAX = 128;
@@ -54,10 +66,12 @@ export const LINGER_TICKS = 30;
 export const DRAIN_SHARE = 0.65;
 /** Peak crest height above the sea (world units; one terrain level = 1; a cottage is about 1.2 tall). */
 export const CREST_HEIGHT = 5.2;
-/** Half width (tiles) of the swell at full height; it tapers to nothing over the last tiles before GRID_HALF_W. */
-export const CREST_HALF_W = 3.5;
-/** Ticks the crest's ends lag its centre (the crest line bows toward the coast instead of running ruler-straight). */
-export const CREST_BOW = 4;
+/**
+ * Ticks the crest's ends (at GRID_HALF_W) lag its centre: the crest line bows toward the coast instead of running
+ * ruler-straight. Scaled with the grid width (4 ticks at the old 12-tile half width) so the wider wave keeps the same
+ * bow shape instead of a flatter arc.
+ */
+export const CREST_BOW = 4 * GRID_HALF_W / 12;
 /**
  * Ticks after landfall until the crest has collapsed into the land bore. Long enough that the falling wave still shows
  * behind the landfall plume for the first ticks, instead of the plume standing alone as a white wall.
@@ -372,12 +386,12 @@ export function buildWaveField(
     }
   }
   // Low ground (puddles after the drain): below the mean of the ground 0.75 tiles around, broken up by noise.
-  const R = 3;
+  const R = Math.round(0.75 / GRID_DU), RJ = Math.round(0.75 / GRID_DV);
   for (let i = 0; i < f.nu; i++) {
     for (let j = 0; j < GRID_NV; j++) {
       const k = i * GRID_NV + j;
       if (field.sea[k]) { field.low[k] = 0; continue; }
-      const ia = Math.max(0, i - R), ib = Math.min(f.nu - 1, i + R), ja = Math.max(0, j - R), jb = Math.min(GRID_NV - 1, j + R);
+      const ia = Math.max(0, i - R), ib = Math.min(f.nu - 1, i + R), ja = Math.max(0, j - RJ), jb = Math.min(GRID_NV - 1, j + RJ);
       const mean = 0.25 * (field.ground[ia * GRID_NV + j]! + field.ground[ib * GRID_NV + j]! + field.ground[i * GRID_NV + ja]! + field.ground[i * GRID_NV + jb]!);
       const x = gridX(f, i, j), z = gridZ(f, i, j);
       const lo = (mean - field.ground[k]!) * 3 + (valueNoise(x * 0.8, z * 0.8, 57) - 0.6) * 1.6 + (valueNoise(x * 2.1, z * 2.1, 59) - 0.5) * 0.5;
@@ -433,7 +447,7 @@ export function buildWaveField(
   // dry rock, and the triangles from it down to the tucked dry vertices show as a sawtooth along the wave's foot.
   const nv = f.nu * GRID_NV;
   const dDry = distDry;
-  const DD = Math.SQRT2 * GRID_DU;
+  const DD = Math.sqrt(GRID_DU * GRID_DU + GRID_DV * GRID_DV);
   for (let k = 0; k < nv; k++) dDry[k] = !field.sea[k] && field.cover[k]! < 0.3 ? 0 : 1e9;
   for (let i = 0; i < f.nu; i++) {
     for (let j = 0; j < GRID_NV; j++) {
@@ -482,7 +496,7 @@ export function buildWaveField(
   }
   // Soften shore and burst across the wave (box blur, 2 passes of +-2.5 tiles): where the band's wet shore meets a dry
   // one the swell tapers and breaks over about five tiles instead of ending in a vertical wall at the land corner.
-  const B = 10;
+  const B = Math.round(2.5 / GRID_DV);
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < f.nu; i++) {
       const row = i * GRID_NV;
@@ -745,4 +759,15 @@ export const WRECK_STRAND = 0.4;
 /** Wreckage pieces a destroyed house of `level` (1..5) sheds: 13 for a tent up to 25 for a castle. */
 export function wreckPieces(level: number): number {
   return 10 + 3 * Math.max(1, Math.min(5, level | 0));
+}
+
+/**
+ * Pieces one destroyed house sheds when a wave tracks `nHouses` houses and `maxWreck` pieces are shared: the full
+ * {@link wreckPieces} while they fit, else an even share (at least 6), so a wave over a dense village thins every
+ * house's wreckage instead of leaving the last houses with none. Fixed per wave (from the snapshot), so no piece pops.
+ */
+export function wreckBudget(level: number, nHouses: number, maxWreck: number): number {
+  const full = wreckPieces(level);
+  if (nHouses <= 0) return full;
+  return Math.min(full, Math.max(6, Math.floor(maxWreck / nHouses)));
 }

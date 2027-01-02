@@ -5,9 +5,10 @@ import * as THREE from 'three';
 import {
   ARRIVAL_LEAD, COLLAPSE_TICKS, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
   CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
-  crestHeightAt, crestLag, crestTaper, fallAxis, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, WRECK_STRAND, wreckPieces, COLLAPSE_HOLD, type WaveClock, type WaveField,
+  crestHeightAt, crestLag, crestTaper, fallAxis, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, WRECK_STRAND, wreckBudget, wreckPieces, COLLAPSE_HOLD, CREST_END_W, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
-import { createTsunamiLayer } from '../src/render/tsunamiFx';
+import { createTsunamiLayer, MAX_WRECK } from '../src/render/tsunamiFx';
+import { PACING } from '../src/sim/pacing';
 import { groundY } from '../src/render/terrainMesh';
 import { countVertexBuffers, WEBGPU_MAX_VERTEX_BUFFERS } from '../src/render/propsKit';
 import { fakeTerrain } from './helpers/fakeTerrain';
@@ -425,5 +426,55 @@ describe('tsunami wreckage and crest hold (pass 4)', () => {
     expect(mid).toBeLessThan(crestHeightAt(w, 30));
     expect(mid).toBeGreaterThan(0);
     expect(crestHeightAt(w, 30 + COLLAPSE_TICKS + 0.01)).toBe(0);
+  });
+});
+
+describe('tsunami width follows the sim band (#44, 14-tile band)', () => {
+  it('the crest core is the sim band and the grid adds the tapered ends on a whole number of columns', () => {
+    expect(CREST_HALF_W).toBe(PACING.tsunamiHalfWidth);
+    expect(GRID_HALF_W).toBeGreaterThanOrEqual(CREST_HALF_W + CREST_END_W - 1e-9);
+    expect(GRID_HALF_W).toBeLessThan(CREST_HALF_W + CREST_END_W + GRID_DV);
+    expect(Math.abs(GRID_HALF_W / GRID_DV - Math.round(GRID_HALF_W / GRID_DV))).toBeLessThan(1e-6);
+    expect(GRID_NV).toBe(Math.round((2 * GRID_HALF_W) / GRID_DV) + 1);
+    // Same per-frame vertex budget across the wave as the 7-tile band's grid (97 columns).
+    expect(GRID_NV).toBeLessThanOrEqual(97);
+    // Full height out to the band's edge tiles, a taper at least as long as the old one (7.75 tiles) past them.
+    expect(crestTaper(CREST_HALF_W)).toBeGreaterThan(0.7);
+    expect(crestTaper(-CREST_HALF_W)).toBeGreaterThan(0.7);
+    expect(GRID_HALF_W - 0.75 - CREST_HALF_W).toBeGreaterThanOrEqual(7.75);
+  });
+
+  it('the bow keeps its shape at the wider grid: the lag at a given share of the half width scales with the width', () => {
+    // Old grid: 4 ticks at 12 tiles. The bow's depth in tiles grows with the width (a scaled parabola).
+    expect(CREST_BOW).toBeCloseTo(4 * GRID_HALF_W / 12, 9);
+    expect(crestLag(GRID_HALF_W / 2)).toBeCloseTo(CREST_BOW / 4, 9);
+  });
+
+  it('a band-wide wave floods every hit tile across the whole band, and the water stays on the band', () => {
+    const hw = PACING.tsunamiHalfWidth;
+    const landfallTick = 30, tiles: TsunamiFxSource['tiles'][number][] = [];
+    for (let d = 0; d <= 5; d++) for (let z = 0; z < SIZE; z++) if (Math.abs(z + 0.5 - 11.5) <= hw) tiles.push({ x: 4 + d, z, d, tick: landfallTick + d * 3 });
+    const w: TsunamiFxSource = {
+      id: 7, x: 6.5, z: 11.5, originX: -4.5, originZ: 11.5, dirX: 1, dirZ: 0, castTick: 0, landfallTick,
+      endTick: landfallTick + 15, recedeTick: landfallTick + 55, tiles,
+    };
+    const f = field(w);
+    expect(tiles.length).toBe(6 * 15);
+    for (const t of tiles) expect(f.cover[vertexAt(f, t.x + 0.5, t.z + 0.5)]!).toBeGreaterThanOrEqual(0.5);
+    // Two tiles past the band's edge tiles the land stays dry (OUTLINE_SPILL = 1).
+    for (let d = 0; d <= 5; d++) {
+      expect(f.cover[vertexAt(f, 4 + d + 0.5, 11.5 + hw + 2)]!).toBe(0);
+      expect(f.cover[vertexAt(f, 4 + d + 0.5, 11.5 - hw - 2)]!).toBe(0);
+    }
+  });
+
+  it('wreckage: full pieces while they fit, an even share (at least 6) over a dense village', () => {
+    expect(wreckBudget(5, 0, MAX_WRECK)).toBe(25);
+    expect(wreckBudget(5, 10, MAX_WRECK)).toBe(25);
+    expect(wreckBudget(1, 48, MAX_WRECK)).toBe(Math.min(13, Math.floor(MAX_WRECK / 48)));
+    expect(wreckBudget(5, 48, MAX_WRECK) * 48).toBeLessThanOrEqual(MAX_WRECK);
+    expect(wreckBudget(5, 1000, MAX_WRECK)).toBe(6);
+    // 20 manors (22 pieces each) shed in full: about twice the old 7-tile band's worst case.
+    expect(wreckBudget(4, 20, MAX_WRECK)).toBe(wreckPieces(4));
   });
 });

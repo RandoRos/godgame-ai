@@ -41,7 +41,7 @@ function runWave(w: WorldState, rng: () => number): SimEvent[] {
 }
 
 describe('predictTsunami (#44)', () => {
-  it('runs inland from the nearest sea, about 7 tiles wide and 8 tiles deep on low land', () => {
+  it('runs inland from the nearest sea, about 14 tiles wide and 8 tiles deep on low land', () => {
     const w = mkWorld(coast());
     const plan = predictTsunami(w, 6.5, 16.5)!;
     expect(plan).not.toBeNull();
@@ -51,8 +51,9 @@ describe('predictTsunami (#44)', () => {
     const xs = new Set(plan.tiles.map((c) => c.x));
     const zs = new Set(plan.tiles.map((c) => c.z));
     expect([...xs].sort((a, b) => a - b)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
-    expect([...zs].sort((a, b) => a - b)).toEqual([13, 14, 15, 16, 17, 18, 19]);
-    expect(plan.tiles.length).toBe(56);
+    expect([...zs].sort((a, b) => a - b)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(plan.tiles.length).toBe(120);
+    // The whole width runs the full depth: the band's edges start at the coast like its centre.
     for (const c of plan.tiles) expect(c.d).toBeCloseTo(c.x - 4, 9);
     // Sorted by distance, then row-major.
     for (let i = 1; i < plan.tiles.length; i++) {
@@ -168,7 +169,7 @@ describe('casting a Tsunami (#44)', () => {
     expect(w.tsunamis).toEqual([]);
   });
 
-  it('destroys houses in the path when the front reaches them; part of their people survive as walkers', () => {
+  it('destroys houses in the path when the front reaches them; a few of their people survive as walkers', () => {
     const w = mkWorld(coast((x) => (x >= 14 ? 3 : 1)));
     const h = house(w, 1, 0, 6, 16, 2, 6); // d = 2
     const safe = house(w, 2, 0, 20, 16, 2, 6); // on the plateau
@@ -186,36 +187,76 @@ describe('casting a Tsunami (#44)', () => {
     expect(w.houses).not.toContain(h);
     const evs = drainEvents(w);
     expect(evs).toContainEqual({ kind: 'houseDestroyed', tick: due, id: 1, tribe: 0, x: 6.5, z: 16.5, level: 2 });
-    // Intensity 1 - 2/8 = 0.75: share 0.3 + 0.3 x 0.75 = 0.525 of 6 -> 3 die, 3 survive as walkers.
+    // Intensity 1 - 2/8 = 0.75: share 0.75 + 0.2 x 0.75 = 0.9 of 6 -> 5 die, 1 survives as a walker.
     const spawned = evs.filter((e) => e.kind === 'walkerSpawned' && e.reason === 'evict');
-    expect(spawned.reduce((s, e) => s + (e.kind === 'walkerSpawned' ? e.strength : 0), 0)).toBe(3);
-    expect(w.walkers.reduce((s, k) => s + k.strength, 0)).toBe(3);
+    expect(spawned.reduce((s, e) => s + (e.kind === 'walkerSpawned' ? e.strength : 0), 0)).toBe(1);
+    expect(w.walkers.reduce((s, k) => s + k.strength, 0)).toBe(1);
     const rest = runWave(w, rng);
     // Survivors are not hit a second time by the rest of the wave.
-    expect(w.walkers.reduce((s, k) => s + k.strength, 0)).toBe(3);
+    expect(w.walkers.reduce((s, k) => s + k.strength, 0)).toBe(1);
     expect(w.houses).toEqual([safe, side]);
     expect(housePopulation(safe)).toBe(6);
-    expect(rest.find((e) => e.kind === 'tsunamiEnded')).toMatchObject({ killed: [3, 0], housesDestroyed: [1, 0] });
+    expect(rest.find((e) => e.kind === 'tsunamiEnded')).toMatchObject({ killed: [5, 0], housesDestroyed: [1, 0] });
   });
 
-  it('kills at most tsunamiMaxKillShare of the people on the tiles hit each tick, over many seeds', () => {
-    let capped = 0;
+  it('drowns every hit walker outright, and nobody on the first land column survives (20 seeds)', () => {
+    expect(PACING.tsunamiWalkerLoss[0]).toBe(PACING.maxStrength);
+    expect(PACING.tsunamiWalkerHitChance[1]).toBe(1);
     for (let seed = 1; seed <= 20; seed++) {
       const w = mkWorld(coast());
-      // 21 single walkers on the first land column (d = 0, hit chance 0.8): the cap binds.
-      for (let z = 13; z <= 19; z++) for (let i = 0; i < 3; i++) addWalker(w, 1, 4, z, 1);
+      // 21 walkers of strength 1..8 on the first land column (d = 0, hit chance 1).
+      for (let z = 13; z <= 19; z++) for (let i = 0; i < 3; i++) addWalker(w, 1, 4, z, 1 + ((z + i * 3) % PACING.maxStrength));
+      const people = w.walkers.reduce((s, k) => s + k.strength, 0);
       w.mana[0] = POWER_COST.tsunami;
       castPower(w, 0, 'tsunami', 6.5, 16.5, mulberry32(1));
       const evs = runWave(w, mulberry32(seed));
       const end = evs.find((e) => e.kind === 'tsunamiEnded');
-      const killed = end && end.kind === 'tsunamiEnded' ? end.killed[1] : -1;
-      expect(killed).toBeLessThanOrEqual(Math.floor(PACING.tsunamiMaxKillShare * 21));
-      expect(killed).toBeGreaterThan(0);
-      expect(w.walkers.length).toBe(21 - killed);
-      if (killed === Math.floor(PACING.tsunamiMaxKillShare * 21)) capped++;
-      expect(evs.filter((e) => e.kind === 'walkerDied').every((e) => e.kind === 'walkerDied' && e.cause === 'tsunami')).toBe(true);
+      expect(end && end.kind === 'tsunamiEnded' ? end.killed[1] : -1).toBe(people);
+      expect(w.walkers).toEqual([]);
+      const died = evs.filter((e) => e.kind === 'walkerDied');
+      expect(died.length).toBe(21);
+      expect(died.every((e) => e.kind === 'walkerDied' && e.cause === 'tsunami')).toBe(true);
     }
-    expect(capped).toBeGreaterThan(15);
+  });
+
+  it('kills most people in its path (at least 75% over 20 seeds); survivors are mostly near the far edge', () => {
+    const shares: number[] = [];
+    let nearHit = 0, nearAll = 0, farHit = 0, farAll = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const w = mkWorld(coast());
+      const plan = predictTsunami(w, 6.5, 16.5)!;
+      // A village over the whole path: on each tile a house (pop 2..6), a walker (strength 1..8), or nothing.
+      const place = mulberry32(seed * 7919);
+      let id = 1000;
+      const origin = new Map<number, number>(); // walker id -> d of its tile
+      for (const c of plan.tiles) {
+        const u = place();
+        if (u < 0.3) house(w, id++, 0, c.x, c.z, 2, 2 + Math.floor(place() * 5));
+        else if (u < 0.6) origin.set(addWalker(w, 0, c.x, c.z, 1 + Math.floor(place() * PACING.maxStrength)).id, c.d);
+      }
+      const people = w.houses.reduce((s, h) => s + housePopulation(h), 0) + w.walkers.reduce((s, k) => s + k.strength, 0);
+      w.mana[0] = POWER_COST.tsunami;
+      castPower(w, 0, 'tsunami', 6.5, 16.5, mulberry32(1));
+      const end = runWave(w, mulberry32(seed)).find((e) => e.kind === 'tsunamiEnded');
+      expect(w.houses).toEqual([]); // every house in the path is destroyed
+      // All land here is dry, so every house survivor walks out: the dead are exactly the people not left walking.
+      const left = w.walkers.reduce((s, k) => s + k.strength, 0);
+      expect(end && end.kind === 'tsunamiEnded' ? end.killed[0] : -1).toBe(people - left);
+      shares.push((people - left) / people);
+      const alive = new Set(w.walkers.map((k) => k.id));
+      for (const [wid, d] of origin) {
+        const hit = alive.has(wid) ? 0 : 1;
+        if (d < PACING.tsunamiReach / 2) { nearHit += hit; nearAll++; } else { farHit += hit; farAll++; }
+      }
+    }
+    const mean = shares.reduce((a, b) => a + b, 0) / shares.length;
+    expect(mean).toBeGreaterThanOrEqual(0.75);
+    expect(mean).toBeLessThanOrEqual(0.95);
+    expect(Math.min(...shares)).toBeGreaterThanOrEqual(0.65);
+    // Walkers near the coast almost all drown; most walker survivors stood in the far half of the reach.
+    expect(nearHit / nearAll).toBeGreaterThan(0.95);
+    expect(farHit / farAll).toBeLessThan(nearHit / nearAll);
+    expect(farAll - farHit).toBeGreaterThan(nearAll - nearHit);
   });
 
   it('is deterministic: the same world and rng replay to the same events and state', () => {

@@ -2,7 +2,7 @@
 // at 1x speed (TICK_MS = 100 in main.ts), so 10 ticks = 1 s and 600 ticks = 1 min.
 // Arrays indexed by house level have a dummy entry at index 0 so PACING.x[level] reads naturally.
 import { HOUSE_LEVELS } from './types';
-
+const MAX_WALKER_STRENGTH = 8; // PACING.maxStrength, named so tsunamiWalkerLoss can refer to it
 export const PACING = {
   // ---------------------------------------------------------------- walkers
   /** Walkers spawned per tribe by createWorld. */
@@ -35,7 +35,7 @@ export const PACING = {
   /** Higher merge chance while in 'gather' stance so rallying builds strong fighters. */
   gatherMergeChance: 0.55,
   /** Maximum walker strength (merges, veteran bonuses and castle releases are capped at this). */
-  maxStrength: 8,
+  maxStrength: MAX_WALKER_STRENGTH,
   /** Houses stop releasing walkers while their tribe has this many walkers out (keeps perf bounded). */
   maxWalkersPerTribe: 60,
   /**
@@ -218,8 +218,8 @@ export const PACING = {
   powerCooldownTicks: { swamp: 0, earthquake: 600, tsunami: 0 } as const,
   /** Tsunami (#44): the target must lie within this many tiles of open sea; the wave's direction is measured in it. */
   tsunamiCoastRadius: 4,
-  /** Tsunami: half the width of the wave's band in tiles (3.5 = about 7 tiles wide). */
-  tsunamiHalfWidth: 3.5,
+  /** Tsunami: half the width of the wave's band in tiles (7 = about 14 tiles wide). */
+  tsunamiHalfWidth: 7,
   /** Tsunami: how far inland the wave runs, in tiles (d < reach). */
   tsunamiReach: 8,
   /** Tsunami: the wave only enters tiles whose highest corner is at most this many levels above WATER_LEVEL. */
@@ -235,13 +235,13 @@ export const PACING = {
   /** Tsunami: the wave rises this many tiles out to sea from the sea centroid near the target (render origin). */
   tsunamiOffshore: 8,
   /** Tsunami: chance a walker in the path is hit, [at full reach, at the coast]. */
-  tsunamiWalkerHitChance: [0.4, 0.8] as const,
-  /** Tsunami: people (strength) a hit walker loses, [min, max]. */
-  tsunamiWalkerLoss: [1, 4] as const,
+  tsunamiWalkerHitChance: [0.85, 1] as const,
+  /** Tsunami: people (strength) a hit walker loses, [min, max]. Both are maxStrength, so a hit walker always drowns. */
+  tsunamiWalkerLoss: [MAX_WALKER_STRENGTH, MAX_WALKER_STRENGTH] as const,
   /** Tsunami: share of a house's people who die, [at full reach, at the coast]; the house is then destroyed. */
-  tsunamiHouseLossShare: [0.3, 0.6] as const,
-  /** Tsunami: cap on people killed per hit batch, as a share of the people on the tiles hit that tick. */
-  tsunamiMaxKillShare: 0.5,
+  tsunamiHouseLossShare: [0.75, 0.95] as const,
+  /** Tsunami: cap on people killed per hit batch, as a share of the people on the tiles hit that tick (1 = no cap). */
+  tsunamiMaxKillShare: 1,
   /** Rival AI casts Tsunami only at a target whose predicted path holds at least this many player houses. */
   aiTsunamiMinHouses: 3,
 

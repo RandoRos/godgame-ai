@@ -68,9 +68,10 @@ row-major. `d` is the distance the wave ran inland, in tiles (0 = first land til
 **Prediction.**
 1. *Direction.* In the circle of radius `tsunamiCoastRadius` (4) around the target, the wave runs from the centroid of the
    open-sea tiles toward the centroid of the other tiles. No sea or no land in the circle: no plan (not a coastal target).
-2. *Band.* Tiles whose centre lies within `tsunamiHalfWidth` (3.5) of the line through the target along that direction,
-   about 7 tiles wide, and at most 1 tile behind the sea centroid.
-3. *Reach.* A shortest-path search from the open-sea tiles within 5 tiles of the target: 8 neighbours, diagonal steps cost
+2. *Band.* Tiles whose centre lies within `tsunamiHalfWidth` (7) of the line through the target along that direction,
+   about 14 tiles wide, and at most 1 tile behind the sea centroid.
+3. *Reach.* A shortest-path search from the open-sea tiles in the band within `max(tsunamiCoastRadius, tsunamiHalfWidth) + 1`
+   (8) tiles of the target, so the band's edges start at the coast like its centre: 8 neighbours, diagonal steps cost
    √2, no squeezing between two blocked orthogonal tiles. Stepping from the sea onto land costs 0, every other step 1,
    times `tsunamiRiverCost` (0.7) onto a river or lake tile, so rivers carry the wave about 11 tiles instead of 8. Only
    tiles whose highest corner is at most `WATER_LEVEL + tsunamiMaxHeight` (2) are entered, so plateaus stop the wave and
@@ -93,9 +94,10 @@ the sim):
 
 Each tick, `stepTsunamis` emits `tsunamiHit` at landfall, then hits together every tile whose `tick` has come:
 1. People on those tiles die: `applyDisasterCasualties` with `TSUNAMI_CASUALTIES`, intensity `1 − d / tsunamiReach`
-   (1 at the coast). A walker is hit at most once per wave. The cap `tsunamiMaxKillShare` (50%) applies per batch, to the
-   people on the tiles hit that tick. Walkers: hit chance 40% to 80%, loss 1 to 4 (cause `tsunami`). Houses lose 30% to
-   60% of their people, keeping at least one.
+   (1 at the coast). A walker is hit at most once per wave. `tsunamiMaxKillShare` is 1 (no cap per batch). Walkers: hit
+   chance 85% to 100%, and a hit walker drowns outright (`tsunamiWalkerLoss` = `maxStrength`, cause `tsunami`). Houses
+   lose 75% to 95% of their people, keeping at least one. About 85% of the people in the path die (20-seed test, range
+   about 80–92%); the survivors are mostly in the far half of the reach.
 2. Every house on those tiles is destroyed ([`destroyHouse`](../../src/sim/people.ts#L326)): `houseDestroyed`, and its
    survivors walk out on the nearest land tile (as when a tile tilts). They are not hit again by the same wave.
 
