@@ -12,7 +12,7 @@
 // Cost: nothing is drawn (all meshes hidden) without a wave; one active wave = 2 draw calls. Vertex buffers: sheet 4
 // (position, normal, aTsu, aFlow), spray 2 + the instance matrix. Both are culled from the planar reflection ('vfx-').
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, clamp, dot, float, floor, fract, length, max, min, mix, normalWorldGeometry, normalize, positionWorld,
   pow, reference, reflect, smoothstep, sqrt, step, texture, uniform, uv, vec2, vec3, vec4,
@@ -25,8 +25,10 @@ import type { FreshwaterLightUniforms } from './freshwater';
 import type { RenderSettings } from './settings';
 import type { Terrain } from '../sim/types';
 import {
-  CREST_HALF_W, FRONT_JITTER, GRID_DV, GRID_HALF_W, GRID_NU_MAX, GRID_NV, SEA_Y, buildWaveField, createWaveField,
-  crestHeightAt, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase, waveClock,
+  CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NU_MAX, GRID_NV, LINGER_TICKS, SEA_Y,
+  buildWaveField, createWaveField,
+  SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase,
+  waveClock,
   type TsunamiFxSource, type WaveClock, type WaveField,
 } from './tsunamiFxLogic';
 
@@ -34,8 +36,17 @@ import {
 export const MAX_WAVES = 3;
 /** Spray sprites shared by all waves. */
 export const MAX_SPRAY = 1024;
+/** Wreckage pieces (planks, beams, roof pieces) shared by all waves: one instanced mesh. */
+export const MAX_WRECK = 160;
+/** Houses on a wave's tiles it tracks for wreckage and hit splashes. */
+export const MAX_HOUSE_REC = 32;
 
-export interface TsunamiFxStats { waves: number; spray: number; draws: number }
+export interface TsunamiFxStats { waves: number; spray: number; wreck: number; draws: number }
+
+/** The parts of a sim `House` the wreckage reads. */
+export interface TsunamiHouse { id: number; x: number; z: number; level: number; tribe: number }
+
+const smooth01 = (x: number): number => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 
 export interface TsunamiLayer {
   /**
@@ -45,6 +56,7 @@ export interface TsunamiLayer {
   update(
     waves: readonly TsunamiFxSource[] | undefined, tick: number, alpha: number, terrain: Terrain,
     ground: (x: number, z: number) => number, camera: THREE.Camera, terrainChanged: boolean,
+    houses?: readonly TsunamiHouse[],
   ): void;
   applySettings(s: Pick<RenderSettings, 'foam' | 'ao' | 'bloom'>): void;
   applyLook(look: Pick<LookSettings, 'seaWaterColor'>): void;
@@ -63,6 +75,14 @@ interface Slot {
   attrs: THREE.BufferAttribute[];
   /** Last tick the sim still listed the wave. */
   seen: number;
+  /** Houses on the wave's tiles when it got the slot (wreckage): id, position, tile tick and d, level, tribe. */
+  nRec: number;
+  recId: Int32Array; recX: Float32Array; recZ: Float32Array; recT: Float32Array; recD: Float32Array;
+  recLevel: Uint8Array; recTribe: Uint8Array;
+  /** 0 = the sim hasn't reached its tile yet, 1 = destroyed by the wave, 2 = still standing. */
+  recState: Uint8Array;
+  /** How far inland (tiles along dir) the flood can carry its wreckage. */
+  recRun: Float32Array;
 }
 
 const NVERT = GRID_NU_MAX * GRID_NV;
@@ -107,14 +127,20 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   const foamNode = texture(foamTex);
 
   // ---- Sheet material ----------------------------------------------------------------------------------------------
-  const aTsu = attribute('aTsu', 'vec4'); // x foam, y wet, z water height, w edge alpha (cover x taper)
-  const aFlow = attribute('aFlow', 'vec4'); // xy flow dir (signed: inland or draining), z crest translucency, w sea
+  // x foam, y wet ground (>= 0) or -lip shade (under the curling lip), z water height, w edge alpha (cover x taper)
+  const aTsu = attribute('aTsu', 'vec4');
+  // xy flow dir (signed: inland or draining; length 2 at sea, 1 on land), z crest translucency,
+  // w face height (>= 0: 0 at the foot of the swell's front face, 1 at the crest) or -low ground (puddles)
+  const aFlow = attribute('aFlow', 'vec4');
   const sheetShade = Fn(() => {
     const P = positionWorld;
     const toCam = cameraPosition.sub(P);
     const V = toCam.div(max(length(toCam), 1e-4));
-    const foamA = aTsu.x, wet = aTsu.y, h = aTsu.z, edge = aTsu.w;
-    const crest = aFlow.z, sea = aFlow.w;
+    const foamA = aTsu.x, h = aTsu.z, edge = aTsu.w;
+    const wet = max(aTsu.y, 0.0), lipSh = max(aTsu.y.negate(), 0.0);
+    const crest = aFlow.z;
+    const face = max(aFlow.w, 0.0), low = max(aFlow.w.negate(), 0.0);
+    const sea = step(1.5, length(vec2(aFlow.x, aFlow.y)));
     const land = float(1.0).sub(sea);
     const dir = normalize(vec2(aFlow.x, aFlow.y).add(vec2(1e-4, 0.0)));
     const across = vec2(dir.y.negate(), dir.x);
@@ -128,9 +154,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const w0 = float(1.0).sub(ph0.mul(2.0).sub(1.0).abs());
     const w1 = float(1.0).sub(w0);
     const vel = dir.mul(2.4);
-    // Steep faces (crest, cliff surges) shift the pattern with height so it doesn't smear into vertical streaks.
+    // Steep faces (crest, cliff surges) shift the pattern with height so it doesn't smear into vertical streaks:
+    // the faces look along +dir, so going up one drops along-flow distance; subtracting height keeps ~arc length.
     // Rotated off the tile grid so the texture repeats never line up with the tile-aligned flood outline.
-    const Pg = P.xz.add(dir.mul(P.y.mul(0.9)));
+    const Pg = P.xz.sub(dir.mul(P.y.mul(0.9)));
     const Pf = vec2(Pg.x.mul(0.883).sub(Pg.y.mul(0.469)), Pg.x.mul(0.469).add(Pg.y.mul(0.883)));
     const q0 = Pf.sub(vel.mul(ph0));
     const q1 = Pf.sub(vel.mul(ph1)).add(vec2(0.37, 0.61));
@@ -145,7 +172,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const N = normalize(Ng.add(vec3(pw.x, 0.0, pw.y)));
     const NdV = clamp(dot(N, V), 0.04, 1.0);
     // Turbulent land water scatters more than it mirrors: a weaker sky reflection than the smooth sea face.
-    const F = float(0.02).add(pow(float(1.0).sub(NdV), 5.0).mul(0.98)).mul(mix(float(1.0), float(0.45), land));
+    const F = float(0.02).add(pow(float(1.0).sub(NdV), 5.0).mul(0.98)).mul(mix(float(1.0), float(0.45), land))
+      .mul(float(1.0).sub(lipSh.mul(0.75)));
     const Ld = normalize(uSunDir);
     const sunUp = smoothstep(-0.02, 0.1, Ld.y);
     const R = reflect(V.negate(), N);
@@ -166,11 +194,15 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const ambient = mix(uZenith, uHorizon, 0.45).mul(0.85);
     const lit = sunIrr.mul(float(0.55).add(NdL.mul(0.45))).add(ambient);
 
-    // Body. Sea swell: deep teal at the foot of the face, bright turquoise where the face thins under the lip.
-    // Land: clear turquoise over the ground, deepening a little where it runs deep, a trace of silt.
-    const silt = lin(vec3(0.36, 0.44, 0.32)).mul(0.7);
-    const seaBody = mix(uDeep.mul(0.75), mix(uDeep, uShallow, 0.55), crest);
-    const landBody = mix(mix(uShallow.mul(1.08), silt, 0.1), uDeep, smoothstep(0.1, 1.2, h).mul(0.6));
+    // Body. Sea swell: dark teal at the foot of the face and on the back, rising to a bright green-cyan upper third
+    // that the sun shines through (below), darker again in the lip's shadow.
+    // Land: clear turquoise over the ground, deeper teal where it runs deep, silt-laden at the front.
+    const silt = lin(vec3(0.42, 0.40, 0.28)).mul(0.75);
+    const faceDeep = lin(vec3(0.04, 0.2, 0.24)), faceMid = lin(vec3(0.07, 0.38, 0.4));
+    const seaBody = mix(mix(uDeep.mul(0.8), faceDeep, smoothstep(0.02, 0.2, h)), faceMid, smoothstep(0.15, 0.6, face))
+      .mul(float(1.0).sub(lipSh.mul(0.55)));
+    const landDeep = smoothstep(0.08, 0.7, h);
+    const landBody = mix(mix(uShallow.mul(1.05), silt, crest.mul(0.9).add(0.08)), mix(uDeep, faceMid, 0.35), landDeep.mul(0.75));
     const body = mix(landBody, seaBody, sea);
     // At sea the sheet only shows where it stands clear of the ocean surface; on land even a film shows.
     // Ragged edges: break the tile-aligned outline of the flooded band with two scales of noise, and froth it.
@@ -178,20 +210,23 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // A third, broad scale (~15 tiles) pushes the outline in and out by more than a tile, strongest at the edge
     // itself so the band's core never gets holes.
     const brkL = foamNode.sample(P.xz.mul(0.065).add(0.71)).g;
-    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(1.5)).add(brkL.sub(0.5).mul(float(1.0).sub(edge).mul(1.6))));
+    const edgeN = smoothstep(0.3, 0.45, edge.add(brkE.sub(0.5).mul(0.7)).add(brkL.sub(0.5).mul(sea).mul(float(1.0).sub(edge).mul(1.6))));
     // Shallow land water breaks into puddles as it drains (noise threshold on the depth).
     const pn = foamNode.sample(P.xz.mul(0.31).add(0.11)).g;
     const landVis = smoothstep(pn.mul(0.06).add(0.004), pn.mul(0.06).add(0.03), h);
     const waterVis = mix(landVis, smoothstep(0.05, 0.45, h), sea).mul(edgeN);
+    // Sun through the thin upper face: a bright green-cyan band below the lip, strongest against the light.
+    const glow = smoothstep(0.38, 0.8, face).mul(crest).mul(float(1.0).sub(lipSh.mul(0.85)));
     const opac = mix(
-      mix(float(0.3), float(0.7), smoothstep(0.03, 0.6, h)).add(fall.mul(0.3)),
-      mix(float(0.86), float(0.97), smoothstep(0.1, 1.2, h)),
+      mix(float(0.22), float(0.72), landDeep).add(fall.mul(0.3)),
+      mix(float(0.9), float(0.97), smoothstep(0.1, 1.2, h)).sub(glow.mul(0.12)),
       sea,
     );
-    // Sun through the thin rising face: the bright green-turquoise band under the lip.
     const back = pow(max(dot(V.negate(), Ld), 0.0), 2.0);
-    const trans = uSub.mul(sunIrr.add(ambient.mul(0.4))).mul(crest.mul(crest)).mul(float(0.6).add(back.mul(1.2)));
-    const colW = body.mul(lit).mul(float(1.0).sub(F)).add(reflSky.mul(F)).add(spec).add(trans.mul(0.5));
+    const faceGlow = mix(lin(vec3(0.3, 0.86, 0.72)), uSub, 0.25);
+    const trans = faceGlow.mul(sunIrr.mul(float(0.85).add(back.mul(1.4))).add(ambient.mul(0.6))).mul(glow)
+      .add(uSub.mul(sunIrr).mul(land.mul(crest).mul(0.25)));
+    const colW = body.mul(lit).mul(float(1.0).sub(F)).add(reflSky.mul(F)).add(spec.mul(float(1.0).sub(lipSh.mul(0.7)))).add(trans.mul(0.7));
 
     // White water: lace + bubbles advected with the flow, coverage from the foam attribute.
     const lace = foamNode.sample(q0.mul(0.73)).r.mul(w0).add(foamNode.sample(q1.mul(0.73)).r.mul(w1));
@@ -213,8 +248,15 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       .mul(max(waterVis, wet.mul(0.9)));
     // Streaks of white water sliding down the wave face under the lip, and down cascades.
     const tanF = normalize(vec2(Ng.z.negate(), Ng.x).add(vec2(1e-4, 0.0)));
-    const streak = foamNode.sample(vec2(dot(P.xz, across).mul(1.6), P.y.mul(0.5).sub(t.mul(0.5)))).g;
-    const faceFoam = crest.mul(smoothstep(0.58, 0.8, streak)).mul(0.45).mul(waterVis);
+    // Warped across coordinate (varied widths, no bead curtain), dragged down the face from the lip, two scales,
+    // fading toward the foot and absent in the lip's shadow.
+    const acF = dot(P.xz, across);
+    const warp = foamNode.sample(vec2(acF.mul(0.11), P.y.mul(0.07).add(0.3))).g.sub(0.5).mul(2.6);
+    const stA = foamNode.sample(vec2(acF.mul(0.9).add(warp), P.y.mul(0.32).add(t.mul(0.28)))).g;
+    const stB = foamNode.sample(vec2(acF.mul(2.3).add(warp.mul(1.7)).add(0.4), P.y.mul(0.6).add(t.mul(0.45)))).r;
+    const streak = stA.mul(0.65).add(stB.mul(0.5)).add(warp.mul(0.08));
+    const faceFoam = smoothstep(0.72, 0.95, streak).mul(smoothstep(0.25, 0.7, face)).mul(float(1.0).sub(smoothstep(0.88, 1.0, face)))
+      .mul(float(1.0).sub(lipSh)).mul(0.5).mul(sea.add(land.mul(crest))).mul(waterVis);
     const fallPat = foamNode.sample(vec2(dot(P.xz, tanF).mul(2.4), P.y.mul(0.42).add(t.mul(1.1)))).r;
     const fallFoam = fall.mul(smoothstep(0.15, 0.55, fallPat.add(0.25))).mul(waterVis).mul(uFoamAmt);
     // Churned streaks always present in the land body, drawn out along the flow, thinning in shallow water.
@@ -232,12 +274,29 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const a1 = mix(aW, float(1.0), foamAll);
     // Wet ground under and behind the water: darkens the soil and grass with a faint sheen.
     // Patchy, soaked-in edges so the drained band doesn't read as a tile-aligned rectangle.
+    // Drained ground: a silt-brown film with a sheen that dries first, puddles in the hollows, and a broken tideline
+    // of foam scum at the furthest reach. Its outline is the flood's own (edge), so it is never a rectangle.
     const wn = foamNode.sample(P.xz.mul(0.083).add(0.5)).g;
-    const wetEdge = smoothstep(0.3, 0.75, edge.add(wn.sub(0.5).mul(1.1)).add(brkE.sub(0.5).mul(0.5)));
-    const wetA = wet.mul(0.5).mul(float(0.55).add(wn.mul(0.6))).mul(float(1.0).sub(a1)).mul(wetEdge);
-    const wetCol = lin(vec3(0.1, 0.095, 0.07)).mul(lit).mul(0.25).add(spec.mul(0.15));
-    const col = col1.add(wetCol.mul(wetA));
-    const alpha = clamp(a1.add(wetA), 0.0, 1.0);
+    const eW = edge.add(brkE.sub(0.5).mul(0.35));
+    const wetEdge = smoothstep(0.02, 0.35, eW);
+    const dry = float(1.0).sub(a1);
+    // As it dries, a noisy drying front eats in from the outline, so the wet patch breaks up instead of fading as a block.
+    const dryFront = smoothstep(0.0, 0.3, wn.mul(0.9).add(eW.mul(0.45)).sub(float(1.0).sub(wet).mul(1.15)));
+    const wetA = wet.mul(0.62).mul(float(0.6).add(wn.mul(0.55))).mul(dry).mul(wetEdge).mul(land).mul(dryFront);
+    const sheen = wet.mul(wet);
+    const siltW = lin(vec3(0.33, 0.26, 0.17));
+    const wetCol = siltW.mul(lit).mul(0.62).add(reflSky.mul(F).mul(sheen).mul(0.6)).add(spec.mul(sheen).mul(0.5));
+    // Puddles: low ground stays wet longest; a flat dark mirror that shrinks as the ground dries.
+    const pud = smoothstep(0.45, 0.62, low.add(wn.sub(0.5).mul(0.3))).mul(smoothstep(0.08, 0.45, wet)).mul(dry).mul(land).mul(wetEdge);
+    const Fp = float(0.04).add(pow(float(1.0).sub(clamp(V.y, 0.0, 1.0)), 5.0).mul(0.9));
+    const pudCol = lin(vec3(0.12, 0.11, 0.08)).mul(lit).mul(0.45).add(reflSky.mul(Fp.add(0.1)).mul(lin(vec3(0.75, 0.72, 0.62)))).add(spec.mul(0.6));
+    // Tideline: broken scum on the outer rim of the wet ground.
+    const tide = smoothstep(0.02, 0.1, eW).mul(float(1.0).sub(smoothstep(0.14, 0.3, eW)));
+    const scum = smoothstep(0.42, 0.62, lace2.mul(0.6).add(bub.mul(0.5)).add(wn.mul(0.2))).mul(tide).mul(smoothstep(0.05, 0.4, wet)).mul(dry).mul(land);
+    const scumCol = lin(vec3(0.8, 0.78, 0.7)).mul(lit);
+    const wetAll = wetA.mul(float(1.0).sub(pud.mul(0.85)));
+    const col = col1.add(wetCol.mul(wetAll)).add(pudCol.mul(pud.mul(0.85))).mul(float(1.0).sub(scum.mul(0.9))).add(scumCol.mul(scum.mul(0.9)));
+    const alpha = clamp(mix(a1.add(wetAll).add(pud.mul(0.85)), float(1.0), scum.mul(0.9)), 0.0, 1.0);
     return vec4(col.div(max(alpha, 0.02)), alpha);
   })();
   const sheetMat = new MeshBasicNodeMaterial();
@@ -282,11 +341,18 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     mesh.receiveShadow = false;
     mesh.raycast = () => {};
     scene.add(mesh);
-    slots.push({ wave: null, field: createWaveField(), mesh, pos, nrm, tsu, flow, attrs, seen: -1 });
+    const R = MAX_HOUSE_REC;
+    slots.push({
+      wave: null, field: createWaveField(), mesh, pos, nrm, tsu, flow, attrs, seen: -1,
+      nRec: 0, recId: new Int32Array(R), recX: new Float32Array(R), recZ: new Float32Array(R), recT: new Float32Array(R),
+      recD: new Float32Array(R), recLevel: new Uint8Array(R), recTribe: new Uint8Array(R), recState: new Uint8Array(R),
+      recRun: new Float32Array(R),
+    });
   }
 
   // ---- Spray material ----------------------------------------------------------------------------------------------
-  // aSpray: x alpha, y atlas cell + seed (integer part = cell 0..3, fraction = seed), z age 0..1, w lift (sunlit top).
+  // aSpray: x alpha, y atlas cell + seed (integer part = cell 0..3, fraction = seed), z lift x 8 (integer part,
+  // sunlit top) + age 0..1 (fraction), w ground height under the sprite (soft fade where it meets the ground).
   const aSpray = attribute('aSpray', 'vec4');
   const sprayAtlas = makeSprayAtlas(256, 44);
   const atlasNode = texture(sprayAtlas);
@@ -298,17 +364,21 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const ux = mix(u0.x, float(1.0).sub(u0.x), step(0.5, seed));
     const cx = cell.sub(floor(cell.mul(0.5)).mul(2.0)), cy = floor(cell.mul(0.5));
     const at = atlasNode.sample(vec2(cx.add(ux), cy.add(float(1.0).sub(u0.y))).mul(0.5));
-    const age = aSpray.z;
+    const age = fract(aSpray.z);
+    const lift = floor(aSpray.z).mul(0.125);
     // Sharp clumps that erode into droplets as they age (threshold climbs with age), not soft fading puffs.
     const thr = age.mul(age).mul(0.75);
-    const a = smoothstep(thr, thr.add(0.22), at.a).mul(aSpray.x);
+    // Soft fade over the last half unit above the ground (no hard line where a sprite cuts into the grass).
+    const soft = smoothstep(0.0, 0.55, positionWorld.y.sub(aSpray.w));
+    const a = smoothstep(thr, thr.add(0.22), at.a).mul(aSpray.x).mul(soft);
     const Ld = normalize(uSunDir);
     const sunIrr = uSunColor.mul(max(Ld.y, 0.0)).mul(0.3183);
     const ambient = mix(uZenith, uHorizon, 0.45).mul(0.9);
-    // Thick cores read slightly grey-blue (self-shadowed), thin droplets and the top catch the sun.
-    const shade = mix(float(1.0), float(0.72), at.r.mul(float(1.0).sub(aSpray.w.mul(0.5))));
-    const tint = mix(vec3(0.78, 0.88, 0.93), vec3(0.96, 0.98, 1.0), float(1.0).sub(at.r).mul(0.6).add(aSpray.w.mul(0.4)));
-    const col = tint.mul(sunIrr.mul(float(0.6).add(aSpray.w.mul(0.3))).add(ambient)).mul(shade);
+    // Thick cores read a little cool (self-shadowed), the sprite's top and thin droplets catch the sun.
+    const top = uv().y;
+    const shade = mix(float(1.0), float(0.8), at.r.mul(float(1.0).sub(lift.mul(0.6))).mul(float(1.0).sub(top.mul(0.5))));
+    const tint = mix(vec3(0.8, 0.9, 0.95), vec3(1.0, 1.0, 1.0), float(1.0).sub(at.r).mul(0.5).add(lift.mul(0.3)).add(top.mul(0.2)));
+    const col = tint.mul(sunIrr.mul(float(0.7).add(lift.mul(0.35)).add(top.mul(0.25))).add(ambient)).mul(shade);
     return vec4(col, clamp(a, 0.0, 1.0));
   })();
   const sprayMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
@@ -335,8 +405,27 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   scene.add(spray);
   const sprayMatrix = spray.instanceMatrix.array as Float32Array;
 
+  // ---- Wreckage mesh: one unit box, instanced and scaled into planks, beams and roof pieces ----------------------
+  const wreckGeo = new THREE.BoxGeometry(1, 1, 1);
+  const wreckMat = new MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 });
+  wreckMat.name = 'tsunami-wreck';
+  const wreck = new THREE.InstancedMesh(wreckGeo, wreckMat, MAX_WRECK);
+  wreck.name = 'vfx-tsunami-wreck';
+  wreck.frustumCulled = false;
+  wreck.count = 0;
+  wreck.visible = false;
+  wreck.castShadow = false;
+  wreck.receiveShadow = true;
+  wreck.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  wreck.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_WRECK * 3), 3);
+  wreck.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  wreck.raycast = () => {};
+  scene.add(wreck);
+  const wreckMatrix = wreck.instanceMatrix.array as Float32Array;
+  const wreckColor = wreck.instanceColor.array as Float32Array;
+
   let tileTick = new Float32Array(0), tileD = new Float32Array(0);
-  const sample = new Float32Array(6);
+  const sample = new Float32Array(SAMPLE_N);
   // Land sheet fade toward the grid's side edges (beach vertices of sea tiles get water all along the coast).
   const sideFade = new Float32Array(GRID_NV);
   for (let j = 0; j < GRID_NV; j++) {
@@ -352,7 +441,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   let activeWaves = 0;
   const camR = new THREE.Vector3(), camU = new THREE.Vector3(), camB = new THREE.Vector3();
 
-  function assign(w: TsunamiFxSource, terrain: Terrain, ground: (x: number, z: number) => number, tick: number): void {
+  function assign(w: TsunamiFxSource, terrain: Terrain, ground: (x: number, z: number) => number, tick: number): Slot {
     let slot = slots.find((s) => s.wave === null);
     if (!slot) {
       // Steal the slot of the wave cast first.
@@ -363,6 +452,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     buildWaveField(w, terrain, ground, slot.field, tileTick, tileD);
     slot.wave = w;
     slot.seen = tick;
+    return slot;
   }
 
   function writeSheet(slot: Slot, now: number): void {
@@ -374,11 +464,13 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       for (let j = 0; j < GRID_NV; j++) {
         const k = i * GRID_NV + j;
         const sea = f.sea[k] === 1;
-        sampleWater(clock, f.arrival[k]! - (sea ? 0 : f.jit[k]! * FRONT_JITTER), f.d[k]!, f.cover[k]!, sea, f.taper[k]!, f.ground[k]!, sample, f.shore[k]!, f.burst[k]!);
+        sampleWater(clock, f.arrival[k]! - (sea ? 0 : f.jit[k]! * FRONT_JITTER), f.d[k]!, f.cover[k]!, sea, f.taper[k]!, f.ground[k]!, sample, f.shore[k]!, f.burst[k]!, f.edge[k]!, f.seaArr[k]!);
         const base = waterBase(f.ground[k]!, sea);
         // At cliff faces the sheet is cut (edge alpha 0); sink it onto the ground there as well, so the cut never shows
         // as a raised glass slab edge over a terrace step.
-        const fl = f.flat[k]!;
+        // Sea vertices are never cut: the shore mask already lowers the swell against a dry cliff and the rock hides
+        // the rest (a cut there follows the tile-stepped coastline and shows as a sawtooth along the wave's foot).
+        const fl = sea ? 1 : f.flat[k]!;
         sample[0] = sample[0]! * fl;
         const fwd = sample[1]! * fl;
         pos[k * 3] = gridX(fr, i, j) + fr.dx * fwd;
@@ -386,15 +478,19 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         // fold into the rock instead of standing up its face as foam fins.
         pos[k * 3 + 1] = !sea && f.cover[k]! <= 0 ? SEA_Y - 0.08 : base + sample[0]! + (sea ? 0 : fwd * 0.25);
         pos[k * 3 + 2] = gridZ(fr, i, j) + fr.dz * fwd;
+        // Packed (see the sheet material): y = wet (>= 0) or -lip shade; w of aFlow = face (>= 0) or -low ground;
+        // the flow vector's length says sea (2) or land (1).
+        const face = sample[6]!, lip = sample[7]!;
         tsu[k * 4] = sample[2]!;
-        tsu[k * 4 + 1] = sample[3]!;
+        tsu[k * 4 + 1] = lip > 0.01 ? -lip : sample[3]!;
         tsu[k * 4 + 2] = sample[0]!;
         tsu[k * 4 + 3] = (sea ? f.taper[k]! : f.cover[k]! * sideFade[j]!) * fl;
-        const sg = sample[5]!;
+        // Swell riding up onto land is shaded as the sea swell (one continuous face across the coastline).
+        const sg = sample[5]! * (sea || sample[8]! > 0.5 ? 2 : 1);
         flow[k * 4] = fr.dx * sg;
         flow[k * 4 + 1] = fr.dz * sg;
         flow[k * 4 + 2] = sample[4]!;
-        flow[k * 4 + 3] = sea ? 1 : 0;
+        flow[k * 4 + 3] = face > 0.001 || sea ? face : -f.low[k]!;
       }
     }
     // Normals from the displaced grid (central differences; one-sided at the edges).
@@ -406,9 +502,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const c = (i * GRID_NV + ja) * 3, d = (i * GRID_NV + jb) * 3;
         const ux = pos[b]! - pos[a]!, uy = pos[b + 1]! - pos[a + 1]!, uz = pos[b + 2]! - pos[a + 2]!;
         const vx = pos[d]! - pos[c]!, vy = pos[d + 1]! - pos[c + 1]!, vz = pos[d + 2]! - pos[c + 2]!;
-        // n = v x u points up for (u along dir, v across = dir rotated +90°).
-        let nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
-        if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+        // n = v x u points up for (u along dir, v across = dir rotated +90°). Never flipped to +y: where the face goes
+        // past vertical under the lip, the winding keeps it pointing forward (a +y flip there turned patches of the
+        // face toward the back and lit them as open sea).
+        const nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
         const l = Math.hypot(nx, ny, nz) || 1;
         const k = (i * GRID_NV + j) * 3;
         nrm[k] = nx / l; nrm[k + 1] = ny / l; nrm[k + 2] = nz / l;
@@ -430,7 +527,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
    */
   function pushSpray(
     x: number, y: number, z: number, sx: number, sy: number, ux: number, uy: number, uz: number,
-    alpha: number, cell: number, seed: number, age: number, lift: number,
+    alpha: number, cell: number, seed: number, age: number, lift: number, groundY: number,
   ): void {
     if (nSpray >= MAX_SPRAY || alpha <= 0.004) return;
     let rx = camR.x, ry = camR.y, rz = camR.z, vx = camU.x, vy = camU.y, vz = camU.z;
@@ -449,7 +546,9 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     m[o + 8] = camB.x; m[o + 9] = camB.y; m[o + 10] = camB.z; m[o + 11] = 0;
     m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
     const a = nSpray * 4;
-    sprayData[a] = alpha; sprayData[a + 1] = cell + seed * 0.998; sprayData[a + 2] = age; sprayData[a + 3] = lift;
+    sprayData[a] = alpha; sprayData[a + 1] = cell + seed * 0.998;
+    sprayData[a + 2] = Math.round(Math.min(1, Math.max(0, lift)) * 8) + Math.min(1, Math.max(0, age)) * 0.998;
+    sprayData[a + 3] = groundY;
     nSpray++;
   }
 
@@ -461,87 +560,127 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     j0 = Math.max(0, Math.ceil((now - life - b0) * rate));
     j1 = Math.floor((Math.min(now, b1) - b0) * rate);
   };
-  const curlAt = (w: TsunamiFxSource, t: number): number => {
-    const p = Math.min(1, Math.max(0, (t - w.castTick) / Math.max(1, w.landfallTick - w.castTick)));
-    const e = Math.min(1, Math.max(0, (p - 0.3) / 0.65));
-    return 0.45 + 0.55 * e * e * (3 - 2 * e);
+
+
+  /** Grid vertex index nearest (u, v) in the wave frame of `f`, or -1 off the grid. */
+  const vertexAtUV = (f: WaveField, u: number, v: number): number => {
+    const i = Math.round((u + GRID_BACK) / GRID_DU), j = Math.round((v + GRID_HALF_W) / GRID_DV);
+    if (i < 0 || j < 0 || i >= f.frame.nu || j >= GRID_NV) return -1;
+    return i * GRID_NV + j;
   };
+  /** Water surface height (world y) at grid vertex k of a slot this frame. */
+  const surfaceAt = (slot: Slot, k: number): number => waterBase(slot.field.ground[k]!, slot.field.sea[k] === 1) + slot.tsu[k * 4 + 2]!;
 
   /** Stateless spray: every particle is a hash of (wave, emitter, index) and the wave's timeline. */
   function emitSpray(slot: Slot, now: number, ground: (x: number, z: number) => number): void {
     const w = slot.wave!, f = slot.field, fr = f.frame, id = w.id;
-    const halfW = CREST_HALF_W + 1.8;
+    const halfW = GRID_HALF_W - 1.2;
     const S = sprayScale;
-    // A1. Whitewater riding the lip: dense clumps along the crest, thickening the white top of the wave.
+    const travel = Math.max(1, w.landfallTick - w.castTick);
+    const spd = Math.max(0.5, fr.uCoast) / travel;
+    /** Crest height at (u, v) at tick t: taper across, and the shoaling / breaking against a dry shore. */
+    const crestAt = (t: number, u: number, v: number): number => {
+      const k = vertexAtUV(f, u, v);
+      return crestHeightAt(w, t) * crestTaper(v) * (k >= 0 ? f.shore[k]! : 1);
+    };
+    const cu = clock.curl;
+    // A1. Whitewater riding the lip: dense, sunlit clumps along the crest, thrown forward with the lip.
     if (now < w.landfallTick + 2) {
-      const rate = 40 * S, life = 3.2;
+      const rate = 46 * S, life = 3.4;
       span(now, rate, life, w.castTick + 2, w.landfallTick + 1.5);
       const uNow = crestU(w, fr, now);
       for (let j = j0; j <= j1 && uNow > -1e9; j++) {
         const b = w.castTick + 2 + j / rate, age = now - b;
         if (age < 0 || age > life) continue;
         const h1 = hash2(id * 13 + 1, j), h2 = hash2(id * 13 + 2, j), h3 = hash2(id * 13 + 3, j);
-        const v = (h1 - 0.5) * 2 * halfW, tp = crestTaper(v);
-        if (tp < 0.08) continue;
-        const H = crestHeightAt(w, now) * tp;
-        if (H < 0.2) continue;
-        const u = uNow + curlAt(w, now) * H * 0.3 * (0.5 + 0.5 * h2) - age * 0.08;
+        const v = (h1 - 0.5) * 2 * halfW;
+        const uc = uNow - crestLag(v) * spd;
+        const H = crestAt(now, uc, v);
+        if (H < 0.3) continue;
+        const T = cu * (0.3 * H + 0.15);
+        const u = uc + T * (0.35 + 0.6 * h2) - age * 0.06;
         const x = fr.ox + fr.dx * u + fr.px * v, z = fr.oz + fr.dz * u + fr.pz * v;
-        const y = SEA_Y + H * (0.82 + 0.12 * h3) + age * 0.07;
-        const sz = (0.5 + 0.65 * h2) * (0.45 + 0.55 * H / 3.8) * (1 + age * 0.3);
-        pushSpray(x, y - sz * 0.4, z, sz * 1.3, sz, 0, 0, 0, 0.92 * fade(age / life), h3 > 0.65 ? 2 : 0, h1, age / life, 0.8);
+        const y = SEA_Y + H * (0.8 + 0.16 * h3) + age * 0.09;
+        const sz = (0.55 + 0.8 * h2) * (0.45 + 0.55 * H / CREST_HEIGHT) * (1 + age * 0.35);
+        pushSpray(x, y - sz * 0.4, z, sz * 1.35, sz, 0, 0, 0, 0.95 * fade(age / life), h3 > 0.6 ? 2 : 0, h1, age / life, 1, SEA_Y);
       }
     }
     // A2. Spindrift torn off the crest and blown up and back in streaky plumes.
     {
-      const rate = 10 * S, life = 7;
+      const rate = 13 * S, life = 8;
       span(now, rate, life, w.castTick + 5, w.landfallTick + 1);
       for (let j = j0; j <= j1; j++) {
         const b = w.castTick + 5 + j / rate, age = now - b;
         if (age < 0 || age > life) continue;
         const h1 = hash2(id * 13 + 4, j), h2 = hash2(id * 13 + 5, j), h3 = hash2(id * 13 + 6, j);
-        const v = (h1 - 0.5) * 2 * halfW, tp = crestTaper(v);
-        const H = crestHeightAt(w, b) * tp;
-        if (H < 0.5) continue;
-        const ub = crestU(w, fr, b);
-        if (ub < -1e9) continue;
-        const vu = 0.02 + 0.04 * h3, vy = 0.05 + 0.07 * h2;
-        const u = ub + 0.2 + vu * age;
+        const v = (h1 - 0.5) * 2 * halfW;
+        const ub0 = crestU(w, fr, b);
+        if (ub0 < -1e9) continue;
+        const ub = ub0 - crestLag(v) * spd;
+        const H = crestAt(b, ub, v);
+        if (H < 0.6) continue;
+        const vu = 0.02 + 0.05 * h3, vy = 0.08 + 0.1 * h2;
+        const u = ub + 0.3 + vu * age;
         const x = fr.ox + fr.dx * u + fr.px * v, z = fr.oz + fr.dz * u + fr.pz * v;
-        const y = SEA_Y + H * 0.95 + vy * age - 0.007 * age * age;
-        const sz = (0.35 + 0.5 * h2) * (0.5 + 0.5 * H / 3.8) * (1 + age * 0.14);
-        const ay = vy - 0.014 * age;
-        pushSpray(x, y, z, sz, sz * 1.5, fr.dx * (vu - 0.09), ay, fr.dz * (vu - 0.09), 0.42 * fade(age / life), h3 > 0.25 ? 2 : 0, h2, age / life, 1);
+        const y = SEA_Y + H * 0.95 + vy * age - 0.008 * age * age;
+        const sz = (0.45 + 0.7 * h2) * (0.5 + 0.5 * H / CREST_HEIGHT) * (1 + age * 0.16);
+        const ay = vy - 0.016 * age;
+        pushSpray(x, y, z, sz, sz * 1.6, fr.dx * (vu - 0.1), ay, fr.dz * (vu - 0.1), 0.5 * fade(age / life), h3 > 0.25 ? 2 : 0, h2, age / life, 1, SEA_Y);
+      }
+    }
+    // A3. Mist blown off the back of the crest by the wind, drifting back and to one side as it spreads and thins.
+    {
+      const rate = 5 * S, life = 12;
+      span(now, rate, life, w.castTick + 8, w.landfallTick + 2);
+      for (let j = j0; j <= j1; j++) {
+        const b = w.castTick + 8 + j / rate, age = now - b;
+        if (age < 0 || age > life) continue;
+        const h1 = hash2(id * 13 + 17, j), h2 = hash2(id * 13 + 18, j), h3 = hash2(id * 13 + 19, j);
+        const v = (h1 - 0.5) * 2 * (halfW - 1);
+        const ub0 = crestU(w, fr, b);
+        if (ub0 < -1e9) continue;
+        const ub = ub0 - crestLag(v) * spd;
+        const H = crestAt(b, ub, v);
+        if (H < 1) continue;
+        const a = age / life;
+        const u = ub - 0.4 - 0.11 * age;
+        const vv = v + 0.05 * age * (0.5 + h3);
+        const x = fr.ox + fr.dx * u + fr.px * vv, z = fr.oz + fr.dz * u + fr.pz * vv;
+        const y = SEA_Y + H * (0.9 + 0.2 * h2) + 0.06 * age;
+        const sz = (2.2 + 1.8 * h2) * (0.6 + 0.4 * H / CREST_HEIGHT) * (1 + a * 0.9);
+        pushSpray(x, y - sz * 0.1, z, sz * 1.5, sz, 0, 0, 0, 0.2 * fade(a), 2, h3, 0.3 + a * 0.5, 0.75, SEA_Y);
       }
     }
     const nCoast = firstTileAt(w.tiles, w.landfallTick + 1);
     if (nCoast > 0) {
-      // B1. Landfall plumes: spray shot high along the coast where the wave breaks, stretched along their flight.
+      // B1. Landfall plumes: spray shot 1.5-3x the wave's height along the coast where it breaks, stretched along
+      // their flight, drifting inland and sideways on the wind, then falling back as they thin.
       {
-        const rate = 36 * S, life = 10, b0 = w.landfallTick - 1.5, b1 = w.landfallTick + 3.5;
+        const rate = 32 * S, life = 26, b0 = w.landfallTick - 1.5, b1 = w.landfallTick + 3;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
           if (age < 0 || age > life) continue;
           const h1 = hash2(id * 13 + 7, j), h2 = hash2(id * 13 + 8, j), h3 = hash2(id * 13 + 9, j), h4 = hash2(id * 13 + 10, j);
           const t = w.tiles[Math.min(nCoast - 1, Math.floor(h1 * nCoast))]!;
-          const jx = (h3 - 0.5) * 1.2, jz = (h4 - 0.5) * 1.2;
-          const vUp = 0.3 + 0.36 * h2 * h2, vF = 0.015 + 0.05 * h3, g = 0.045;
-          const bx = t.x + 0.5 + jx - fr.dx * 0.6, bz = t.z + 0.5 + jz - fr.dz * 0.6;
+          const jx = (h3 - 0.5) * 1.6, jz = (h4 - 0.5) * 1.6;
+          const vUp = 0.62 + 0.5 * h2 * h2, vF = 0.015 + 0.045 * h3, vS = (h4 - 0.5) * 0.03 + 0.012, g = 0.045;
+          const bx = t.x + 0.5 + jx - fr.dx * 0.8, bz = t.z + 0.5 + jz - fr.dz * 0.8;
           const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
-          const x = bx + fr.dx * vF * age + jx * age * 0.02, z = bz + fr.dz * vF * age + jz * age * 0.02;
+          const x = bx + (fr.dx * vF + fr.px * vS) * age, z = bz + (fr.dz * vF + fr.pz * vS) * age;
           const y = gy + 0.1 + vUp * age - 0.5 * g * age * age;
           if (y < gy - 0.3) continue;
           const vy = vUp - g * age;
           const sp = Math.sqrt(vy * vy + vF * vF);
-          const sz = (0.55 + 0.8 * h4) * (1 + age * 0.09);
-          const cell = h3 < 0.3 ? 3 : h3 < 0.72 ? 0 : 2;
-          pushSpray(x, Math.max(gy - 0.2, y - sz * 0.5), z, sz, sz * (1 + sp * 2.2), fr.dx * vF, vy, fr.dz * vF, 0.95 * Math.pow(fade(age / life), 1.5), cell, h1, age / life, 1);
+          const sz = (0.8 + 1.1 * h4) * (1 + age * 0.07);
+          const cell = h3 < 0.25 ? 3 : h3 < 0.7 ? 0 : 2;
+          const a = age / life;
+          pushSpray(x, Math.max(gy - 0.2, y - sz * 0.5), z, sz, sz * (1 + sp * 2.4), fr.dx * vF, vy, fr.dz * vF, (0.6 + 0.35 * h2) * Math.pow(fade(a), 1.3), cell, h1, a, 1, gy);
         }
       }
       // B2. Sheets of white water thrown up along the coast as the crest slams down.
       {
-        const rate = 7 * S, life = 7, b0 = w.landfallTick - 1, b1 = w.landfallTick + 4;
+        const rate = 8 * S, life = 8, b0 = w.landfallTick - 1, b1 = w.landfallTick + 4;
         span(now, rate, life, b0, b1);
         for (let j = j0; j <= j1; j++) {
           const b = b0 + j / rate, age = now - b;
@@ -551,8 +690,29 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
           const x = t.x + 0.5 + (h2 - 0.5) * 1.1 - fr.dx * 0.55, z = t.z + 0.5 + (h3 - 0.5) * 1.1 - fr.dz * 0.55;
           const gy = Math.max(ground(t.x + 0.5, t.z + 0.5), SEA_Y);
           const a = age / life;
-          const hgt = (0.8 + 2.6 * Math.sqrt(a)) * (0.6 + 0.5 * h2);
-          pushSpray(x, gy - 0.15, z, (1.4 + 1.2 * h3) * (1 + a * 0.5), hgt, fr.dx * 0.25, 1, fr.dz * 0.25, 0.9 * fade(a), 1, h3, a, 1);
+          const hgt = (1.2 + 3.4 * Math.sqrt(a)) * (0.6 + 0.5 * h2);
+          pushSpray(x, gy - 0.15, z, (1.6 + 1.4 * h3) * (1 + a * 0.5), hgt, fr.dx * 0.25, 1, fr.dz * 0.25, (0.5 + 0.3 * h2) * fade(a), 1, h3, a, 1, gy);
+        }
+      }
+      // B3. A low sheet of whitewater thrown 2-3 tiles inland on the landfall tick, ahead of the flood front.
+      {
+        const rate = 34 * S, life = 12, b0 = w.landfallTick - 0.5, b1 = w.landfallTick + 1.5;
+        span(now, rate, life, b0, b1);
+        for (let j = j0; j <= j1; j++) {
+          const b = b0 + j / rate, age = now - b;
+          if (age < 0 || age > life) continue;
+          const h1 = hash2(id * 13 + 20, j), h2 = hash2(id * 13 + 21, j), h3 = hash2(id * 13 + 22, j);
+          const t = w.tiles[Math.min(nCoast - 1, Math.floor(h1 * nCoast))]!;
+          const a = age / life;
+          const run = (1.9 + 1.1 * h2) * (1 - Math.exp(-age / 3));
+          const x0 = t.x + 0.5 + (h3 - 0.5) * 1.2, z0 = t.z + 0.5 + (h2 - 0.5) * 1.2;
+          const x = x0 + fr.dx * (run - 0.4), z = z0 + fr.dz * (run - 0.4);
+          const k = vertexAtUV(f, (x - fr.ox) * fr.dx + (z - fr.oz) * fr.dz, (x - fr.ox) * fr.px + (z - fr.oz) * fr.pz);
+          if (k < 0 || f.cover[k]! < 0.3) continue; // never over dry land the sim doesn't flood
+          const gy = ground(x, z);
+          const lift = 0.5 * Math.sin(Math.PI * Math.min(1, age / 5)) * (0.5 + h3);
+          const sz = (0.9 + 0.9 * h3) * (1 + a * 0.6);
+          pushSpray(x, gy + lift - sz * 0.2, z, sz * 1.9, sz * 0.75, 0, 0, 0, 0.9 * fade(a), h1 > 0.5 ? 0 : 2, h2, a, 0.8, gy);
         }
       }
     }
@@ -576,7 +736,36 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const sz = (0.22 + 0.32 * h2) * (0.6 + 0.4 * k) * (1 + age * 0.1);
         const vyNow = vy - 0.02 * age;
         // Thrown forward with the bore: stretched along the flight, mostly droplets so it doesn't puff up into balls.
-        pushSpray(x, Math.max(g, y), z, sz, sz * 1.8, fr.dx * 0.08, vyNow, fr.dz * 0.08, 0.75 * fade(age / life), h3 > 0.7 ? 0 : 2, h3, age / life, 0.3);
+        pushSpray(x, Math.max(g, y), z, sz, sz * 1.8, fr.dx * 0.08, vyNow, fr.dz * 0.08, 0.75 * fade(age / life), h3 > 0.7 ? 0 : 2, h3, age / life, 0.3, g);
+      }
+    }
+    // E. House hits: a burst of white water where the front strikes a house the wave destroys (seaward side).
+    for (let r = 0; r < slot.nRec; r++) {
+      if (slot.recState[r] !== 1) continue;
+      const T0 = slot.recT[r]!, life = 9;
+      if (now < T0 - 0.6 || now > T0 + 1.2 + life) continue;
+      const hx = slot.recX[r]! - fr.dx * 0.35, hz = slot.recZ[r]! - fr.dz * 0.35;
+      const gy = ground(slot.recX[r]!, slot.recZ[r]!);
+      const rate = 12 * S, b0 = T0 - 0.6;
+      span(now, rate, life, b0, T0 + 1.2);
+      const big = 0.7 + 0.15 * slot.recLevel[r]!;
+      for (let j = j0; j <= j1; j++) {
+        const b = b0 + j / rate, age = now - b;
+        if (age < 0 || age > life) continue;
+        const h1 = hash2(slot.recId[r]! * 7 + 1, j), h2 = hash2(slot.recId[r]! * 7 + 2, j), h3 = hash2(slot.recId[r]! * 7 + 3, j);
+        const a = age / life;
+        const x = hx + (h1 - 0.5) * 0.9 + fr.px * (h2 - 0.5) * 0.6, z = hz + (h3 - 0.5) * 0.9 + fr.pz * (h2 - 0.5) * 0.6;
+        if (j % 3 === 0) {
+          const hgt = (1.2 + 2.2 * Math.sqrt(a)) * big * (0.7 + 0.5 * h2);
+          pushSpray(x, gy - 0.1, z, (0.8 + 0.6 * h3) * big * (1 + a * 0.4), hgt, fr.dx * 0.3, 1, fr.dz * 0.3, 0.85 * fade(a), 1, h3, a, 1, gy);
+        } else {
+          const vUp = (0.22 + 0.2 * h2) * big, g = 0.04;
+          const y = gy + 0.2 + vUp * age - 0.5 * g * age * age;
+          if (y < gy - 0.2) continue;
+          const sz = (0.35 + 0.45 * h1) * big * (1 + a * 0.5);
+          const vx = fr.dx * 0.04 + (h1 - 0.5) * 0.05, vz = fr.dz * 0.04 + (h3 - 0.5) * 0.05;
+          pushSpray(x + vx * age, y, z + vz * age, sz, sz * 1.6, vx, vUp - g * age, vz, 0.85 * fade(a), h2 > 0.5 ? 0 : 2, h1, a, 0.9, gy);
+        }
       }
     }
     // D. Cascades: white water and mist where the flood pours over a terrace edge or a sea cliff, while water is there.
@@ -596,18 +785,137 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const a = age / life;
         const x = fx + (h1 - 0.5) * 0.5, z = fz + (h2 - 0.5) * 0.5;
         if (j % 2 === 0) {
-          pushSpray(x, top - drop - 0.05, z, 0.55 + 0.4 * h1, drop * 1.15, 0, 1, 0, 0.55 * pres * fade(a), 1, h2, a * 0.6, 0.6);
+          pushSpray(x, top - drop - 0.05, z, 0.55 + 0.4 * h1, drop * 1.15, 0, 1, 0, 0.55 * pres * fade(a), 1, h2, a * 0.6, 0.6, top - drop - 0.3);
         } else {
           const sz = (0.3 + 0.35 * h2) * (1 + 0.6 * a);
-          pushSpray(x, top - drop + a * 0.35, z, sz, sz, 0, 0, 0, 0.5 * pres * fade(a), 2, h1, a, 0.2);
+          pushSpray(x, top - drop + a * 0.35, z, sz, sz, 0, 0, 0, 0.5 * pres * fade(a), 2, h1, a, 0.2, top - drop);
         }
       }
     }
   }
 
+  // ---- Wreckage ----------------------------------------------------------------------------------------------------
+  /** Snapshot the houses standing on the wave's tiles (once, when the wave gets its slot). */
+  function snapshotHouses(slot: Slot, houses: readonly TsunamiHouse[] | undefined): void {
+    slot.nRec = 0;
+    if (!houses) return;
+    const w = slot.wave!;
+    for (const h of houses) {
+      if (slot.nRec >= MAX_HOUSE_REC) break;
+      const tx = Math.floor(h.x), tz = Math.floor(h.z);
+      let tick = -1, d = 0;
+      for (const t of w.tiles) if (t.x === tx && t.z === tz) { tick = t.tick; d = t.d; break; }
+      if (tick < 0) continue;
+      const r = slot.nRec++;
+      slot.recId[r] = h.id; slot.recX[r] = h.x; slot.recZ[r] = h.z; slot.recT[r] = tick; slot.recD[r] = d;
+      slot.recLevel[r] = h.level; slot.recTribe[r] = h.tribe; slot.recState[r] = 0;
+      // Strand distance: how far inland (along dir) the flood carries the house's wreckage before the edge stops it.
+      const f = slot.field, fr = f.frame;
+      const u0 = (h.x - fr.ox) * fr.dx + (h.z - fr.oz) * fr.dz, v0 = (h.x - fr.ox) * fr.px + (h.z - fr.oz) * fr.pz;
+      let run = 0;
+      for (let s = 0.25; s <= 6; s += 0.25) {
+        const k = vertexAtUV(f, u0 + s, v0);
+        if (k < 0 || f.sea[k] || f.cover[k]! < 0.55) break;
+        run = s;
+      }
+      slot.recRun[r] = Math.max(0, run - 0.3);
+    }
+  }
+
+  /** Resolve houses whose tile the sim has processed: gone from `houses` = destroyed by the wave. */
+  function resolveHouses(slot: Slot, tick: number, houses: readonly TsunamiHouse[] | undefined): void {
+    if (!houses) return;
+    for (let r = 0; r < slot.nRec; r++) {
+      if (slot.recState[r] !== 0 || tick < slot.recT[r]!) continue;
+      let present = false;
+      for (let i = 0; i < houses.length; i++) if (houses[i]!.id === slot.recId[r]) { present = true; break; }
+      slot.recState[r] = present ? 2 : 1;
+    }
+  }
+
+  let nWreck = 0;
+  const WRECK_COLORS: [number, number, number][] = [
+    [0.36, 0.24, 0.14], // plank
+    [0.22, 0.14, 0.08], // beam
+    [0.62, 0.5, 0.27], // thatch
+    [0.82, 0.78, 0.66], // canvas
+    [0.18, 0.3, 0.62], // blue roof
+    [0.62, 0.17, 0.12], // red roof
+    [0.5, 0.48, 0.44], // stone
+  ].map((c) => c.map((v) => v ** 2.2) as [number, number, number]);
+  /** Stateless wreckage: every piece is a hash of (house, piece) and the wave's timeline, floated on this frame's sheet. */
+  function emitWreck(slot: Slot, now: number): void {
+    const w = slot.wave!, f = slot.field, fr = f.frame;
+    const fadeS = 1 - smooth01((now - (w.recedeTick + 10)) / (LINGER_TICKS - 10));
+    if (fadeS <= 0) return;
+    const drainSpan = Math.max(4, (w.recedeTick - w.endTick) * 0.65);
+    for (let r = 0; r < slot.nRec && nWreck < MAX_WRECK; r++) {
+      if (slot.recState[r] !== 1) continue;
+      const T0 = slot.recT[r]!;
+      const t = now - T0;
+      if (t < 0) continue;
+      const lvl = slot.recLevel[r]!, hid = slot.recId[r]!;
+      const n = 6 + lvl * 2;
+      const u0 = (slot.recX[r]! - fr.ox) * fr.dx + (slot.recZ[r]! - fr.oz) * fr.dz;
+      const v0 = (slot.recX[r]! - fr.ox) * fr.px + (slot.recZ[r]! - fr.oz) * fr.pz;
+      const tDrain = w.endTick + drainSpan * (1 - Math.min(1, slot.recD[r]! / Math.max(1, fr.dMax)));
+      for (let p = 0; p < n && nWreck < MAX_WRECK; p++) {
+        const h1 = hash2(hid * 29 + 1, p), h2 = hash2(hid * 29 + 2, p), h3 = hash2(hid * 29 + 3, p), h4 = hash2(hid * 29 + 4, p);
+        // Kind: planks and beams, roof pieces (thatch, canvas for tents, tribe tiles from cottages up), stone rubble.
+        let kind = h1 < 0.42 ? 0 : h1 < 0.62 ? 1 : 2;
+        let sx = 0.55 + 0.45 * h2, sy = 0.05, sz = 0.13 + 0.06 * h3, col = kind;
+        if (kind === 1) { sx = 0.6 + 0.35 * h2; sy = 0.11; sz = 0.11; }
+        if (kind === 2) {
+          sx = 0.35 + 0.3 * h2; sy = 0.045; sz = 0.3 + 0.2 * h3;
+          col = lvl === 1 ? 3 : lvl >= 3 && h4 < 0.7 ? (slot.recTribe[r] === 1 ? 5 : 4) : 2;
+          if (lvl >= 4 && h4 > 0.85) { kind = 3; col = 6; sx = sy = sz = 0.16 + 0.1 * h2; }
+        }
+        // Carried inland with the flow (up to the strand point), spread sideways, pulled back a little by the drain.
+        const carry = Math.min(slot.recRun[r]! * (0.45 + 0.55 * h3), (1.2 + 2.6 * h3) * (1 - Math.exp(-t / 10)));
+        const back = (0.2 + 0.9 * h4) * smooth01((now - tDrain) / 14) * Math.min(1, carry + 0.3);
+        const lat = (h2 - 0.5) * 1.8 * (1 - Math.exp(-t / 6)) + (h4 - 0.5) * 0.5;
+        const u = u0 + (h1 - 0.5) * 0.5 + carry - back, v = v0 + lat;
+        const x = fr.ox + fr.dx * u + fr.px * v, z = fr.oz + fr.dz * u + fr.pz * v;
+        const k = vertexAtUV(f, u, v);
+        if (k < 0) continue;
+        const g = f.ground[k]!, surf = Math.max(g, surfaceAt(slot, k));
+        const depth = surf - g;
+        const afloat = Math.min(1, depth / 0.12);
+        // Thrown up as the house breaks, then floating on the surface (bobbing), then lying on the drained ground.
+        const vUp = 0.08 + 0.1 * h2, arc = 0.25 + vUp * t - 0.018 * t * t;
+        const y = Math.max(surf + sy * 0.3, g + arc) + sy * 0.5 - (1 - fadeS) * 0.2;
+        const spin = (h3 - 0.5) * 0.09;
+        const tFloat = Math.min(t, Math.max(0, tDrain + 8 - T0));
+        const yaw = h4 * 6.283 + spin * tFloat + (kind === 0 ? 0 : 0.3);
+        const bob = afloat * 0.22 * Math.sin(now * 0.55 + h1 * 6.283);
+        const pitch = bob + (1 - afloat) * (h2 - 0.5) * 0.25 + (t < 6 ? (1 - t / 6) * (h3 - 0.5) * 2.2 : 0);
+        const roll = afloat * 0.18 * Math.sin(now * 0.43 + h2 * 6.283) + (1 - afloat) * (h1 - 0.5) * 0.2;
+        const sc = fadeS * Math.min(1, t * 2 + 0.2);
+        writeWreck(x, y, z, yaw, pitch, roll, sx * sc, sy * sc, sz * sc, WRECK_COLORS[col]!);
+      }
+    }
+  }
+  function writeWreck(x: number, y: number, z: number, yaw: number, pitch: number, roll: number, sx: number, sy: number, sz: number, c: [number, number, number]): void {
+    // R = Ry(yaw) * Rx(pitch) * Rz(roll); columns scaled by (sx, sy, sz).
+    const cy = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+    const m = wreckMatrix, o = nWreck * 16;
+    // Rx*Rz columns
+    const c0x = cr, c0y = cp * sr, c0z = sp * sr;
+    const c1x = -sr, c1y = cp * cr, c1z = sp * cr;
+    const c2x = 0, c2y = -sp, c2z = cp;
+    m[o] = (cy * c0x + syw * c0z) * sx; m[o + 1] = c0y * sx; m[o + 2] = (-syw * c0x + cy * c0z) * sx; m[o + 3] = 0;
+    m[o + 4] = (cy * c1x + syw * c1z) * sy; m[o + 5] = c1y * sy; m[o + 6] = (-syw * c1x + cy * c1z) * sy; m[o + 7] = 0;
+    m[o + 8] = (cy * c2x + syw * c2z) * sz; m[o + 9] = c2y * sz; m[o + 10] = (-syw * c2x + cy * c2z) * sz; m[o + 11] = 0;
+    m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
+    const a = nWreck * 3;
+    wreckColor[a] = c[0]; wreckColor[a + 1] = c[1]; wreckColor[a + 2] = c[2];
+    nWreck++;
+  }
+
   function update(
     waves: readonly TsunamiFxSource[] | undefined, tick: number, alpha: number, terrain: Terrain,
     ground: (x: number, z: number) => number, camera: THREE.Camera, terrainChanged: boolean,
+    houses?: readonly TsunamiHouse[],
   ): void {
     const now = tick + Math.min(0.999, Math.max(0, alpha));
     if (waves) {
@@ -615,11 +923,12 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         const w = waves[i]!;
         let slot: Slot | null = null;
         for (const s of slots) if (s.wave !== null && s.wave.id === w.id) slot = s;
-        if (slot) { slot.wave = w; slot.seen = tick; } else assign(w, terrain, ground, tick);
+        if (slot) { slot.wave = w; slot.seen = tick; } else snapshotHouses(assign(w, terrain, ground, tick), houses);
       }
     }
     activeWaves = 0;
     nSpray = 0;
+    nWreck = 0;
     camera.matrixWorld.extractBasis(camR, camU, camB);
     for (const slot of slots) {
       const w = slot.wave;
@@ -636,7 +945,20 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       writeSheet(slot, now);
       slot.mesh.visible = true;
       activeWaves++;
+      resolveHouses(slot, tick, houses);
       emitSpray(slot, now, ground);
+      emitWreck(slot, now);
+    }
+    if (nWreck > 0 || wreck.count > 0) {
+      wreck.count = nWreck;
+      wreck.visible = nWreck > 0;
+      wreck.instanceMatrix.clearUpdateRanges();
+      wreck.instanceMatrix.addUpdateRange(0, nWreck * 16);
+      wreck.instanceMatrix.needsUpdate = true;
+      const ic = wreck.instanceColor!;
+      ic.clearUpdateRanges();
+      ic.addUpdateRange(0, nWreck * 3);
+      ic.needsUpdate = true;
     }
     if (nSpray > 0 || spray.count > 0) {
       spray.count = nSpray;
@@ -663,7 +985,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       uDeep.value.set(...pal.deep);
       uSub.value.set(...pal.subsurface);
     },
-    stats: () => ({ waves: activeWaves, spray: nSpray, draws: activeWaves + (nSpray > 0 ? 1 : 0) }),
+    stats: () => ({ waves: activeWaves, spray: nSpray, wreck: nWreck, draws: activeWaves + (nSpray > 0 ? 1 : 0) + (nWreck > 0 ? 1 : 0) }),
     dispose() {
       for (const s of slots) { scene.remove(s.mesh); s.mesh.geometry.dispose(); }
       scene.remove(spray);
@@ -672,6 +994,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       sheetMat.dispose();
       sprayMat.dispose();
       sprayAtlas.dispose();
+      scene.remove(wreck);
+      wreck.dispose();
+      wreckGeo.dispose();
+      wreckMat.dispose();
       normalMap.dispose();
       foamTex.dispose();
     },

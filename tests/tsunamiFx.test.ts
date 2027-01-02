@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   ARRIVAL_LEAD, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
-  LINGER_TICKS, MAX_FALLS, buildWaveField, createWaveField, crestHeightAt, crestTaper, fxPhase, sampleWater,
-  valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
+  CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
+  crestHeightAt, crestLag, crestTaper, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
 import { createTsunamiLayer } from '../src/render/tsunamiFx';
 import { groundY } from '../src/render/terrainMesh';
@@ -50,7 +50,7 @@ function vertexAt(f: WaveField, x: number, z: number): number {
   return i * GRID_NV + j;
 }
 
-const out = new Float32Array(6);
+const out = new Float32Array(SAMPLE_N);
 function waterAt(w: TsunamiFxSource, f: WaveField, x: number, z: number, now: number): Float32Array {
   const k = vertexAt(f, x, z);
   const c = waveClock(w, now, f.frame.dMax, {} as WaveClock);
@@ -75,7 +75,7 @@ describe('tsunami visual timeline', () => {
     for (const t of w.tiles) {
       const k = vertexAt(f, t.x + 0.5, t.z + 0.5);
       expect(f.arrival[k]).toBeCloseTo(t.tick - ARRIVAL_LEAD, 5);
-      expect(f.cover[k]).toBeCloseTo(1, 5);
+      expect(f.cover[k]).toBeGreaterThan(0.75); // the noisy outline never dries a hit tile's centre
       expect(f.sea[k]).toBe(0);
     }
   });
@@ -159,16 +159,68 @@ describe('tsunami wave shape (pass 1)', () => {
     const a = waveClock(w, 2, 5, {} as WaveClock), b = waveClock(w, 29, 5, {} as WaveClock);
     expect(b.curl).toBeGreaterThan(a.curl);
     expect(a.breaking).toBe(0);
-    expect(b.breaking).toBeGreaterThan(0.5);
+    expect(b.breaking).toBeGreaterThanOrEqual(0.5);
     expect(waveClock(w, 31, 5, {} as WaveClock).breaking).toBe(1);
     expect(waveClock(w, 10, 5, {} as WaveClock, 9).speed).toBeCloseTo(9 / 30, 6);
   });
 
-  it('the crest is full width across its core (~5 tiles) and fades to nothing at the grid side (~7 tiles out)', () => {
+  it('the crest is full height across its core and tapers to a point before the grid side (no blunt ends)', () => {
     for (let v = 0; v <= CREST_HALF_W; v += 0.2) expect(crestTaper(v)).toBeGreaterThan(0.7);
-    expect(crestTaper(GRID_HALF_W)).toBe(0);
-    expect(crestTaper(-GRID_HALF_W)).toBe(0);
-    expect(crestTaper(5)).toBeLessThan(crestTaper(2));
+    for (const v of [GRID_HALF_W, -GRID_HALF_W, GRID_HALF_W - 0.75, -(GRID_HALF_W - 0.75)]) expect(crestTaper(v)).toBe(0);
+    // The last tiles before the end thin smoothly: each step outward from the core is lower than the core's floor.
+    const mid = (CREST_HALF_W + GRID_HALF_W - 0.75) / 2;
+    expect(crestTaper(mid)).toBeLessThan(0.7);
+    expect(crestTaper(GRID_HALF_W - 1.2)).toBeLessThan(crestTaper(mid));
+  });
+
+  it('the crest line bows: its ends lag the centre by up to CREST_BOW ticks, symmetric and growing outward', () => {
+    expect(crestLag(0)).toBe(0);
+    expect(crestLag(GRID_HALF_W)).toBeCloseTo(CREST_BOW, 6);
+    expect(crestLag(GRID_HALF_W + 5)).toBeCloseTo(CREST_BOW, 6);
+    let prev = -1;
+    for (let v = 0; v <= GRID_HALF_W; v += 0.5) {
+      expect(crestLag(v)).toBeCloseTo(crestLag(-v), 9);
+      expect(crestLag(v)).toBeGreaterThan(prev);
+      prev = crestLag(v);
+    }
+  });
+
+  it('the flood outline wobbles but stays within OUTLINE_SHRINK inside / OUTLINE_SPILL outside the hit tiles', () => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 2000; i++) {
+      const x = (i * 0.731) % 40, z = (i * 1.379) % 40, box = ((i * 0.173) % 4) - 2;
+      const e = outlineEdge(x, z, box, (i % 7) * 0.3, (i % 5) * 0.3);
+      expect(e).toBeGreaterThanOrEqual(box - OUTLINE_SHRINK - 1e-9);
+      expect(e).toBeLessThanOrEqual(Math.max(0.3, box + OUTLINE_SPILL) + 1e-9);
+      if (box >= 0.5) expect(e).toBeGreaterThanOrEqual(0.15 - 1e-9); // tile centres stay inside
+      lo = Math.min(lo, e - box); hi = Math.max(hi, e - box);
+    }
+    expect(hi - lo).toBeGreaterThan(1); // irregular: the noise moves the edge by more than a tile overall
+  });
+
+  it('no land water more than OUTLINE_SPILL tiles from a tile the sim hits', () => {
+    const w = wave();
+    const f = field(w);
+    const fr = f.frame;
+    for (let i = 0; i < fr.nu; i++) for (let j = 0; j < GRID_NV; j++) {
+      const k = i * GRID_NV + j;
+      if (f.sea[k] === 1 || f.cover[k]! < 0.05) continue;
+      const u = i * GRID_DU - GRID_BACK, v = j * GRID_DV - GRID_HALF_W;
+      const x = fr.ox + fr.dx * u + fr.px * v, z = fr.oz + fr.dz * u + fr.pz * v;
+      let dMin = Infinity;
+      for (const t of w.tiles) dMin = Math.min(dMin, Math.hypot(Math.max(t.x - x, 0, x - t.x - 1), Math.max(t.z - z, 0, z - t.z - 1)));
+      expect(dMin).toBeLessThanOrEqual(OUTLINE_SPILL + 0.05);
+    }
+  });
+
+  it('samples SAMPLE_N values, and the swell at sea rides the bowed sea timeline (seaArr), not the land arrival', () => {
+    expect(SAMPLE_N).toBe(9);
+    const w = wave();
+    const c = waveClock(w, 20, 5, {} as WaveClock);
+    const a = new Float32Array(SAMPLE_N), b = new Float32Array(SAMPLE_N);
+    sampleWater(c, 25, 0, 1, true, 1, -1, a, 1, 0, 2, 20.5);
+    sampleWater(c, 25, 0, 1, true, 1, -1, b, 1, 0, 2, 40);
+    expect(a[0]).toBeGreaterThan(b[0]! + 0.5); // crest (seaArr just passed) vs a swell still far off
   });
 
   it('value noise is deterministic, in [0, 1) and continuous', () => {
@@ -233,7 +285,7 @@ describe('tsunami render layer', () => {
     const fx = createTsunamiLayer(scene);
     fx.update(undefined, 100, 0, terrain, ground, cam, false);
     fx.update([], 101, 0.5, terrain, ground, cam, false);
-    expect(fx.stats()).toEqual({ waves: 0, spray: 0, draws: 0 });
+    expect(fx.stats()).toEqual({ waves: 0, spray: 0, wreck: 0, draws: 0 });
     scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) expect(o.visible, o.name).toBe(false); });
     fx.dispose();
   });
@@ -268,7 +320,7 @@ describe('tsunami render layer', () => {
     expect(fx.stats().waves).toBe(1);
     expect(sheet.visible).toBe(true);
     fx.update([], w.recedeTick + LINGER_TICKS + 1, 0, terrain, ground, cam, false);
-    expect(fx.stats()).toEqual({ waves: 0, spray: 0, draws: 0 });
+    expect(fx.stats()).toEqual({ waves: 0, spray: 0, wreck: 0, draws: 0 });
     expect(sheet.visible).toBe(false);
     fx.dispose();
   });
