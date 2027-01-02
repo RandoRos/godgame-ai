@@ -23,8 +23,8 @@ function that yields a paint ([`nextPaint`](../../src/ui/loadingScreen.ts#L331))
 1. **Shaping the land**: `createTerrain()`, `createWorld(terrain)`, the tick rng.
 2. **Painting the world**: [`createWorldView`](../../src/render/worldView.ts#L114) (texture bakes, sky, materials; it also starts
    `renderer.init()`), every HUD widget and input handler, then a first full `view.update(world)`.
-3. **Waking the renderer**: awaits [`view.ready`](../../src/render/worldView.ts#L868) and logs the backend (`webgpu` or `webgl2`).
-4. **Compiling shaders**: [`view.warmUp`](../../src/render/worldView.ts#L745)`(onProgress)` (since #32), with pipeline progress on the bar.
+3. **Waking the renderer**: awaits [`view.ready`](../../src/render/worldView.ts#L869) and logs the backend (`webgpu` or `webgl2`).
+4. **Compiling shaders**: [`view.warmUp`](../../src/render/worldView.ts#L746)`(onProgress)` (since #32), with pipeline progress on the bar.
    It temporarily shows hidden objects (banners, empty VFX and prop meshes, the swamp mesh with a placeholder triangle, all
    moved out of sight) so `renderer.compileAsync` builds their pipelines too, then restores them. The first attack or cast no
    longer stalls on a shader compile.
@@ -40,7 +40,7 @@ them in reverse and clears `#app`; `boot()` checks `disposed` after every `await
 ## Data flow in one frame
 
 `main.ts` registers one callback with `view.renderer.setAnimationLoop` at the end of the boot sequence, after
-[`view.ready`](../../src/render/worldView.ts#L868) (the `WebGPURenderer.init()` promise) resolved and the first frames rendered. Each frame it does the following, in this order:
+[`view.ready`](../../src/render/worldView.ts#L869) (the `WebGPURenderer.init()` promise) resolved and the first frames rendered. Each frame it does the following, in this order:
 
 1. `dt` = time since the last frame, clamped to 0..250 ms. A smoothed FPS value is updated.
 2. [`advanceClock`](../../src/ui/debugPanelLogic.ts#L87)`(clock, dt, speed, paused, TICK_MS, MAX_STEPS_PER_FRAME)` adds `dt × speed`

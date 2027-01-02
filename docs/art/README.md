@@ -38,7 +38,7 @@ These sheets are the source for terrain surface textures. The panels are not sea
 
 ## Seamless material textures
 
-Single seamless tiles in `textures/` for building weathering ([#105](https://github.com/RandoRos/godgame-ai/issues/105)) and tree canopies ([#104](https://github.com/RandoRos/godgame-ai/issues/104)). Each is a 2048×2048 flat-lit, orthographic albedo with no text or border. They still need the texture prep script (seam blend, grading, 512² WebP plus an offline detail map) before the game can use them.
+Single seamless tiles in `textures/` for building weathering ([#105](https://github.com/RandoRos/godgame-ai/issues/105)) and tree canopies ([#104](https://github.com/RandoRos/godgame-ai/issues/104)). Each is a 2048×2048 flat-lit, orthographic albedo with no text or border. They still need the texture prep script (seam blend, grading, 512² WebP plus an offline detail map) before the game can use them. The three foliage sheets are prepared by `scripts/textures/prepare-foliage.mjs` into [`public/textures/foliage/`](../../public/textures/foliage/README.md).
 
 | File | Material | Notes |
 |---|---|---|
