@@ -701,6 +701,8 @@ export interface VegetationLayer {
   setGrass(on: boolean): void;
   /** Per frame: world direction toward the sun and its colour × intensity (foliage translucency). */
   setSun(dir: THREE.Vector3, color: THREE.Color, intensity: number): void;
+  /** Resolves once the foliage detail maps and leaf-card atlas have loaded (or failed cleanly). */
+  ready(): Promise<void>;
   /** Bumped when shadow-casting instances change. */
   readonly version: number;
   /** Debug: instances per kind as [near, far LOD, hidden]. */
@@ -1018,6 +1020,9 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
       sun.dir.value.copy(dir);
       sun.color.value.copy(color).multiplyScalar(intensity);
     },
+    ready() {
+      return Promise.all([foliageTex.ready(), cardAtlas.ready]).then(() => {});
+    },
     get version() { return version; },
     stats() {
       const out: Record<string, [number, number, number]> = {};
@@ -1040,7 +1045,7 @@ export function createVegetationLayer(scene: THREE.Scene, skirtMaterial?: Contac
       for (const c of cardList) c.dispose();
       for (const g of Object.values(cardGeos)) g!.dispose();
       cardMat.dispose();
-      cardAtlas.dispose();
+      cardAtlas.tex.dispose();
       skirts.dispose();
       ownSkirtMat?.dispose();
       broadleafMat.dispose();

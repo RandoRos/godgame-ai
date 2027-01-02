@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { MeshStandardNodeMaterial } from 'three/webgpu';
 import { createVegetationLayer, LEAF_CARDS_PER_R } from '../src/render/vegetation';
-import { FOLIAGE_LOOKS, foliageTextureUrl, LEAF_CARD_TINT } from '../src/render/foliage';
+import { FOLIAGE_LOOKS, FoliageTextures, foliageTextureUrl, LEAF_CARD_TINT, loadLeafCards } from '../src/render/foliage';
 import { createContactShadowMaterial } from '../src/render/contactShadows';
 import { countVertexBuffers, WEBGPU_MAX_VERTEX_BUFFERS } from '../src/render/propsKit';
 import { createTerrain, createWorld } from '../src/sim';
@@ -63,6 +63,25 @@ describe('foliage textures (#104)', () => {
       expect(look.ao).toBeLessThan(1);
     }
     expect(LEAF_CARD_TINT.every((c) => c > 0 && c < 1.5)).toBe(true);
+  });
+
+  it('resolves readiness promises for detail maps, leaf-card atlas and vegetation layer', async () => {
+    const tex = new FoliageTextures();
+    tex.get('broadleaf');
+    tex.get('conifer');
+    await expect(tex.ready()).resolves.toBeUndefined();
+    tex.dispose();
+
+    const cards = loadLeafCards();
+    expect(cards.tex).toBeTruthy();
+    expect(cards.on.value).toBe(1); // headless placeholder is ready immediately
+    await expect(cards.ready).resolves.toBeUndefined();
+    cards.tex.dispose();
+
+    const scene = new THREE.Scene();
+    const veg = createVegetationLayer(scene);
+    await expect(veg.ready()).resolves.toBeUndefined();
+    veg.dispose();
   });
 });
 

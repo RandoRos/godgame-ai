@@ -3,7 +3,7 @@ import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { Node, UniformNode } from 'three/webgpu';
 import {
   Fn, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, dot, float, fract, max, mix, modelWorldMatrix, normalWorldGeometry,
-  normalViewGeometry, normalize, pow, positionLocal, positionWorld, sin, texture, uniform, uv, varyingProperty, vec2, vec3, vec4,
+  normalViewGeometry, normalize, pow, positionLocal, positionWorld, select, sin, texture, uniform, uv, varyingProperty, vec2, vec3, vec4,
 } from 'three/tsl';
 import { instanceOrigin } from './propsKit';
 
@@ -39,9 +39,9 @@ export interface FoliageLook {
 }
 
 export const FOLIAGE_LOOKS: Record<'broadleaf' | 'bush' | 'conifer', FoliageLook & { map: FoliageDetail }> = {
-  broadleaf: { map: 'broadleaf', scale: 0.75, normal: 1.2, crevice: [0.34, 0.48, 0.32], crest: [1.34, 1.38, 0.72], ao: 0.3, translucency: 0.9 },
-  bush: { map: 'broadleaf', scale: 1.8, normal: 1.0, crevice: [0.4, 0.54, 0.36], crest: [1.28, 1.32, 0.78], ao: 0.4, translucency: 0.6 },
-  conifer: { map: 'conifer', scale: 1.3, normal: 1.1, crevice: [0.42, 0.54, 0.46], crest: [1.32, 1.4, 1.0], ao: 0.35, translucency: 0.4 },
+  broadleaf: { map: 'broadleaf', scale: 0.75, normal: 1.2, crevice: [0.46, 0.6, 0.4], crest: [1.34, 1.38, 0.72], ao: 0.48, translucency: 0.9 },
+  bush: { map: 'broadleaf', scale: 2.8, normal: 1.15, crevice: [0.48, 0.62, 0.42], crest: [1.28, 1.32, 0.78], ao: 0.5, translucency: 0.6 },
+  conifer: { map: 'conifer', scale: 1.3, normal: 1.1, crevice: [0.48, 0.6, 0.5], crest: [1.32, 1.4, 1.0], ao: 0.45, translucency: 0.4 },
 };
 
 /** URL of a foliage detail map under the app's base path. */
@@ -66,6 +66,14 @@ export function createFoliageSun(): FoliageSun {
 interface DetailTex {
   tex: THREE.Texture;
   on: UniformNode<'float'>;
+  ready: Promise<void>;
+}
+
+/** Leaf-card atlas texture with a readiness uniform (0 until decoded so uninitialized texels are masked out). */
+export interface LeafCardAtlas {
+  tex: THREE.Texture;
+  on: UniformNode<'float'>;
+  ready: Promise<void>;
 }
 
 /** Loads a detail map (data texture, repeat wrap, mipmapped). `on` flips to 1 once the image is in. */
@@ -75,29 +83,53 @@ function loadDetail(name: FoliageDetail): DetailTex {
     // Headless (Vitest): a neutral 1×1 placeholder keeps the node graph valid.
     const t = new THREE.DataTexture(new Uint8Array([128, 128, 150, 255]), 1, 1);
     t.needsUpdate = true;
-    return { tex: t, on };
+    return { tex: t, on, ready: Promise.resolve() };
   }
-  const t = new THREE.TextureLoader().load(foliageTextureUrl(name), () => { on.value = 1; });
+  const url = foliageTextureUrl(name);
+  let resolveReady!: () => void;
+  const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
+  const t = new THREE.TextureLoader().load(
+    url,
+    () => { on.value = 1; resolveReady(); },
+    undefined,
+    (err) => {
+      console.warn(`[foliage] detail "${name}" failed to load (${err instanceof Error ? err.message : String(err)})`);
+      resolveReady();
+    },
+  );
   t.colorSpace = THREE.NoColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
-  return { tex: t, on };
+  return { tex: t, on, ready };
 }
 
 /** Leaf-card atlas (albedo in sRGB, alpha = sprig matte). Headless: a 1×1 opaque green placeholder. */
-export function loadLeafCards(): THREE.Texture {
+export function loadLeafCards(): LeafCardAtlas {
+  const on = uniform(0);
   if (typeof document === 'undefined') {
     const t = new THREE.DataTexture(new Uint8Array([90, 130, 50, 255]), 1, 1);
     t.needsUpdate = true;
-    return t;
+    on.value = 1;
+    return { tex: t, on, ready: Promise.resolve() };
   }
-  const t = new THREE.TextureLoader().load(foliageTextureUrl('leaf-cards'));
+  const url = foliageTextureUrl('leaf-cards');
+  let resolveReady!: () => void;
+  const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
+  const t = new THREE.TextureLoader().load(
+    url,
+    () => { on.value = 1; resolveReady(); },
+    undefined,
+    (err) => {
+      console.warn(`[foliage] leaf-cards failed to load (${err instanceof Error ? err.message : String(err)})`);
+      resolveReady();
+    },
+  );
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   t.anisotropy = 4;
-  return t;
+  return { tex: t, on, ready };
 }
 
 /** Texture cache per detail map, shared by the materials of one layer. */
@@ -107,6 +139,9 @@ export class FoliageTextures {
     let d = this.maps.get(name);
     if (!d) this.maps.set(name, (d = loadDetail(name)));
     return d;
+  }
+  ready(): Promise<void> {
+    return Promise.all([...this.maps.values()].map((d) => d.ready)).then(() => {});
   }
   dispose(): void {
     for (const d of this.maps.values()) d.tex.dispose();
@@ -205,13 +240,16 @@ export function foliageMaterial(
   const h = sx.b.mul(w.x).add(sy.b.mul(w.y)).add(sz.b.mul(w.z));
   const hm = mix(float(0.55), h, leafMask);
 
-  // Whiteout-style blend of the three tangent normals into world space.
+  // Whiteout-style blend of the three tangent normals into world space (flip tangent u on negative faces).
   const tX = sx.rg.mul(2).sub(1).mul(uNormal).mul(leafMask);
   const tY = sy.rg.mul(2).sub(1).mul(uNormal).mul(leafMask);
   const tZ = sz.rg.mul(2).sub(1).mul(uNormal).mul(leafMask);
-  const nX = vec3(nG.x, tX.y.add(nG.y), tX.x.add(nG.z));
-  const nY = vec3(tY.x.add(nG.x), nG.y, tY.y.add(nG.z));
-  const nZ = vec3(tZ.x.add(nG.x), tZ.y.add(nG.y), nG.z);
+  const sxS = select(nG.x.lessThan(0), float(-1), float(1));
+  const syS = select(nG.y.lessThan(0), float(-1), float(1));
+  const szS = select(nG.z.lessThan(0), float(-1), float(1));
+  const nX = vec3(nG.x, tX.y.add(nG.y), tX.x.mul(sxS).add(nG.z));
+  const nY = vec3(tY.x.mul(syS).add(nG.x), nG.y, tY.y.add(nG.z));
+  const nZ = vec3(tZ.x.mul(szS).add(nG.x), tZ.y.add(nG.y), nG.z);
   const nW = normalize(nX.mul(w.x).add(nY.mul(w.y)).add(nZ.mul(w.z)));
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nW, 0)).xyz);
 
@@ -244,12 +282,20 @@ export const LEAF_CARD_TINT: [number, number, number] = [0.72, 0.74, 0.42];
  * card's baked outward normal on both faces (no back-face flip), and the same backlit translucency as the canopy
  * (cards are the thinnest leaves on the tree, so they glow most). No shadow casting: they only fringe the silhouette.
  */
-export function leafCardMaterial(uTime: UniformNode<'float'>, wind: WindParams, atlas: THREE.Texture, sun: FoliageSun, translucency: number): MeshStandardNodeMaterial {
+export function leafCardMaterial(
+  uTime: UniformNode<'float'>,
+  wind: WindParams,
+  atlas: THREE.Texture | LeafCardAtlas,
+  sun: FoliageSun,
+  translucency: number,
+): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0, side: THREE.DoubleSide, alphaTest: 0.45 });
   mat.positionNode = windPosition(uTime, wind);
-  const s = texture(atlas, uv());
+  const tex = 'tex' in atlas ? atlas.tex : atlas;
+  const on = 'on' in atlas ? atlas.on : float(1);
+  const s = texture(tex, uv());
   const tint = uniform(new THREE.Color().setRGB(...LEAF_CARD_TINT));
-  mat.colorNode = vec4(s.rgb.mul(tint), s.a);
+  mat.colorNode = vec4(s.rgb.mul(tint), s.a.mul(on));
   mat.normalNode = normalViewGeometry;
   const nW = normalWorldGeometry;
   const L = sun.dir;

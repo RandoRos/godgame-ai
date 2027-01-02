@@ -196,7 +196,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       photoProgress = onProgress;
       if (photoLayers) onProgress(1);
     }
-    return photoLoad;
+    return Promise.all([photoLoad, vegetation.ready()]).then(() => {});
   }
   scene.add(terrainMesh);
 
@@ -866,7 +866,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   skirtMat.setStrength(settings.contactSkirts);
   applyOceanSettings(settings);
 
-  const ready = Promise.all([renderer.init(), photoLoad]).then(() => {
+  const ready = Promise.all([renderer.init(), photoLoad, vegetation.ready()]).then(() => {
     if (disposed) return;
     rendererReady = true;
     resize();
