@@ -727,3 +727,11 @@ export function firstTileAt(tiles: readonly { tick: number }[], t: number): numb
   }
   return lo;
 }
+
+/** Share of a house's wreckage that rides the front to the flood's reach and strands on the tideline. */
+export const WRECK_STRAND = 0.4;
+
+/** Wreckage pieces a destroyed house of `level` (1..5) sheds: 13 for a tent up to 25 for a castle. */
+export function wreckPieces(level: number): number {
+  return 10 + 3 * Math.max(1, Math.min(5, level | 0));
+}

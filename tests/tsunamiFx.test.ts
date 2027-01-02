@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {
   ARRIVAL_LEAD, COLLAPSE_TICKS, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
   CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
-  crestHeightAt, crestLag, crestTaper, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, type WaveClock, type WaveField,
+  crestHeightAt, crestLag, crestTaper, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, WRECK_STRAND, wreckPieces, COLLAPSE_HOLD, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
 import { createTsunamiLayer } from '../src/render/tsunamiFx';
 import { groundY } from '../src/render/terrainMesh';
@@ -395,5 +395,26 @@ describe('cascade fall noise', () => {
       }
     }
     expect(ok / total).toBeGreaterThan(0.6);
+  });
+});
+
+describe('tsunami wreckage and crest hold (pass 4)', () => {
+  it('sheds 10 + 3 x level pieces per house, clamped to the house levels', () => {
+    expect(wreckPieces(1)).toBe(13);
+    expect(wreckPieces(5)).toBe(25);
+    expect(wreckPieces(0)).toBe(13);
+    expect(wreckPieces(9)).toBe(25);
+    expect(WRECK_STRAND).toBeGreaterThan(0.3);
+    expect(WRECK_STRAND).toBeLessThan(0.5);
+  });
+
+  it('holds the crest at full height for COLLAPSE_HOLD ticks after landfall, then lowers it', () => {
+    const w: TsunamiFxSource = { id: 1, castTick: 0, landfallTick: 30, endTick: 52, recedeTick: 92 } as unknown as TsunamiFxSource;
+    expect(COLLAPSE_HOLD).toBeGreaterThan(0);
+    expect(crestHeightAt(w, 30 + COLLAPSE_HOLD)).toBeCloseTo(crestHeightAt(w, 30), 5);
+    const mid = crestHeightAt(w, 30 + (COLLAPSE_HOLD + COLLAPSE_TICKS) / 2);
+    expect(mid).toBeLessThan(crestHeightAt(w, 30));
+    expect(mid).toBeGreaterThan(0);
+    expect(crestHeightAt(w, 30 + COLLAPSE_TICKS + 0.01)).toBe(0);
   });
 });
