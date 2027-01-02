@@ -340,14 +340,20 @@ describe('tsunami render layer', () => {
     fx.dispose();
   });
 
-  it('reuses slots: the same wave keeps its slot, a fourth wave steals the oldest', () => {
+  it('reuses slots: the same wave keeps its slot, a fourth wave steals the oldest without thrashing on later frames', () => {
     const scene = new THREE.Scene();
     const fx = createTsunamiLayer(scene);
     const waves = [wave(1, 0), wave(2, 2), wave(3, 4)];
     for (let t = 20; t < 24; t++) fx.update(waves, t, 0, terrain, ground, cam, false);
     expect(fx.stats().waves).toBe(3);
-    fx.update([...waves, wave(4, 6)], 24, 0, terrain, ground, cam, false);
+    const four = [...waves, wave(4, 6)];
+    fx.update(four, 24, 0, terrain, ground, cam, false);
     expect(fx.stats().waves).toBe(3);
+    // Subsequent frames with the same 4 waves must NOT steal slots back and forth (which would rebuild WaveField every frame).
+    let groundCalls = 0;
+    const trackedGround = (x: number, z: number) => { groundCalls++; return ground(x, z); };
+    for (let t = 25; t < 28; t++) fx.update(four, t, 0, terrain, trackedGround, cam, false);
+    expect(groundCalls).toBeLessThan(1000); // one buildWaveField alone samples >5,000 vertices
     const visible = [0, 1, 2].filter((i) => scene.getObjectByName(`vfx-tsunami-${i}`)!.visible).length;
     expect(visible).toBe(3);
     expect(scene.getObjectByName('vfx-tsunami-3')).toBeUndefined();

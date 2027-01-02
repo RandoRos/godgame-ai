@@ -237,4 +237,18 @@ function hitTiles(world: WorldState, w: Tsunami, from: number, to: number, rng: 
     w.housesDestroyed[h.tribe]++;
     for (const s of destroyHouse(world, h)) w.hitWalkers.push(s.id);
   }
+  // Extinguish house and forest fires on tiles hit by the wave (mirrors stepFires water extinguish).
+  const fires = world.fires;
+  if (fires && fires.length > 0) {
+    let j = 0;
+    for (let i = 0; i < fires.length; i++) {
+      const f = fires[i]!;
+      if (k.has(tileOf(f.x, f.z))) {
+        if (f.level > 0) emitEvent(world, { kind: 'ruinCleared', tick: world.tick, id: f.id, tribe: f.tribe, x: f.x, z: f.z, level: f.level });
+      } else {
+        fires[j++] = f;
+      }
+    }
+    fires.length = j;
+  }
 }

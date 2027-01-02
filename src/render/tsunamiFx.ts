@@ -240,22 +240,23 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const lit = sunIrr.mul(float(0.55).add(NdL.mul(0.45))).add(ambient);
 
     // Body. Sea swell: dark teal at the foot of the face and on the back, rising to a bright green-cyan upper third
-    // that the sun shines through (below), darker again in the lip's shadow.
-    // Land: clear turquoise over the ground, deeper teal where it runs deep, silt-laden at the front.
+    // that the sun shines through (below), darker again in the lip's shadow. Driven by uShallow / uDeep / uSub so
+    // seaWaterColor Look overrides shift the wave and flood harmoniously with the ocean (#102).
     const silt = lin(vec3(0.42, 0.40, 0.28)).mul(0.75);
-    const faceDeep = lin(vec3(0.04, 0.2, 0.24)), faceMid = lin(vec3(0.07, 0.38, 0.4));
-    // From the game camera only the top third of the face shows, so it carries the colour: a near-navy foot, a teal
-    // middle and a bright, see-through green-cyan upper third under the lip.
-    const faceNavy = lin(vec3(0.02, 0.08, 0.16)), faceTop = lin(vec3(0.12, 0.56, 0.52));
+    const faceNavy = mix(lin(vec3(0.02, 0.08, 0.16)), uDeep.mul(0.28), 0.55);
+    const faceDeep = mix(uDeep, uShallow, 0.12).mul(vec3(1.0, 0.65, 0.52));
+    const faceMid = mix(uDeep, uShallow, 0.38).mul(vec3(1.2, 0.76, 0.66));
+    const faceTop = mix(uShallow, uSub, 0.15).mul(vec3(1.1, 0.72, 0.64));
     const footW = smoothstep(0.0, 0.08, face).mul(float(1.0).sub(smoothstep(0.18, 0.42, face)));
     const seaBody = mix(
       mix(mix(mix(uDeep.mul(0.8), faceDeep, smoothstep(0.02, 0.2, h)), faceMid, smoothstep(0.15, 0.6, face)), faceNavy, footW.mul(0.85)),
       faceTop, smoothstep(0.6, 0.92, face).mul(crest),
     ).mul(float(1.0).sub(lipSh.mul(0.55)));
-    // Land water: saturated turquoise (#3fb8b0) in the shallows to teal (#1f6f7a) where it runs deep, coming in early so
+    // Land water: saturated turquoise in the shallows to deeper teal where it runs deep, coming in early so
     // even the thin sheet reads as water rather than frosted glass; silt-laden at the front; darker in the fall gaps.
     const landDeep = smoothstep(0.03, 0.35, h);
-    const landSh = lin(vec3(0.2, 0.68, 0.66)), landDp = lin(vec3(0.1, 0.4, 0.46));
+    const landSh = uShallow.mul(vec3(1.2, 0.96, 0.94)).add(vec3(uShallow.g.mul(0.05), 0.0, 0.0));
+    const landDp = mix(uDeep, uShallow, 0.38).mul(vec3(1.2, 0.8, 0.88));
     const landBody = mix(mix(landSh, silt, crest.mul(0.9).add(0.04)), landDp, landDeep.mul(0.85))
       .mul(float(1.0).sub(gap.mul(0.7)));
     const body = mix(landBody, seaBody, sea);
@@ -1109,11 +1110,24 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   ): void {
     const now = tick + Math.min(0.999, Math.max(0, alpha));
     if (waves) {
+      // First keep already-slotted waves in place; then only assign unassigned waves when a free slot exists or the
+      // new wave is strictly newer than the oldest slotted wave. Prevents per-frame slot thrashing when > MAX_WAVES
+      // waves are active simultaneously (e.g. rapid casting in the dev sandbox).
+      const unassigned: TsunamiFxSource[] = [];
       for (let i = 0; i < waves.length; i++) {
         const w = waves[i]!;
         let slot: Slot | null = null;
         for (const s of slots) if (s.wave !== null && s.wave.id === w.id) slot = s;
-        if (slot) { slot.wave = w; slot.seen = tick; } else snapshotHouses(assign(w, terrain, ground, tick), houses);
+        if (slot) { slot.wave = w; slot.seen = tick; } else unassigned.push(w);
+      }
+      for (let i = 0; i < unassigned.length; i++) {
+        const w = unassigned[i]!;
+        const free = slots.find((s) => s.wave === null);
+        if (!free) {
+          const oldest = slots.reduce((a, b) => (a.wave!.castTick <= b.wave!.castTick ? a : b));
+          if (w.castTick <= oldest.wave!.castTick) continue;
+        }
+        snapshotHouses(assign(w, terrain, ground, tick), houses);
       }
     }
     activeWaves = 0;
