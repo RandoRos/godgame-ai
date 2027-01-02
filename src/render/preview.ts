@@ -340,11 +340,13 @@ export function startPreview(container: HTMLElement, opts: PreviewOptions = {}):
   };
   const shot = riverView || (ENDGOAL && q.has('shot')) ? RIVER_SHOTS[q.get('shot') ?? 'wide'] ?? RIVER_SHOTS.wide! : undefined;
   // view=tsunami: the default game camera's pitch (~45°), standing inland to the side of the wave's path, looking
-  // back out to sea over the target so the swell, the landfall and the run over the village all fit.
+  // back out to sea over the target so the swell, the landfall and the run over the village all fit. Framed for the
+  // 14-tile band (about 30 tiles of swell with its tapered ends): a little farther back (dist 17, height 18) and
+  // looking 2 tiles inland of the target (was 15, 16 and 4 for the 7-tile band).
   const tsuCam = tsuWave
     ? (() => {
-      const w = tsuWave, lx = w.x + w.dirX * 4, lz = w.z + w.dirZ * 4;
-      return { angle: num('angle', Math.atan2(w.dirZ, w.dirX) + 0.55), dist: num('dist', 15), height: num('height', 16), x: num('x', lx), z: num('z', lz), lookY: num('lookY', 1.2) };
+      const w = tsuWave, lx = w.x + w.dirX * 2, lz = w.z + w.dirZ * 2;
+      return { angle: num('angle', Math.atan2(w.dirZ, w.dirX) + 0.55), dist: num('dist', 17), height: num('height', 18), x: num('x', lx), z: num('z', lz), lookY: num('lookY', 1.2) };
     })()
     : undefined;
   const cam = tsuCam ?? (shot
