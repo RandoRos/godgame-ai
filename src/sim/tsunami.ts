@@ -76,11 +76,11 @@ function maxCorner(t: Terrain, x: number, z: number): number {
  * 1. Direction: within `tsunamiCoastRadius` of the target, the wave runs from the centroid of the open-sea tiles
  *    (`openSeaMask`) toward the centroid of the other tiles. No sea or no land there: null (not a coastal target).
  * 2. Band: tiles whose centre lies within `tsunamiHalfWidth` of the line through the target along that direction
- *    (about 7 tiles wide) and not more than 1 tile behind the sea centroid.
+ *    (about 14 tiles wide) and not more than 1 tile behind the sea centroid.
  * 3. Reach: a shortest-path search (8 neighbours, diagonal steps cost sqrt 2, no squeezing between two blocked
- *    orthogonal tiles) starts at the open-sea tiles within `tsunamiCoastRadius + 1` of the target. Entering land from
- *    the sea costs 0, every other step costs 1, times `tsunamiRiverCost` when the entered tile carries a river or
- *    lake. Only tiles whose highest corner is at most `WATER_LEVEL + tsunamiMaxHeight` are entered, so plateaus stop
+ *    orthogonal tiles) starts at the open-sea tiles in the band within `max(tsunamiCoastRadius, tsunamiHalfWidth) + 1`
+ *    of the target, so the band's edges start at the coast like its centre. Entering land from the sea costs 0, every
+ *    other step costs 1, times `tsunamiRiverCost` when the entered tile carries a river or lake. Only tiles whose highest corner is at most `WATER_LEVEL + tsunamiMaxHeight` are entered, so plateaus stop
  *    the wave. Land tiles with d < `tsunamiReach` are hit.
  * Returns null when no land tile is reached. Pass `sea` (from `openSeaMask`) to reuse it across calls.
  */
@@ -118,7 +118,7 @@ export function predictTsunami(world: WorldState, x: number, z: number, sea?: Ui
   // Dijkstra over a sparse set of tiles (a few hundred at most): linear scan for the minimum, ties by tile index.
   const dist = new Map<number, number>();
   const done = new Set<number>();
-  const S = R + 1;
+  const S = Math.max(R, hw) + 1;
   for (let tz = Math.floor(z - S); tz <= Math.floor(z + S); tz++)
     for (let tx = Math.floor(x - S); tx <= Math.floor(x + S); tx++) {
       if (tx < 0 || tz < 0 || tx >= n || tz >= n || !mask[tz * n + tx]) continue;

@@ -68,9 +68,10 @@ row-major. `d` is the distance the wave ran inland, in tiles (0 = first land til
 **Prediction.**
 1. *Direction.* In the circle of radius `tsunamiCoastRadius` (4) around the target, the wave runs from the centroid of the
    open-sea tiles toward the centroid of the other tiles. No sea or no land in the circle: no plan (not a coastal target).
-2. *Band.* Tiles whose centre lies within `tsunamiHalfWidth` (3.5) of the line through the target along that direction,
-   about 7 tiles wide, and at most 1 tile behind the sea centroid.
-3. *Reach.* A shortest-path search from the open-sea tiles within 5 tiles of the target: 8 neighbours, diagonal steps cost
+2. *Band.* Tiles whose centre lies within `tsunamiHalfWidth` (7) of the line through the target along that direction,
+   about 14 tiles wide, and at most 1 tile behind the sea centroid.
+3. *Reach.* A shortest-path search from the open-sea tiles in the band within `max(tsunamiCoastRadius, tsunamiHalfWidth) + 1`
+   (8) tiles of the target, so the band's edges start at the coast like its centre: 8 neighbours, diagonal steps cost
    √2, no squeezing between two blocked orthogonal tiles. Stepping from the sea onto land costs 0, every other step 1,
    times `tsunamiRiverCost` (0.7) onto a river or lake tile, so rivers carry the wave about 11 tiles instead of 8. Only
    tiles whose highest corner is at most `WATER_LEVEL + tsunamiMaxHeight` (2) are entered, so plateaus stop the wave and

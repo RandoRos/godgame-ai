@@ -41,7 +41,7 @@ function runWave(w: WorldState, rng: () => number): SimEvent[] {
 }
 
 describe('predictTsunami (#44)', () => {
-  it('runs inland from the nearest sea, about 7 tiles wide and 8 tiles deep on low land', () => {
+  it('runs inland from the nearest sea, about 14 tiles wide and 8 tiles deep on low land', () => {
     const w = mkWorld(coast());
     const plan = predictTsunami(w, 6.5, 16.5)!;
     expect(plan).not.toBeNull();
@@ -51,8 +51,9 @@ describe('predictTsunami (#44)', () => {
     const xs = new Set(plan.tiles.map((c) => c.x));
     const zs = new Set(plan.tiles.map((c) => c.z));
     expect([...xs].sort((a, b) => a - b)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
-    expect([...zs].sort((a, b) => a - b)).toEqual([13, 14, 15, 16, 17, 18, 19]);
-    expect(plan.tiles.length).toBe(56);
+    expect([...zs].sort((a, b) => a - b)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(plan.tiles.length).toBe(120);
+    // The whole width runs the full depth: the band's edges start at the coast like its centre.
     for (const c of plan.tiles) expect(c.d).toBeCloseTo(c.x - 4, 9);
     // Sorted by distance, then row-major.
     for (let i = 1; i < plan.tiles.length; i++) {

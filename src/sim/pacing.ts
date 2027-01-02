@@ -218,8 +218,8 @@ export const PACING = {
   powerCooldownTicks: { swamp: 0, earthquake: 600, tsunami: 0 } as const,
   /** Tsunami (#44): the target must lie within this many tiles of open sea; the wave's direction is measured in it. */
   tsunamiCoastRadius: 4,
-  /** Tsunami: half the width of the wave's band in tiles (3.5 = about 7 tiles wide). */
-  tsunamiHalfWidth: 3.5,
+  /** Tsunami: half the width of the wave's band in tiles (7 = about 14 tiles wide). */
+  tsunamiHalfWidth: 7,
   /** Tsunami: how far inland the wave runs, in tiles (d < reach). */
   tsunamiReach: 8,
   /** Tsunami: the wave only enters tiles whose highest corner is at most this many levels above WATER_LEVEL. */

@@ -121,7 +121,7 @@ Tsunami tuning (#44). Pairs are [at full reach, at the coast], linear in the dis
 | Field | Value | Unit | Effect |
 |---|---|---|---|
 | [`tsunamiCoastRadius`](../../src/sim/pacing.ts#L220) | 4 | tiles | The target must have open sea within this distance; the wave's direction is measured in this circle. |
-| [`tsunamiHalfWidth`](../../src/sim/pacing.ts#L222) | 3.5 | tiles | Half the width of the wave's band (about 7 tiles wide). |
+| [`tsunamiHalfWidth`](../../src/sim/pacing.ts#L222) | 7 | tiles | Half the width of the wave's band (about 14 tiles wide). |
 | [`tsunamiReach`](../../src/sim/pacing.ts#L224) | 8 | tiles | How far inland the wave runs on plain land. |
 | [`tsunamiMaxHeight`](../../src/sim/pacing.ts#L226) | 2 | levels | The wave enters only tiles whose highest corner is at most this far above `WATER_LEVEL`. |
 | [`tsunamiRiverCost`](../../src/sim/pacing.ts#L228) | 0.7 | × step | Step cost on river and lake tiles, so rivers carry the wave about 11 tiles instead of 8. |
