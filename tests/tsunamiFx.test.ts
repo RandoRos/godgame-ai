@@ -224,6 +224,16 @@ describe('tsunami wave shape (pass 1)', () => {
     expect(a[0]).toBeGreaterThan(b[0]! + 0.5); // crest (seaArr just passed) vs a swell still far off
   });
 
+  it('the swell does not ride onto dry land ahead of the front (no fins standing in the grass)', () => {
+    const w = wave();
+    const c = waveClock(w, 27, 5, {} as WaveClock);
+    const out = new Float32Array(SAMPLE_N);
+    // Land vertex whose front arrives 2 ticks from now, while the crest at sea is right in front of it.
+    sampleWater(c, 29, 0, 1, false, 1, 0.5, out, 1, 0, 2, 27.2);
+    expect(out[0]).toBe(0);
+    expect(out[1]).toBe(0);
+  });
+
   it('value noise is deterministic, in [0, 1) and continuous', () => {
     for (let i = 0; i < 50; i++) {
       const x = i * 0.37, z = i * 0.91;

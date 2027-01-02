@@ -492,12 +492,15 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         // Sea vertices are never cut: the shore mask already lowers the swell against a dry cliff and the rock hides
         // the rest (a cut there follows the tile-stepped coastline and shows as a sawtooth along the wave's foot).
         const fl = sea ? 1 : f.flat[k]!;
-        sample[0] = sample[0]! * fl;
+        // Land fringe (cover 0.3..0.6): ramp the water height in, so a fringe vertex beside a dry, tucked neighbour
+        // never holds the full swell height and stands the triangle between them up as a pale fin.
+        const fr0 = sea ? 1 : smooth01((f.cover[k]! - 0.3) / 0.3);
+        sample[0] = sample[0]! * fl * fr0;
         const fwd = sample[1]! * fl;
         pos[k * 3] = gridX(fr, i, j) + fr.dx * fwd;
         // Dry land (no water at all): tuck the vertex under the sea surface, so triangles from the sea to a dry cliff
         // fold into the rock instead of standing up its face as foam fins.
-        pos[k * 3 + 1] = !sea && f.cover[k]! <= 0 ? SEA_Y - 0.08 : base + sample[0]! + (sea ? 0 : fwd * 0.25);
+        pos[k * 3 + 1] = !sea && (f.cover[k]! <= 0) ? SEA_Y - 0.08 : base + sample[0]! + (sea ? 0 : fwd * 0.25);
         pos[k * 3 + 2] = gridZ(fr, i, j) + fr.dz * fwd;
         // Packed (see the sheet material): y = wet (>= 0) or -lip shade; w of aFlow = face (>= 0) or -low ground;
         // the flow vector's length says sea (2) or land (1).
@@ -505,7 +508,9 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         tsu[k * 4] = sample[2]!;
         tsu[k * 4 + 1] = lip > 0.01 ? -lip : sample[3]!;
         tsu[k * 4 + 2] = sample[0]!;
-        tsu[k * 4 + 3] = (sea ? f.taper[k]! : f.cover[k]! * sideFade[j]!) * fl;
+        // Land edge alpha squared at the fringe (cover < 0.5), so the outermost triangles fade out instead of half showing.
+        const cvA = f.cover[k]!;
+        tsu[k * 4 + 3] = (sea ? f.taper[k]! : cvA * Math.min(1, cvA * 2) * sideFade[j]!) * fl;
         // Swell riding up onto land is shaded as the sea swell (one continuous face across the coastline).
         const sg = sample[5]! * (sea || sample[8]! > 0.5 ? 2 : 1);
         flow[k * 4] = fr.dx * sg;

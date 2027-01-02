@@ -616,7 +616,9 @@ export function sampleWater(
     return;
   }
   // ---- Land bore and sheet.
-  const swellAbove = (SEA_Y + hs - waterBase(ground, false)) * smooth(0.2, 1.6, edge);
+  // The swell rides up onto land only from about the tick the front reaches this vertex: its face foot running ahead
+  // over dry ground showed as pale, hard-edged fins standing in the grass in front of the face.
+  const swellAbove = (SEA_Y + hs - waterBase(ground, false)) * smooth(0.2, 1.6, edge) * smooth(-1.4, -0.3, s);
   let h = 0, fl = 0, foamL = 0, transL = 0, wet = 0;
   const dd = Math.max(0, d);
   const draining = c.now > c.drainStart;
