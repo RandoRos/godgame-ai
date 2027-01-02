@@ -434,7 +434,10 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Mist: a soft round puff (no droplet rims) broken up by the atlas coverage.
     const r2 = dot(u0.sub(0.5), u0.sub(0.5)).mul(4.0);
     const puff = pow(max(float(1.0).sub(r2), 0.0), 2.0).mul(float(0.45).add(at.a.mul(0.55)));
-    const a = mix(clump, puff, mist).mul(aSpray.x).mul(soft);
+    // Droplet cells soften toward the puff in their outer rim and as they age, so a thinning plume's edge dissolves
+    // into haze instead of a stipple of separate dots.
+    const toPuff = max(mist, max(smoothstep(0.5, 1.0, r2).mul(0.8), smoothstep(0.25, 0.7, age).mul(0.85)));
+    const a = mix(clump, puff.mul(mix(float(0.6), float(1.0), mist)), toPuff).mul(aSpray.x).mul(soft);
     const Ld = normalize(uSunDir);
     const sunIrr = uSunColor.mul(max(Ld.y, 0.0)).mul(0.3183);
     const ambient = mix(uZenith, uHorizon, 0.45).mul(0.9);
