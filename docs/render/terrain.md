@@ -34,26 +34,33 @@ Road wear on the ground therefore updates on the sim's `ecoVersion` cadence, up 
 
 ## Material: `terrainLook.ts`
 
-[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L64) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
+[`makeTerrainSurfaceMaterial`](../../src/render/terrainLook.ts#L66) returns a TSL `MeshStandardNodeMaterial` (roughness 0.9) whose
 colour, normal, roughness and AO come from one evaluated struct. Layers and their weights:
 
 - **Grass** base, tinted by moisture (emerald near rivers, warmer on dry ridges), sparse wildflowers.
 - **Dirt** where `uSettle.r` (around houses) or road wear is high, and on moderate slopes.
-- **Sand** below `WATER_Y + 0.45..0.7` and only on gentle slopes, so steep coasts show rock; wet darkening near the waterline.
-- **Wet river banks** from `uSettle.a`.
+- **Sand & wet coastal swash**: below `WATER_Y + 0.45..0.7` on gentle slopes, so steep coasts show rock. Both coastal
+  beaches and cliff bases carry a widened glossy dark wet collar (`roughness` down to ~0.16–0.20) extending above the waterline
+  where surf washes ashore.
+- **Wet river banks** from `uSettle.a` and the freshwater height margin (darkened, low-roughness soaked collar along channels
+  and pools).
 - **Freshwater beds** from the freshwater splat `uFresh` (RGBA half float, one texel per tile, written by
   [`writeFreshSplat`](../../src/render/freshwaterField.ts#L459) on hydrology changes):
 
   | Channel | Meaning | Used for |
   |---|---|---|
-  | R | Water surface height (absolute; dry tiles take the nearest wet surface within 2 tiles, else ground − 3) | Depth under water: pebble and silt bed tint, dark wet band just under the waterline. |
+  | R | Water surface height (absolute; dry tiles take the nearest wet surface within 2 tiles, else ground − 3) | Depth under water: pebble and silt bed colour, dark glossy wet collar along banks. |
   | G | Wet mask (1 wet tile, 0 dry), filtered across tile borders | Bed outline (noisy edge near 0.5), darker soaked mud toward the edge. |
   | B | Sandbar 0..1 ([`computeSandbars`](../../src/render/freshwaterField.ts#L364)): inner bends, pool shores, delta bars and bars between braided mouths | Pale sand. |
   | A | Flow / 12, clamped to 1 | More pebbles on fast reaches, silt in slow water. |
 - **Rock / strata** on cliffs (`slope` 0.36..0.56): triplanar rock texture plus procedural sedimentary bands, streaks,
   grooves and cracks. A **grass lip** bends the normal up at the top of each step.
 - **Peaks**: rocky colour above height ~8.5..10.
-- **Seabed**: sand tint, then deep teal below the water.
+- **Seabed & `setWaterRefraction(on)`**: below the waterline, the seabed renders natural wet sand and submerged rock. When
+  screen-space water refraction is active (`uRefractActive = 1`, set via `mat.setWaterRefraction(on)` from `worldView.ts`),
+  the legacy painted teal `bedTint` on riverbeds and deep seabeds is suppressed so the water shader's real RGB Beer–Lambert
+  transmittance doesn't double-darken submerged beds. On `low` (`uRefractActive = 0`), the painted teal tint re-enables for
+  the zero-copy fallback.
 
 Many thresholds are inline literals in the `surfaceEval` function. Change them there.
 

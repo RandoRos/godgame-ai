@@ -1,7 +1,7 @@
 # Rendering architecture
 
 `src/render/` draws a `WorldState` with three.js r188 `WebGPURenderer` (native WebGPU, automatic WebGL2 fallback) and
-TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L113) is the only entry point
+TSL node materials. It reads sim state and never writes it. [`createWorldView`](../../src/render/worldView.ts#L114) is the only entry point
 that `main.ts`, the previews and the UI use.
 
 This page is the summary. Each module has its own page under [`docs/render/`](../render/):
@@ -11,7 +11,7 @@ This page is the summary. Each module has its own page under [`docs/render/`](..
 | Renderer and backend | `worldView.ts`, `backend.ts` | [backend](../render/backend.md) |
 | Orchestration | `worldView.ts` | [world view](../render/world-view.md) |
 | Terrain | `terrainMesh.ts`, `terrainLook.ts`, `texturesTerrain.ts`, `heightField.ts` | [terrain](../render/terrain.md) |
-| Ocean | `ocean.ts`, `oceanWaves.ts`, `oceanTextures.ts`, `water.ts` | [ocean](../render/ocean.md) |
+| Ocean | `ocean.ts`, `oceanWaves.ts`, `oceanTextures.ts`, `waterViewport.ts`, `water.ts` | [ocean](../render/ocean.md) |
 | Rivers | `rivers.ts`, `riverProps.ts` | [rivers](../render/rivers.md) |
 | Sky, sun, clouds, shadows | `envSky.ts`, `envLight.ts`, `shadowCache.ts`, `envClouds.ts` | [sky, light, shadows](../render/sky-light-shadows.md) |
 | Post | `postPipeline.ts`, `sceneNormals.ts` | [post pipeline](../render/post-pipeline.md) |
@@ -52,7 +52,8 @@ are cached and re-rendered only when the view leaves a 15% margin, the sun turns
 - **Per-kind instanced props**: static settlement props and riverside props use one frustum-culled `InstancedMesh` per kind.
   They replaced `BatchedMesh` buckets in #32, because `BatchedMesh` expanded into many draw calls on WebGPU.
 - **Far LODs** for houses (40 units), villagers (18), trees and bushes (26); grass hidden beyond 34.
-- **Coarse reflection pass**: terrain LOD 2, far houses and trees, small objects culled by name prefix.
+- **Coarse reflection pass**: terrain LOD 2, far houses and trees, small objects and freshwater culled by name prefix.
+- **Single-copy water refraction**: `ocean` and `freshwater` share one `WaterViewport` node pair (one opaque-scene copy per render pass) with explicit `.level(0)` deep-sea `If(...)` early-outs; `low` preset bypasses the copy altogether.
 - **Lazy post**: the pipeline is built only when needed, and GTAO, bloom and TRAA leave the node graph when off.
 - **Shadow cache**: cascade maps are reused across frames; at most one stale cascade refresh per frame.
 - **Incremental vegetation**: per-chunk re-scatter from per-tile input signatures, ~1 ms per frame budget.

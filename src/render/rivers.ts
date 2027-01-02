@@ -10,7 +10,9 @@ import { isWaterTile } from '../sim/terrain';
 import { WATER_LEVEL } from '../sim/types';
 import type { WorldState } from '../sim/types';
 import { createFreshwater } from './freshwater';
-import type { FreshwaterLightUniforms } from './freshwater';
+import type { FreshwaterLightUniforms, FreshwaterSettings } from './freshwater';
+import type { CloudUniforms } from './envClouds';
+import type { WaterViewport } from './waterViewport';
 import type { LookSettings } from './look';
 import { buildFreshField, buildSurfaceGrid, estuaryMask, fallSurface, FALLBACK_LIFT, riverHalfWidth, SEA_Y, tileGround } from './freshwaterField';
 import { createRiverPropsLayer } from './riverProps';
@@ -25,8 +27,8 @@ export interface RiverLayer {
   update(world: WorldState, timeSec: number): void;
   /** Advances flow, waterfall mist & spinning waterwheels every render frame. */
   animate(timeSec: number): void;
-  /** Freshwater clarity and foam (the ocean's `waterClarity` / `foam` settings). */
-  applySettings(s: { waterClarity: number; foam: number }): void;
+  /** Freshwater clarity, foam, refraction and cloud-reflection settings. */
+  applySettings(s: FreshwaterSettings): void;
   /** Dev-only Look freshwater colour override (#83). */
   applyLook(look: Pick<LookSettings, 'riverWaterColor'>): void;
   /** Bumped on every rebuild (river props cast shadows). */
@@ -254,6 +256,10 @@ export interface RiverLayerOptions {
   light?: FreshwaterLightUniforms;
   /** The ocean's estuary mask slot: rivers.ts writes the mask, the ocean fades out over fresh water. */
   estuary?: { value: THREE.Texture };
+  /** Shared opaque-scene colour & depth snapshots (same instance as ocean.ts). */
+  viewport?: WaterViewport;
+  /** Drifting cloud uniforms for glassy lake/river reflections. */
+  clouds?: CloudUniforms;
 }
 
 /**
@@ -265,7 +271,7 @@ export interface RiverLayerOptions {
  * 05 | Estuary: the river flares and fades into the sea surf at the mouth
  */
 export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {}): RiverLayer {
-  const fresh = createFreshwater(opts.hf, opts.light);
+  const fresh = createFreshwater(opts.hf, opts.light, { viewport: opts.viewport, clouds: opts.clouds });
   const uTime = uniform(0);
 
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), fresh.material);
@@ -655,30 +661,35 @@ export function createRiverLayer(scene: THREE.Scene, opts: RiverLayerOptions = {
     };
 
     /**
-     * Plunge-pool churn: a flat veil-kind annulus at the base of a fall. Its veil streaks run outward
-     * (v grows with radius) so the white water boils away from the impact; the outer edge fades out.
+     * Plunge-pool churn: organic multi-ring boiling foam (`kind = 3`) at the base of a fall.
+     * Perturbed radial footprint and smooth exponential fade dissolve cleanly into clear turquoise
+     * water without forming a flat circular disc.
      */
     const emitPlungeRing = (cx: number, cy: number, cz: number, r: number, dx: number, dz: number): void => {
-      const SEG = 18;
+      const SEG = 20;
       const base = veil.count;
-      const radii = [0, 0.5, 1] as const;
+      const radii = [0, 0.35, 0.7, 1] as const;
+      const fades = [0.95, 0.62, 0.24, 0] as const;
       for (let k = 0; k <= SEG; k++) {
         const ang = (k / SEG) * Math.PI * 2;
         const ca = Math.cos(ang), sa = Math.sin(ang);
-        // Slightly longer downstream: the churn is carried away from the face.
-        const stretch = 1 + 0.35 * Math.max(0, ca * dx + sa * dz);
-        for (const q of radii) {
+        // Slightly longer downstream + organic angular breakup so the footprint is never a geometric circle.
+        const wobble = 1 + 0.18 * Math.sin(ang * 3 + cx * 1.7) + 0.12 * Math.cos(ang * 5 - cz * 2.3);
+        const stretch = (1 + 0.42 * Math.max(0, ca * dx + sa * dz)) * wobble;
+        for (let ri = 0; ri < radii.length; ri++) {
+          const q = radii[ri]!;
           const rr = r * q * stretch;
           const wy = cy;
           const wx = cx + ca * rr, wz = cz + sa * rr;
-          let fade = q === 1 ? 0 : q === 0.5 ? 0.7 : 0.55;
-          // Stay flat at pool level: drop the ring where it would cut into the fall face or a dry bank.
+          let fade = fades[ri]!;
+          // Stay flat at pool level: drop the ring where it would cut into the fall face, a dry bank,
+          // or overhang a lower cliff/sea drop (preventing floating foam shelves over coastal deltas).
           if (grid) {
             const gy = gridAt(grid.y, wx, wz);
-            if (!Number.isFinite(gy) || gy > cy + 0.08) fade = 0;
+            if (!Number.isFinite(gy) || gy > cy + 0.08 || gy < cy - 0.14) fade = 0;
           }
           if (groundY(t, wx, wz) > cy - 0.02) fade = 0;
-          veil.vert(wx, wy + 0.025, wz, 0.45 * Math.sin(ang * 2), q * r * 2.2, 0, 0, 0, fade, 1.5, 2, ca, sa);
+          veil.vert(wx, wy + 0.022, wz, q, k / SEG, 0, 0, 0, fade, 1.5, 3, ca, sa);
         }
       }
       for (let k = 0; k < SEG; k++) {

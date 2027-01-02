@@ -3,15 +3,18 @@ import { MeshBasicNodeMaterial, RenderTarget } from 'three/webgpu';
 import type { WebGPURenderer, Node } from 'three/webgpu';
 import {
   Fn, uniform, uniformArray, attribute, texture, reference, vec2, vec3, vec4, float,
-  sin, cos, dot, cross, normalize, reflect, refract, mix, smoothstep, clamp, max, min, pow, exp, sqrt,
-  fract, length, fwidth, Loop, If, select, positionGeometry, positionLocal, positionWorld, cameraPosition, varying,
+  sin, cos, dot, cross, normalize, reflect, refract, mix, smoothstep, clamp, max, min, pow, exp, sqrt, log2,
+  fract, length, fwidth, Loop, If, select, positionGeometry, positionLocal, positionWorld, positionView,
+  cameraPosition, cameraViewMatrix, varying,
 } from 'three/tsl';
 import type { TerrainUniforms } from './terrainLook';
 import type { RenderSettings } from './settings';
+import type { CloudUniforms } from './envClouds';
 import { DEFAULT_LOOK, seaWaterPalette, type LookSettings } from './look';
 import { computeShoreDistance, makeFoamTexture, makeWaterNormalTexture } from './oceanTextures';
 import { makeSpectrum, WAVE_COUNT } from './oceanWaves';
 import type { WaveSpectrum } from './oceanWaves';
+import { makeSkyCloudReflFn, sampleRefractedScene, type WaterViewport } from './waterViewport';
 
 /**
  * TSL Gerstner Ocean (`MeshBasicNodeMaterial`) for WebGPURenderer + WebGL2 fallback.
@@ -37,7 +40,21 @@ export interface WaterUniforms extends TerrainUniforms {
   uFreshMask: { value: THREE.Texture };
 }
 
-export type OceanSettings = Pick<RenderSettings, 'reflections' | 'reflectionScale' | 'waveHeight' | 'waveChoppiness' | 'waterClarity' | 'foam'>;
+export type OceanSettings = Pick<RenderSettings, 'reflections' | 'reflectionScale' | 'waveHeight' | 'waveChoppiness' | 'waterClarity' | 'foam'> & {
+  /** Screen-space refraction + scene-depth Beer-Lambert + 3D caustics (off on `low` preset). */
+  refraction?: boolean;
+  /** Subtle chromatic micro-dispersion on `ultra` preset. */
+  dispersion?: boolean;
+  /** Whether drifting clouds are visible in sky fallback reflections. */
+  clouds?: boolean;
+};
+
+export interface OceanOptions {
+  /** Shared opaque-scene colour & depth snapshots (reused by freshwater so only 1 copy runs per pass). */
+  viewport?: WaterViewport;
+  /** Drifting cloud uniforms for sky fallback reflections. */
+  clouds?: CloudUniforms;
+}
 
 export interface Ocean {
   mesh: THREE.Mesh;
@@ -66,7 +83,7 @@ export function applyOceanSettings(ocean: Ocean, s: OceanSettings): void {
 
 const DEFAULT_REFLECTION_CULL = ['veg-tuft', 'veg-flower', 'veg-bush', 'veg-rock', 'walkers-', 'props-field', 'props-small',
   'props-haystack', 'props-woodpile', 'props-barrels', 'props-well', 'props-cart', 'props-pen', 'props-bannerPole',
-  'props-sheep', 'props-cow', 'vfx-', 'river-mist', 'river-rocks'];
+  'props-sheep', 'props-cow', 'vfx-', 'rivers', 'river-falls', 'river-mist', 'river-rocks'];
 
 const GRID_S0 = 0.22;
 const GRID_A = 0.006;
@@ -114,7 +131,7 @@ function makeOceanGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
+export function createOcean(hf: TerrainUniforms, waterY: number, opts: OceanOptions = {}): Ocean {
   const normalMap = makeWaterNormalTexture();
   const foamTex = makeFoamTexture();
   const reflRT = new RenderTarget(16, 16, { type: THREE.HalfFloatType });
@@ -156,6 +173,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const uWaterY = reference('value', 'float', uniforms.uWaterY);
 
   const uReflOn = uniform(1);
+  const uCloudsOn = uniform(1);
   const uReflMatrix = uniform(new THREE.Matrix4());
   const uGridOrigin = uniform(new THREE.Vector2());
   const uWaveA = uniformArray(spectrum.a, 'vec4');
@@ -183,6 +201,15 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const foamTexNode = texture(foamTex);
   const reflTexNode = texture(reflRT.texture);
   const freshMaskNode = texture(emptyMask);
+  const skyCloudRefl = makeSkyCloudReflFn(
+    uHorizon as unknown as Node<'vec3'>,
+    uZenith as unknown as Node<'vec3'>,
+    uSunColor as unknown as Node<'vec3'>,
+    uSunDir,
+    uCloudsOn,
+    foamTexNode,
+    opts.clouds,
+  );
 
   // Shared helper functions in TSL.
   const hfUv = (p: Node<'vec2'>) => p.mul(uHf.x).add(0.5).div(uHf.y);
@@ -239,16 +266,17 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   const vP0 = varying(positionGeometry.xz.add(uGridOrigin), 'vOceanP0');
   const vReflCoord = varying(uReflMatrix.mul(vec4(positionLocal, 1.0)), 'vOceanRefl');
 
-  const waterFrag = Fn(() => {
+  const buildWaterFrag = (refractOn: boolean, dispersionOn: boolean) => Fn(() => {
     const t = uTime;
     const p = vP0;
     const toCam = cameraPosition.sub(positionWorld);
     const dist = length(toCam);
     const V = toCam.div(max(dist, 1e-4));
     const vHeight = positionWorld.y.sub(uWaterY);
-    const depthRaw = depthAt(p);
+    const inMapVal = inMap(p);
+    const depthRaw = mix(float(5.0), uWaterY.sub(heightTexNode.sample(hfUv(p)).r), inMapVal);
     const depth = max(depthRaw, 0.0);
-    const sd = shoreAt(p);
+    const sd = mix(float(12.0), shoreTexNode.sample(hfUv(p)).r, inMapVal);
     const att = waveAtten(depth);
 
     const fw = fwidth(p);
@@ -277,18 +305,22 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
       lost.addAssign(float(1.0).sub(lod).mul(kA).mul(kA).mul(0.5));
     });
 
-    // Shore breakers slope.
+    // Shore breakers slope (only near coasts where surfEnv > 0; skips 4 texture fetches on ~85% deep sea).
     const u = surfPhase(p, sd);
     const env = surfEnv(sd);
-    const E = float(0.25);
-    const sg = vec2(
-      shoreAt(p.add(vec2(E, 0.0))).sub(shoreAt(p.sub(vec2(E, 0.0)))),
-      shoreAt(p.add(vec2(0.0, E))).sub(shoreAt(p.sub(vec2(0.0, E)))),
-    ).div(E.mul(2.0));
-    const dS = surfShape(fract(u.add(0.01))).sub(surfShape(fract(u.sub(0.01)))).div(0.02);
-    const surfSlope = sg.mul(float(0.06).mul(uWaveH).mul(env).mul(clamp(dS, -6.0, 6.0)).mul(0.75).mul(float(1.0).sub(smoothstep(0.03, 0.12, foot))));
-    gx.addAssign(surfSlope.x);
-    gz.addAssign(surfSlope.y);
+    If(sd.lessThan(4.6).and(inMapVal.greaterThan(0.01)), () => {
+      const E = float(0.25);
+      const z0 = float(0);
+      const sR = mix(float(12.0), shoreTexNode.sample(hfUv(p.add(vec2(E, 0.0)))).level(z0).r, inMapVal);
+      const sL = mix(float(12.0), shoreTexNode.sample(hfUv(p.sub(vec2(E, 0.0)))).level(z0).r, inMapVal);
+      const sU = mix(float(12.0), shoreTexNode.sample(hfUv(p.add(vec2(0.0, E)))).level(z0).r, inMapVal);
+      const sD = mix(float(12.0), shoreTexNode.sample(hfUv(p.sub(vec2(0.0, E)))).level(z0).r, inMapVal);
+      const sg = vec2(sR.sub(sL), sU.sub(sD)).div(E.mul(2.0));
+      const dS = surfShape(fract(u.add(0.01))).sub(surfShape(fract(u.sub(0.01)))).div(0.02);
+      const surfSlope = sg.mul(float(0.06).mul(uWaveH).mul(env).mul(clamp(dS, -6.0, 6.0)).mul(0.75).mul(float(1.0).sub(smoothstep(0.03, 0.12, foot))));
+      gx.addAssign(surfSlope.x);
+      gz.addAssign(surfSlope.y);
+    });
 
     const Tx = vec3(float(1.0).sub(sx), gx, sxz.negate());
     const Tz = vec3(sxz.negate(), gz, float(1.0).sub(sz));
@@ -327,14 +359,19 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const L = normalize(uSunDir);
     const sunUp = smoothstep(-0.02, 0.1, L.y);
 
-    // Reflection: planar (distorted by slope) or analytic sky.
-    const R = reflect(V.negate(), N);
-    const skyRefl = mix(uHorizon.mul(1.05), uZenith, smoothstep(0.0, 0.6, max(R.y, 0.0)));
-    const ruv = clamp(
-      vReflCoord.xy.div(max(vReflCoord.w, 1e-4)).add(N.xz.sub(Ng.xz.mul(0.5)).mul(float(0.05).div(float(1.0).add(dist.mul(0.008))))),
-      vec2(0.002), vec2(0.998),
-    );
-    const refl = select(uReflOn.greaterThan(0.5), reflTexNode.sample(ruv).rgb, skyRefl);
+    // Reflection: planar (distorted by slope) OR analytic sky + drifting clouds.
+    // Uniform branch avoids evaluating multi-octave cloud noise on every ocean pixel when planar reflections are ON.
+    const refl = vec3(0.0).toVar();
+    If(uReflOn.greaterThan(0.5), () => {
+      const ruv = clamp(
+        vReflCoord.xy.div(max(vReflCoord.w, 1e-4)).add(N.xz.sub(Ng.xz.mul(0.5)).mul(float(0.05).div(float(1.0).add(dist.mul(0.008))))),
+        vec2(0.002), vec2(0.998),
+      );
+      refl.assign(reflTexNode.sample(ruv).level(float(0)).rgb);
+    }).Else(() => {
+      const R = reflect(V.negate(), N);
+      refl.assign(skyCloudRefl(positionWorld, R));
+    });
 
     // GGX sun specular.
     const H = normalize(L.add(V));
@@ -351,21 +388,133 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const Fs = float(0.02).add(pow(float(1.0).sub(VdH), 5.0).mul(0.98));
     const spec = min(uSunColor.mul(D).mul(vis).mul(Fs).mul(NdL).mul(sunUp), vec3(40.0));
 
-    // In-scattered water body + subsurface wave-crest glow.
+    // Shared lighting terms & wave-crest subsurface glow.
     const sunIrr = uSunColor.mul(max(L.y, 0.0)).mul(0.3183);
     const ambient = mix(uZenith, uHorizon, 0.4).mul(0.9);
     const sunFacing = clamp(dot(N, L).div(max(L.y, 0.2)), 0.0, 2.0);
     const light = sunIrr.mul(float(0.35).add(sunFacing.mul(0.65))).add(ambient.mul(float(0.7).add(N.y.mul(0.3))));
-    const deepAlb = mix(uShallowCol, uDeepCol, smoothstep(0.45, 3.2, depth));
     const crest = clamp(vHeight.div(max(uWavePeak, 1e-4)), 0.0, 1.0);
     const back = pow(clamp(dot(V.negate(), L).mul(0.5).add(0.5), 0.0, 1.0), 2.0);
-    const scatter = deepAlb.mul(light).add(
-      uSubsurfaceCol.mul(uSunColor).mul(crest).mul(crest).mul(float(0.03).add(back.mul(0.12))).mul(sunUp).mul(att),
-    );
+    const sss = uSubsurfaceCol.mul(uSunColor).mul(crest).mul(crest).mul(float(0.03).add(back.mul(0.12))).mul(sunUp).mul(att);
 
-    // Beer-Lambert absorption + seabed caustics.
+    // Calmer natural coastal jade-teal shallow palette (avoids electric/neon cyan in shallow strips).
+    const jadeShallow = mix(uShallowCol.mul(vec3(1.12, 0.8, 0.7)), uDeepCol, 0.24);
+    const foamCol = vec3(0.9, 0.94, 0.95).mul(sunIrr.mul(float(0.55).add(sunFacing.mul(0.45))).add(ambient));
+    const freshShare = freshMaskNode.sample(p.div(uSize)).r.mul(inMapVal);
+    const cj = smoothstep(0.64, 0.4, J).mul(0.9).mul(min(uChop, 1.5)).mul(smoothstep(1.5, 3.0, depth));
+
     const Tr = refract(V.negate(), N, 0.75);
-    const cosT = max(Tr.y.negate(), 0.3);
+    const cosT = max(Tr.y.negate(), 0.32);
+
+    if (refractOn && opts.viewport) {
+      // Default to deep open-ocean body colour; skip refraction + depth + 3D caustics on ~85% deep sea pixels!
+      const underwater = uDeepCol.mul(light).add(sss).toVar();
+      const objContact = float(0.0).toVar();
+      const edgeAlpha = float(1.0).toVar();
+      const nearCoast = depth.lessThan(4.2).and(inMapVal.greaterThan(0.01));
+
+      If(nearCoast, () => {
+        const fragZ = positionView.z.negate();
+        const nView = cameraViewMatrix.mul(vec4(N.x, 0.0, N.z, 0.0)).xy;
+        const refractOff = vec2(nView.x, nView.y.negate())
+          .mul(float(0.032).mul(float(1.0).sub(F)).div(float(1.0).add(dist.mul(0.024))));
+        const refr = sampleRefractedScene(opts.viewport!, refractOff, fragZ, dispersionOn);
+        const optDepth = refr.rayDepth;
+        const vDepth = refr.vertDepth;
+        const depthTint = select(refr.isBg, depth, vDepth);
+
+        // Luminous crystal-aqua tint in 0.05..0.8 shallows transitioning smoothly into coastal jade-teal & deep ocean.
+        const crystalShallow = jadeShallow.mul(mix(vec3(1.12, 1.18, 1.14), vec3(1.0), smoothstep(0.12, 1.2, depthTint)));
+        const deepAlb = mix(crystalShallow, uDeepCol, smoothstep(0.24, 2.9, depthTint));
+        const scatter = deepAlb.mul(light).add(sss);
+
+        // Sun-projected 3D caustics crisp in 0.04..1.0 shallows & sandbars, fading cleanly past vDepth ~ 1.25
+        // so mid/deep ocean wave troughs stay clean, deep, and glassy without stippling.
+        const cauProj = refr.bedWorld.xz.sub(L.xz.div(max(L.y, 0.25)).mul(refr.bedWorld.y));
+        const cauLod = clamp(log2(max(foot.mul(80.0), 1.0)), 0.0, 3.0);
+        const cauA = foamTexNode.sample(cauProj.mul(0.34).add(vec2(t.mul(0.032), t.mul(0.018)))).level(cauLod).b;
+        const cauB = foamTexNode.sample(vec2(cauProj.y, cauProj.x.negate()).mul(0.27).add(vec2(t.mul(-0.024), t.mul(0.031))).add(0.41)).level(cauLod).b;
+        const cauFade = exp(vDepth.mul(-2.2))
+          .mul(smoothstep(0.02, 0.1, vDepth))
+          .mul(smoothstep(1.35, 0.35, vDepth))
+          .mul(smoothstep(0.2, 0.58, NdV))
+          .mul(smoothstep(44.0, 14.0, dist))
+          .mul(sunUp).mul(smoothstep(0.06, 0.3, L.y))
+          .mul(select(refr.isBg, float(0.0), float(1.0)));
+        const cau = cauA.mul(cauB).mul(2.8).add(cauA.add(cauB).mul(0.1)).mul(cauFade);
+
+        // Apply caustics to the underwater scene BEFORE RGB Beer-Lambert absorption so they tint with depth.
+        const litScene = refr.sceneCol.add(sunIrr.mul(cau).mul(refr.sceneCol.mul(0.82).add(0.16)).mul(0.75));
+        // Natural red-first Beer-Lambert absorption with a gentle shallow optical bridge so 10-40 cm
+        // sandbars read as sparkling crystal-aqua and transition seamlessly over shelf drop-offs.
+        const smoothDepth = optDepth.add(smoothstep(0.02, 0.55, optDepth).mul(0.22));
+        const pathLen = smoothDepth.add(0.1).mul(mix(float(0.84), float(1.0), cosT));
+        const coastFade = float(1.0).sub(smoothstep(2.9, 4.15, depth));
+        const Tv = exp(uAbsorb.negate().mul(pathLen)).mul(select(refr.isBg, float(0.0), coastFade));
+        underwater.assign(litScene.mul(Tv).add(scatter.mul(float(1.0).sub(Tv))));
+
+        // Scene-depth object-contact foam around submerged rocks, coastal islets & cliff walls.
+        const arriveObj = smoothstep(0.75, 1.0, surfPhase(p, float(0.06)));
+        objContact.assign(
+          float(1.0).sub(smoothstep(0.015, float(0.22).add(arriveObj.mul(0.14)), refr.rayDepth0))
+            .mul(select(refr.isBg, float(0.0), float(1.0))),
+        );
+        edgeAlpha.assign(select(refr.isBg, float(1.0), smoothstep(0.0, 0.055, refr.rayDepth0)));
+      });
+
+      // Foam evaluation gated on coastal surf, whitecaps, or object contact (skips 5 texture fetches on ~80% calm deep sea).
+      const foam = float(0.0).toVar();
+      const needFoam = sd.lessThan(4.6).or(cj.greaterThan(0.01)).or(objContact.greaterThan(0.01));
+      If(needFoam, () => {
+        const fLod = clamp(log2(max(foot.mul(96.0), 1.0)), 0.0, 4.0);
+        const drift = w.mul(t.mul(0.03));
+        const fn = foamTexNode.sample(p.mul(0.05).add(vec2(t.mul(0.004), 0.0))).level(fLod).g;
+        const lace = foamTexNode.sample(p.mul(0.36).add(drift)).level(fLod).r;
+        const lace2 = foamTexNode.sample(p.mul(0.93).sub(drift.mul(1.7)).add(0.3)).level(fLod).r;
+        const bub = foamTexNode.sample(p.mul(1.9).add(drift.mul(0.5))).level(fLod).a;
+        const pat = clamp(lace.mul(0.5).add(lace2.mul(0.35)).add(bub.mul(0.3)), 0.0, 1.0);
+        const arrive = smoothstep(0.75, 1.0, surfPhase(p, float(0.06)));
+        // Organic frothy breakup right up to cliff/beach edges so shallow surf never reads as a solid white wall.
+        const shoreBreak = mix(0.42, 0.88, smoothstep(0.18, 0.78, fn.mul(0.6).add(lace.mul(0.5))));
+        const cwShore = float(1.0).sub(smoothstep(0.0, float(0.24).add(fn.mul(0.36)).add(arrive.mul(0.28)), sd)).mul(shoreBreak);
+        const sf = select(u.greaterThan(0.92), pow(smoothstep(0.92, 1.0, u), 1.5), exp(u.mul(-5.0)));
+        const brk = smoothstep(0.2, 0.6, foamTexNode.sample(p.mul(0.06).add(vec2(0.0, t.mul(0.005)))).level(fLod).g.add(float(1.0).sub(smoothstep(0.5, 1.6, sd)).mul(0.45)));
+        const cs = sf.mul(env).mul(brk);
+        const res = float(1.0).sub(smoothstep(0.3, float(2.2).add(fn.mul(0.8)), sd)).mul(smoothstep(0.35, 0.75, fn)).mul(0.48);
+        const cw = max(cwShore, objContact.mul(shoreBreak).mul(0.85));
+        const cov = min(clamp(max(max(cw, cs), res).add(cj), 0.0, 1.0).mul(uFoamAmt), 1.0);
+        // Keep a floor of 0.16 on the pattern threshold so surf retains lacy translucent holes even at peak coverage.
+        const loEdge = max(float(1.0).sub(cov), float(0.16));
+        foam.assign(
+          smoothstep(loEdge, loEdge.add(0.3), pat)
+            .mul(smoothstep(0.0, 0.12, cov))
+            .mul(float(1.0).sub(smoothstep(0.08, 0.3, foot).mul(0.5))),
+        );
+      });
+
+      const col = mix(mix(underwater, refl, F).add(spec), foamCol, foam);
+      // Soft feather only over the very thin 0..5 cm shoreline edge; stay 1.0 across estuary mouths
+      // (fading out only well inland) so freshwater cross-fades cleanly over the sea with zero seam.
+      const inlandFade = float(1.0).sub(smoothstep(0.65, 0.98, freshShare));
+      return vec4(col, edgeAlpha.mul(inlandFade));
+    }
+
+    // Fast fallback (`low` preset): heightfield Beer-Lambert + scalar alpha (zero framebuffer copy).
+    const drift = w.mul(t.mul(0.03));
+    const fn = foamTexNode.sample(p.mul(0.05).add(vec2(t.mul(0.004), 0.0))).g;
+    const lace = foamTexNode.sample(p.mul(0.36).add(drift)).r;
+    const lace2 = foamTexNode.sample(p.mul(0.93).sub(drift.mul(1.7)).add(0.3)).r;
+    const bub = foamTexNode.sample(p.mul(1.9).add(drift.mul(0.5))).a;
+    const pat = clamp(lace.mul(0.5).add(lace2.mul(0.35)).add(bub.mul(0.3)), 0.0, 1.0);
+    const arrive = smoothstep(0.75, 1.0, surfPhase(p, float(0.06)));
+    const cwShore = float(1.0).sub(smoothstep(0.02, float(0.3).add(fn.mul(0.45)).add(arrive.mul(0.35)), sd));
+    const sf = select(u.greaterThan(0.92), pow(smoothstep(0.92, 1.0, u), 1.5), exp(u.mul(-5.0)));
+    const brk = smoothstep(0.2, 0.6, foamTexNode.sample(p.mul(0.06).add(vec2(0.0, t.mul(0.005)))).g.add(float(1.0).sub(smoothstep(0.5, 1.6, sd)).mul(0.45)));
+    const cs = sf.mul(env).mul(brk);
+    const res = float(1.0).sub(smoothstep(0.3, float(2.2).add(fn.mul(0.8)), sd)).mul(smoothstep(0.35, 0.75, fn)).mul(0.55);
+
+    const deepAlb = mix(jadeShallow, uDeepCol, smoothstep(0.45, 3.2, depth));
+    const scatter = deepAlb.mul(light).add(sss);
     const Tv = exp(uAbsorb.negate().mul(depth.add(0.3)).div(cosT)).mul(float(1.0).sub(smoothstep(1.2, 2.8, depth).mul(0.85)));
     const bedP = p.add(Tr.xz.div(cosT).mul(depth));
     const cauA = foamTexNode.sample(bedP.mul(0.31).add(vec2(t.mul(0.031), t.mul(0.017)))).b;
@@ -377,42 +526,29 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     const col = scatter.mul(float(1.0).sub(Tv)).mul(float(1.0).sub(F)).add(refl.mul(F)).add(spec).add(sunIrr.mul(cau).mul(0.12).mul(Tm)).toVar();
     const alpha = clamp(cover.mul(float(1.0).sub(F)).add(F), 0.0, 1.0).toVar();
 
-    // Shore foam, breaker lines, Jacobian whitecaps.
-    const drift = w.mul(t.mul(0.03));
-    const fn = foamTexNode.sample(p.mul(0.05).add(vec2(t.mul(0.004), 0.0))).g;
-    const lace = foamTexNode.sample(p.mul(0.36).add(drift)).r;
-    const lace2 = foamTexNode.sample(p.mul(0.93).sub(drift.mul(1.7)).add(0.3)).r;
-    const bub = foamTexNode.sample(p.mul(1.9).add(drift.mul(0.5))).a;
-    const pat = clamp(lace.mul(0.5).add(lace2.mul(0.35)).add(bub.mul(0.3)), 0.0, 1.0);
-    const arrive = smoothstep(0.75, 1.0, surfPhase(p, float(0.06)));
-    const cw = float(1.0).sub(smoothstep(0.02, float(0.3).add(fn.mul(0.45)).add(arrive.mul(0.35)), sd));
-    const sf = select(u.greaterThan(0.92), pow(smoothstep(0.92, 1.0, u), 1.5), exp(u.mul(-5.0)));
-    const brk = smoothstep(0.2, 0.6, foamTexNode.sample(p.mul(0.06).add(vec2(0.0, t.mul(0.005)))).g.add(float(1.0).sub(smoothstep(0.5, 1.6, sd)).mul(0.45)));
-    const cs = sf.mul(env).mul(brk);
-    const cj = smoothstep(0.64, 0.4, J).mul(0.9).mul(min(uChop, 1.5)).mul(smoothstep(1.5, 3.0, depth));
-    const res = float(1.0).sub(smoothstep(0.3, float(2.2).add(fn.mul(0.8)), sd)).mul(smoothstep(0.35, 0.75, fn)).mul(0.55);
-    const cov = min(clamp(max(max(cw, cs), res).add(cj), 0.0, 1.0).mul(uFoamAmt), 1.0);
+    const cov = min(clamp(max(max(cwShore, cs), res).add(cj), 0.0, 1.0).mul(uFoamAmt), 1.0);
     const foam = smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.28), pat).mul(smoothstep(0.0, 0.12, cov)).mul(float(1.0).sub(smoothstep(0.08, 0.3, foot).mul(0.5)));
-    const foamCol = vec3(0.9, 0.94, 0.95).mul(sunIrr.mul(float(0.55).add(sunFacing.mul(0.45))).add(ambient));
     col.assign(mix(col, foamCol, foam));
     alpha.assign(mix(alpha, 1.0, foam));
-    // Estuaries: step aside for freshwater over inland channels and across river mouths.
-    // `col` is premultiplied (emitted light; the bed shows through with 1 - alpha). three multiplies
-    // rgb by alpha again for premultipliedAlpha materials, so divide it back out before applying the
-    // estuary mask (matching freshwater.ts) so shallows and river mouths don't double-darken.
-    const freshShare = freshMaskNode.sample(p.div(uSize)).r.mul(inMap(p));
     return vec4(col.div(max(alpha, 0.02)), alpha.mul(float(1.0).sub(freshShare)));
   })();
 
   const mat = new MeshBasicNodeMaterial();
   mat.transparent = true;
-  mat.premultipliedAlpha = true;
+  mat.premultipliedAlpha = false;
   mat.alphaTest = 0.01;
   mat.depthWrite = true;
   mat.fog = true;
   mat.positionNode = displaced;
-  mat.colorNode = waterFrag.rgb;
-  mat.opacityNode = waterFrag.a;
+
+  let curRefract = !!opts.viewport;
+  let curDispersion = false;
+  const applyShaderGraph = (refractOn: boolean, dispersionOn: boolean): void => {
+    const frag = buildWaterFrag(refractOn, dispersionOn);
+    mat.colorNode = frag.rgb;
+    mat.opacityNode = frag.a;
+  };
+  applyShaderGraph(curRefract, curDispersion);
 
   const geo = makeOceanGeometry();
   const mesh = new THREE.Mesh(geo, mat);
@@ -555,6 +691,7 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
   function applySettings(s: OceanSettings): void {
     reflections = s.reflections;
     uReflOn.value = s.reflections ? 1 : 0;
+    if (s.clouds !== undefined) uCloudsOn.value = s.clouds ? 1 : 0;
     const scale = THREE.MathUtils.clamp(s.reflectionScale, 0.25, 1);
     if (scale !== reflScale) {
       reflScale = scale;
@@ -569,6 +706,15 @@ export function createOcean(hf: TerrainUniforms, waterY: number): Ocean {
     curClarity = s.waterClarity;
     syncAbsorb();
     uFoamAmt.value = THREE.MathUtils.clamp(s.foam, 0, 2);
+
+    const nextRefract = !!opts.viewport && (s.refraction ?? true);
+    const nextDispersion = nextRefract && (s.dispersion ?? false);
+    if (nextRefract !== curRefract || nextDispersion !== curDispersion) {
+      curRefract = nextRefract;
+      curDispersion = nextDispersion;
+      applyShaderGraph(curRefract, curDispersion);
+      mat.needsUpdate = true;
+    }
   }
   function applyLook(look: Pick<LookSettings, 'seaWaterColor'>): void {
     const pal = seaWaterPalette(look.seaWaterColor);
