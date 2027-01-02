@@ -252,7 +252,7 @@ Measured after widening the wave to the 14-tile band (run order 300, 33, 300, 29
 page load per run). The preview camera moved back for the wider wave, so these rows don't compare with earlier tables.
 Idle GPU drifted from 7.6 to 11.3 ms between runs in this session, more than the tsunami's own cost, so its GPU cost
 can't be read off closer than "within the noise" (every wave run is inside the idle range). The tsunami adds +0.3 to
-+0.9 ms CPU and +2 draw calls (the end-goal wave hits one house at the map's edge of view; the default map's `tt=45`
-adds a third draw for the wreckage). At 0.25-tile spacing across, the 32-tile grid (129 columns) cost +1.2 to +1.6 ms CPU;
++0.9 ms CPU and +2 draw calls (+3 while wreckage shows, as on the default map at `tt=45`; the end-goal runs drew no
+wreckage). At 0.25-tile spacing across, the 32-tile grid (129 columns) cost +1.2 to +1.6 ms CPU;
 the 1/3-tile spacing across and a `Math.sqrt` normal (instead of `Math.hypot`) brought the sheet update from about
 1.1 to 0.7 ms per frame.
