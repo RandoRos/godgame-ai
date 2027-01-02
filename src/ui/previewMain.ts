@@ -68,7 +68,12 @@ const emit = (a: PlayerAction): void => {
   queueAction(world, a.kind === 'power' ? { ...a, x: a.x + 0.5, z: a.z + 0.5 } : a);
 };
 const queuedHeights = createQueuedHeights();
-const input = attachInput(dom, picker, powerBar, emit, {
+const input = attachInput(dom, picker, {
+  selected: () => powerBar.selected(),
+  affordable: (id) => queuedHeights.canAffordPower(world, 0, id),
+  terrainMode: () => powerBar.terrainMode(),
+  canEdit: (x, z, op) => queuedHeights.canEdit(world, 0, x, z, op).ok,
+}, emit, {
   cornerHeights: (x, z) => queuedHeights.cornerHeights(world, x, z),
   onHover: (p) => { if (!demo) { hover = p?.tile ?? null; brush.setPick(p); } },
 });
@@ -149,8 +154,11 @@ view.renderer.setAnimationLoop((now: number) => {
   brush.setMode(mode.kind === 'power' && mode.power === 'tsunami' ? { ...mode, invalid: wave === null } : mode);
   cursor.set(mode.kind === 'power' ? 'power' : mode.kind === 'lower' ? 'lower' : 'pointer');
   brush.update(dt / 1000);
-  powerBar.update(world);
-  hud.update(world);
+  powerBar.update(world, {
+    mana: queuedHeights.mana(world, 0),
+    cooldownLeft: (id) => queuedHeights.powerCooldownLeft(world, 0, id),
+  });
+  hud.update(world, [queuedHeights.mana(world, 0), queuedHeights.mana(world, 1)]);
   minimap.update(world, camCtl, now);
   view.render();
 });

@@ -5,7 +5,7 @@ around a gilded crest, with hanging tribe banners showing house counts.
 
 | Symbol | Notes |
 |---|---|
-| [`createHud`](../../src/ui/hud.ts#L82) | `(container, { banners = true }) => Hud`. `update(world)` once per frame. |
+| [`createHud`](../../src/ui/hud.ts#L83) | `(container, { banners = true }) => Hud`. `update(world)` once per frame. |
 | [`barFractions`](../../src/ui/hudLogic.ts#L7) | `(a, b) => [fa, fb]`: the leader fills its bar, the other is proportional. |
 | [`manaRing`](../../src/ui/hudLogic.ts#L22) | `(mana, costs) => { fraction, nextCost }`: progress toward the cheapest power not yet affordable (used by the power bar orb). |
 

@@ -48,7 +48,7 @@ grace periods as well as the attack grace.
 
 ## One step
 
-1. **Flatten** (`flattenStep`). Skipped when the rival has less than [`SCULPT_COST`](../../src/sim/actions.ts#L14) mana.
+1. **Flatten** (`flattenStep`). Skipped when the rival has less than [`SCULPT_COST`](../../src/sim/actions.ts#L18) mana.
    **Repair first:** when one of its [repair jobs](#repair-jobs) has a safe edit, it queues up to `aiRepairEditsPerStep` (3)
    of them and stops there, without the mana-saving gate below. Otherwise, once it has
    4 or more houses and less than `POWER_COST.swamp × AI_MANA_SPARE_FACTOR` (35) mana, it also skips every step except those on
@@ -115,7 +115,7 @@ player's territory, so no rival edit may touch them.
 
 - One of the clicked tile's own moved corners is a house corner.
 - The edit is on or reaches [enemy territory](sculpt-cost-and-territory.md#propagation-and-territory): `isEnemyTerritory`
-  for the tile, or [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L55), which counts corners moved by propagation
+  for the tile, or [`editTouchesEnemyTerritory`](../../src/sim/actions.ts#L59), which counts corners moved by propagation
   (fixed in #80, [#57](https://github.com/RandoRos/godgame-ai/issues/57)).
 - [`riskyEdit`](../../src/sim/ai.ts#L428) is true (fixed in #80, [#61](https://github.com/RandoRos/godgame-ai/issues/61)).
   It runs [`tileEditFootprint`](../../src/sim/terrain.ts#L119) and refuses the edit when a moved vertex is a corner of any

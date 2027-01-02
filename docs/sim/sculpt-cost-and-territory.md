@@ -8,14 +8,14 @@ an action), so the two always agree on the clicked tile.
 
 | Symbol | Value | Source |
 |---|---|---|
-| [`SCULPT_COST`](../../src/sim/actions.ts#L14) | 1 mana per edit | [`PACING.sculptCost`](../../src/sim/pacing.ts#L169) |
-| [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L16) | 2 tiles (Chebyshev, the enemy house's 5×5 yard) | [`PACING.enemyHouseProtectRadius`](../../src/sim/pacing.ts#L171) |
-| [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L18) | 4 tiles (Chebyshev) | [`PACING.territoryRadius`](../../src/sim/pacing.ts#L173) |
+| [`SCULPT_COST`](../../src/sim/actions.ts#L18) | 1 mana per edit | [`PACING.sculptCost`](../../src/sim/pacing.ts#L169) |
+| [`ENEMY_HOUSE_PROTECT_RADIUS`](../../src/sim/actions.ts#L20) | 2 tiles (Chebyshev, the enemy house's 5×5 yard) | [`PACING.enemyHouseProtectRadius`](../../src/sim/pacing.ts#L171) |
+| [`TERRITORY_RADIUS`](../../src/sim/actions.ts#L22) | 4 tiles (Chebyshev) | [`PACING.territoryRadius`](../../src/sim/pacing.ts#L173) |
 | [`PACING.startMana`](../../src/sim/pacing.ts#L167) | 5 mana per tribe | Read as [`START_MANA`](../../src/sim/world.ts#L16) by `createWorld`, so the player can sculpt at once. |
 
 ## `isEnemyTerritory(world, tribe, tx, tz)`
 
-[`isEnemyTerritory`](../../src/sim/actions.ts#L28) measures the Chebyshev distance from tile `(tx, tz)` to the nearest house of
+[`isEnemyTerritory`](../../src/sim/actions.ts#L32) measures the Chebyshev distance from tile `(tx, tz)` to the nearest house of
 the other tribe (`dEnemy`) and to the nearest house of `tribe` (`dOwn`):
 
 - `dEnemy ≤ 2`: enemy territory, always.
@@ -27,8 +27,8 @@ The check is a linear scan over `world.houses`.
 
 ## `canEditTile(world, tribe, x, z, op?)`
 
-[`canEditTile`](../../src/sim/actions.ts#L88) returns [`TileEditCheck`](../../src/sim/actions.ts#L21): `{ ok: true }` or
-`{ ok: false, reason }` with [`EditBlockReason`](../../src/sim/actions.ts#L20) `'bounds' | 'mana' | 'territory'`, checked in this order:
+[`canEditTile`](../../src/sim/actions.ts#L92) returns [`TileEditCheck`](../../src/sim/actions.ts#L25): `{ ok: true }` or
+`{ ok: false, reason }` with [`EditBlockReason`](../../src/sim/actions.ts#L24) `'bounds' | 'mana' | 'territory'`, checked in this order:
 
 1. `'bounds'`: tribe is not 0 or 1, or `(x, z)` is not an integer tile on the map.
 2. `'territory'`: `isEnemyTerritory(world, tribe, x, z)` for the clicked tile.

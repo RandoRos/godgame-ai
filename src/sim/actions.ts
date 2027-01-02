@@ -4,9 +4,13 @@ import { bumpEcoVersion, clearForestAround } from './ecology';
 import { emitEvent } from './events';
 import { recomputeHydrology } from './hydrology';
 import { PACING } from './pacing';
-import { castPower } from './powers';
+import {
+  canCast, castPower, EARTHQUAKE_RADIUS, POWER_COST, powerCooldownLeft, powerCooldownTicks,
+  SWAMP_RADIUS, SWAMP_TILES,
+} from './powers';
 import { isWaterTile, lowerTile, raiseTile, terrainOverHeights, tileEditFootprint } from './terrain';
-import type { PlayerAction, Terrain, TribeId, TribeStance, WorldState } from './types';
+import { predictTsunami } from './tsunami';
+import type { PlayerAction, PowerId, Terrain, TribeId, TribeStance, WorldState } from './types';
 
 const VALID_STANCES: ReadonlySet<TribeStance> = new Set(['settle', 'gather', 'attack']);
 
@@ -232,13 +236,21 @@ function hasQueuedTerrainEdit(actions: readonly PlayerAction[]): boolean {
   return false;
 }
 
+/** True when `actions` holds at least one action that can spend mana or start a power cooldown. */
+function hasQueuedSpend(actions: readonly PlayerAction[]): boolean {
+  for (const a of actions) if (a.kind === 'raise' || a.kind === 'lower' || a.kind === 'power') return true;
+  return false;
+}
+
 /**
  * Heights the terrain will have once the queued `raise`/`lower` actions in `world.actions` apply, without
  * changing `world` (#117 review). Edits are replayed FIFO on a scratch terrain with the real `raiseTile`/`lowerTile`
  * (step-rule propagation, MIN/MAX_HEIGHT). Each edit is first checked with `canEditTile` against the scratch state
  * (bounds, territory including propagated corners, and a running mana count per tribe that drops by SCULPT_COST
- * for each edit that changes a corner), so edits the sim will refuse are not projected.
- * Not mirrored: queued powers (their terrain changes and mana spend) and anything `tickWorld` does after the queue.
+ * for each edit that changes a corner, and by `POWER_COST` for valid queued powers), so edits the sim will refuse
+ * are not projected.
+ * Not mirrored: random terrain changes from queued powers (earthquake/swamp) and anything `tickWorld` does after
+ * the queue.
  * With no queued terrain edit it returns `world.terrain.heights` itself (no copy). Otherwise it fills and returns
  * `out` (allocated when missing or the wrong length). Treat the result as read-only.
  */
@@ -246,60 +258,155 @@ export function projectQueuedHeights(world: WorldState, out?: Float32Array): Flo
   const live = world.terrain.heights;
   if (!hasQueuedTerrainEdit(world.actions)) return live;
   const buf = out && out.length === live.length ? out : new Float32Array(live.length);
-  replayTerrainEdits(world, terrainOverHeights(world.terrain.size, buf));
+  replayQueuedState(world, terrainOverHeights(world.terrain.size, buf), [world.mana[0], world.mana[1]]);
   return buf;
 }
 
-/** Copies the live heights into `scratch` and replays the queued terrain edits on it (see projectQueuedHeights). */
-function replayTerrainEdits(world: WorldState, scratch: Terrain): void {
+/**
+ * Copies the live heights into `scratch` and replays queued terrain edits and power costs/cooldowns FIFO without
+ * mutating `world` (#117, #135). Updates `outMana` in place and returns the projected `powerReadyAt` (if any).
+ */
+function replayQueuedState(
+  world: WorldState, scratch: Terrain, outMana: [number, number],
+): WorldState['powerReadyAt'] {
   scratch.heights.set(world.terrain.heights);
-  // canEditTile reads only terrain, houses and mana; give it the scratch terrain and a running mana copy.
-  const view: WorldState = { ...world, terrain: scratch, mana: [world.mana[0], world.mana[1]] };
+  outMana[0] = world.mana[0];
+  outMana[1] = world.mana[1];
+  let ready: WorldState['powerReadyAt'] = world.powerReadyAt
+    ? [{ ...world.powerReadyAt[0] }, { ...world.powerReadyAt[1] }]
+    : undefined;
+  // canEditTile / canCast read only terrain, houses, mana, tick and powerReadyAt.
+  const view: WorldState = { ...world, terrain: scratch, mana: outMana, powerReadyAt: ready };
   const h = scratch.heights;
-  const n = scratch.size + 1;
+  const size = scratch.size;
+  const n = size + 1;
+  let quakes: Array<[number, number]> | null = null;
+  let occupiedSwamp: Set<number> | null = null;
+
+  const ensureOccupiedSwamp = (): Set<number> => {
+    if (occupiedSwamp) return occupiedSwamp;
+    occupiedSwamp = new Set<number>();
+    for (const hs of world.houses) {
+      const hx = Math.floor(hs.x), hz = Math.floor(hs.z);
+      if (hx >= 0 && hz >= 0 && hx < size && hz < size) occupiedSwamp.add(hz * size + hx);
+    }
+    for (const sw of world.swamps) {
+      if (sw.x >= 0 && sw.z >= 0 && sw.x < size && sw.z < size) occupiedSwamp.add(sw.z * size + sw.x);
+    }
+    return occupiedSwamp;
+  };
+
   for (const a of world.actions) {
-    if (a.kind !== 'raise' && a.kind !== 'lower') continue;
-    if (!canEditTile(view, a.tribe, a.x, a.z, a.kind).ok) continue;
-    const i = a.z * n + a.x;
-    const c0 = h[i]!, c1 = h[i + 1]!, c2 = h[i + n]!, c3 = h[i + n + 1]!;
-    if (a.kind === 'raise') raiseTile(scratch, a.x, a.z);
-    else lowerTile(scratch, a.x, a.z);
-    if (h[i] !== c0 || h[i + 1] !== c1 || h[i + n] !== c2 || h[i + n + 1] !== c3) {
-      view.mana[a.tribe] = Math.max(0, view.mana[a.tribe] - SCULPT_COST);
+    if (a.kind === 'raise' || a.kind === 'lower') {
+      if (!canEditTile(view, a.tribe, a.x, a.z, a.kind).ok) continue;
+      const i = a.z * n + a.x;
+      const c0 = h[i]!, c1 = h[i + 1]!, c2 = h[i + n]!, c3 = h[i + n + 1]!;
+      if (a.kind === 'raise') raiseTile(scratch, a.x, a.z);
+      else lowerTile(scratch, a.x, a.z);
+      const changed = h[i] !== c0 || h[i + 1] !== c1 || h[i + n] !== c2 || h[i + n + 1] !== c3;
+      // An earlier queued earthquake can lower/raise a MAX/MIN_HEIGHT tile before this edit runs (#135 review),
+      // so conservatively charge edits within EARTHQUAKE_RADIUS + 1 of any queued quake even if scratch didn't move.
+      const nearQuake = !changed && quakes !== null && quakes.some(
+        ([qx, qz]) => Math.hypot(a.x + 0.5 - qx, a.z + 0.5 - qz) <= EARTHQUAKE_RADIUS + 1.5,
+      );
+      if (changed || nearQuake) {
+        outMana[a.tribe] = Math.max(0, outMana[a.tribe] - SCULPT_COST);
+      }
+    } else if (a.kind === 'power') {
+      if (!canCast(view, a.tribe, a.power, a.x, a.z)) continue;
+      if (a.power === 'tsunami' && predictTsunami(view, a.x, a.z) === null) continue;
+      if (a.power === 'swamp') {
+        // Match powers.ts swamp(): refuse (0 mana) when no flat, house-free, swamp-free tile lies within SWAMP_RADIUS.
+        // Reserve candidates only when cands.length <= SWAMP_TILES (the sim must take all of them); with more candidates
+        // swamp() picks randomly, so reserving none ensures projected mana never exceeds real drained mana (#135 review).
+        const occ = ensureOccupiedSwamp();
+        const r = SWAMP_RADIUS;
+        const cands: number[] = [];
+        for (let tz = Math.floor(a.z - r - 1); tz <= Math.floor(a.z + r); tz++) {
+          for (let tx = Math.floor(a.x - r - 1); tx <= Math.floor(a.x + r); tx++) {
+            if (tx < 0 || tz < 0 || tx >= size || tz >= size) continue;
+            if ((tx + 0.5 - a.x) ** 2 + (tz + 0.5 - a.z) ** 2 > r * r) continue;
+            const ti = tz * size + tx;
+            if (occ.has(ti) || !scratch.isFlat(tx, tz)) continue;
+            cands.push(ti);
+          }
+        }
+        if (cands.length === 0) continue;
+        if (cands.length <= SWAMP_TILES) for (const ti of cands) occ.add(ti);
+      } else if (a.power === 'earthquake') {
+        (quakes ??= []).push([a.x, a.z]);
+      }
+      outMana[a.tribe] = Math.max(0, outMana[a.tribe] - POWER_COST[a.power]);
+      const cd = powerCooldownTicks(a.power);
+      if (cd > 0) {
+        ready ??= [{}, {}];
+        view.powerReadyAt = ready;
+        ready[a.tribe][a.power] = world.tick + cd;
+      }
     }
   }
+  return ready;
 }
 
-/** Cached reader over `projectQueuedHeights`. See `createQueuedHeights`. */
+/** Cached reader over queued edits and power casts (`projectQueuedHeights` + projected mana/cooldowns, #135). */
 export interface QueuedHeights {
   /** Projected heights of `world` (the live array when nothing terrain-related is queued). Read-only; valid until the next call. */
   heights(world: WorldState): Float32Array;
   /** Projected corner heights of tile (x, z) in `tileCornerHeights` order. Off-grid corners clamp to the edge, as in `heightAt`. */
   cornerHeights(world: WorldState, x: number, z: number): [number, number, number, number];
+  /** Projected remaining mana for `tribe` after all queued terrain edits and valid powers apply. */
+  mana(world: WorldState, tribe: TribeId): number;
+  /** `canEditTile` evaluated against the projected terrain and projected remaining mana (#135). */
+  canEdit(world: WorldState, tribe: TribeId, x: number, z: number, op?: TileEditOp): TileEditCheck;
+  /** Projected cooldown ticks remaining for `power` after any queued casts of it apply. */
+  powerCooldownLeft(world: WorldState, tribe: TribeId, power: PowerId): number;
+  /** True when `tribe` will still have enough mana and no cooldown to cast `power` after queued actions apply. */
+  canAffordPower(world: WorldState, tribe: TribeId, power: PowerId): boolean;
 }
 
 /**
- * A `projectQueuedHeights` reader for the UI (drag-to-level, #117) that reuses one scratch buffer and caches the
- * projection until the queue, tick, terrain or mana change (key: terrain, actions array and its length, tick,
- * both mana values). Writing `terrain.heights` directly between ticks (which AGENTS.md forbids) is not detected.
+ * A cached queued-action projector for the UI (drag-to-level #117 and paused mana/cooldown checks #135) that
+ * reuses one scratch buffer and refreshes whenever the queue, tick, terrain, mana or cooldown table change.
+ * Writing `terrain.heights` directly between ticks (which AGENTS.md forbids) is not detected.
  */
 export function createQueuedHeights(): QueuedHeights {
   let scratch: Terrain | null = null;
+  const pMana: [number, number] = [0, 0];
+  let pReady: WorldState['powerReadyAt'];
   let kTerrain: Terrain | null = null;
   let kActions: PlayerAction[] | null = null;
   let kLen = -1, kTick = -1, kMana0 = NaN, kMana1 = NaN;
-  const heights = (world: WorldState): Float32Array => {
+  let kReady: WorldState['powerReadyAt'];
+
+  const sync = (world: WorldState): void => {
     const t = world.terrain;
-    if (!hasQueuedTerrainEdit(world.actions)) return t.heights;
     if (!scratch || scratch.size !== t.size) scratch = terrainOverHeights(t.size, new Float32Array(t.heights.length));
     if (kTerrain !== t || kActions !== world.actions || kLen !== world.actions.length || kTick !== world.tick ||
-      kMana0 !== world.mana[0] || kMana1 !== world.mana[1]) {
-      replayTerrainEdits(world, scratch);
+      kMana0 !== world.mana[0] || kMana1 !== world.mana[1] || kReady !== world.powerReadyAt) {
+      pReady = replayQueuedState(world, scratch, pMana);
       kTerrain = t; kActions = world.actions; kLen = world.actions.length; kTick = world.tick;
-      kMana0 = world.mana[0]; kMana1 = world.mana[1];
+      kMana0 = world.mana[0]; kMana1 = world.mana[1]; kReady = world.powerReadyAt;
     }
-    return scratch.heights;
   };
+
+  const heights = (world: WorldState): Float32Array => {
+    if (!hasQueuedTerrainEdit(world.actions)) return world.terrain.heights;
+    sync(world);
+    return scratch!.heights;
+  };
+
+  const projectedView = (world: WorldState): WorldState => {
+    sync(world);
+    return { ...world, terrain: scratch!, mana: pMana, powerReadyAt: pReady };
+  };
+
+  const projectedCooldown = (world: WorldState, tribe: TribeId, power: PowerId): number => {
+    if (!hasQueuedSpend(world.actions)) return powerCooldownLeft(world, tribe, power);
+    sync(world);
+    const at = pReady?.[tribe]?.[power];
+    return at === undefined ? 0 : Math.max(0, at - world.tick);
+  };
+
   return {
     heights,
     cornerHeights(world, x, z) {
@@ -312,6 +419,23 @@ export function createQueuedHeights(): QueuedHeights {
         return h[cz * n + cx]!;
       };
       return [at(x, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)];
+    },
+    mana(world, tribe) {
+      if (!hasQueuedSpend(world.actions)) return world.mana[tribe];
+      sync(world);
+      return pMana[tribe];
+    },
+    canEdit(world, tribe, x, z, op) {
+      if (!hasQueuedSpend(world.actions)) return canEditTile(world, tribe, x, z, op);
+      return canEditTile(projectedView(world), tribe, x, z, op);
+    },
+    powerCooldownLeft: projectedCooldown,
+    canAffordPower(world, tribe, power) {
+      const cost = POWER_COST[power];
+      if (cost === undefined) return false;
+      if (projectedCooldown(world, tribe, power) > 0) return false;
+      const avail = hasQueuedSpend(world.actions) ? (sync(world), pMana[tribe]) : world.mana[tribe];
+      return avail >= cost;
     },
   };
 }

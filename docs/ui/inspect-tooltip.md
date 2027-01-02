@@ -53,7 +53,7 @@ at 1×, not wall-clock time at other speeds.
 | Method | Called by `main.ts` |
 |---|---|
 | `setHover(tile, screen)` | From the input `onHover` callback with the picked tile and pointer position; `null` hides it. |
-| `setBlockReason(reason)` | Every frame: the [`EditBlockReason`](../../src/sim/actions.ts#L20) of `canEditTile(world, 0, x, z, op)` for the hovered tile and the armed op while a terrain tool is armed, else `null`. |
+| `setBlockReason(reason)` | Every frame: the [`EditBlockReason`](../../src/sim/actions.ts#L24) of `queuedHeights.canEdit(world, 0, x, z, op)` (which runs [`canEditTile`](../../src/sim/actions.ts#L92) on projected heights and mana) for the hovered tile and armed op while a terrain tool is armed, else `null`. |
 | `setEditWarning(text)` | Every frame: the house-loss warning text for the hovered Raise/Lower edit ([#115](https://github.com/RandoRos/godgame-ai/issues/115)), shown in amber (`.gg-insp-caution`), else `null`. A block reason wins. |
 | `update(world, inspectEnabled)` | Every frame. `inspectEnabled` is true when no order is armed and the brush mode is `none`. |
 | `dispose()` | On teardown. |

@@ -39,7 +39,7 @@ arming an order calls `clearAll()`.
 
 ## API
 
-[`createPowerBar`](../../src/ui/powerBar.ts#L149)`(container, opts)` returns a [`PowerBar`](../../src/ui/powerBar.ts#L47):
+[`createPowerBar`](../../src/ui/powerBar.ts#L155)`(container, opts)` returns a [`PowerBar`](../../src/ui/powerBar.ts#L53):
 `update(world)` (affordability and mana orb from tribe 0 mana, once per frame), `selected()`, `select(id | null)`,
 `affordable(id)`, `terrainMode()`, `setTerrainMode(mode | null)`, `affordableTerrain()`, `hasActiveTool()` (a power or a
 terrain tool is armed), `clearAll()` (deselect both), `element`, `dispose()`.

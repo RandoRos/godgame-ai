@@ -46,11 +46,6 @@ const ISSUES = [
     rec: 'Bundle into #66 so Hard/Normal rivals reach castles reliably while Easy stays chill.' },
 
   // Bugs & UX
-  { n: 135, short: 'Paused mana', title: 'Held brush while paused queues more edits than mana allows', cat: 'ux', tier: 'Mid', size: 'S', minK: 50,  maxK: 95,   impact: 8.0, highlight: true,
-    labels: ['bug','sim','ui'],
-    costWhy: 'Focused fix tracking queued mana spend in ui/sim + Vitest unit tests. Mid tier, 1 pass.',
-    deps: 'None.',
-    rec: 'Great immediate warm-up PR: real player bug, cheap tokens, clean fix.' },
   { n: 96,  short: 'Camera UX',   title: 'Camera: keyboard rotation, trackpad gestures and tilt', cat: 'ux', tier: 'Mid', size: 'S', minK: 85,  maxK: 160,  impact: 7.8, highlight: true,
     labels: ['enhancement','ui'],
     costWhy: 'Self-contained in src/ui/camera.ts + unit tests + quick browser gesture check.',
@@ -239,10 +234,10 @@ const ISSUES = [
 const ROADMAP = [
   {
     phase: 'Phase 0 — Immediate Unblockers & Cheap Wins (Do First)',
-    est: '~55k – 110k tokens total',
+    est: '~5k – 15k tokens total',
     badge: 'Start Here',
-    desc: 'Remaining Phase 0 unblockers: paused-brush mana fix (#135) and CI workflow push (#142).',
-    items: [135, 142],
+    desc: 'Remaining Phase 0 item: manual CI workflow push (#142, commit db74b25 is ready in the local ci worktree).',
+    items: [142],
   },
   {
     phase: 'Phase 1 — High-ROI Visual & Gameplay Foundation',
