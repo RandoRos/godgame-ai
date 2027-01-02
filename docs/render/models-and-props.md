@@ -5,33 +5,63 @@ by one shared TSL entity material.
 
 ## Part kit and material: `propsKit.ts`
 
-- [`Kit`](../../src/render/propsKit.ts#L160): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
+- [`Kit`](../../src/render/propsKit.ts#L232): add boxes, cylinders, prisms, logs and arbitrary geometries with a colour and a surface id;
   `build(scale, ao)` merges everything into one geometry and welds it with `mergeVertices` (indexed).
 - Every Kit geometry has exactly four vertex attributes (four vertex buffers):
   - `position`, `normal`;
-  - `color` vec4: rgb = albedo (sRGB hex converted to linear), a = walker limb pivot height (0 on rigid parts);
+  - `color` vec4: rgb = albedo (sRGB hex converted to linear), a = walker limb pivot height on walkers; on static models the
+    weathering height (#105): > 0 = height of the roof eave above a wall part, < 0 = −top of a chimney stack, 0 = none;
   - `aMat` vec4: x = surface id (`MAT`), y = packed flags, zw = pattern coordinates in world-sized units.
 
-  The flags are [`packEntityFlags`](../../src/render/propsKit.ts#L102)`(tribe, swingSign)` = `(tribe ? 1 : 0) + 2 × (sign + 1)`:
+  The flags are [`packEntityFlags`](../../src/render/propsKit.ts#L174)`(tribe, swingSign)` = `(tribe ? 1 : 0) + 2 × (sign + 1)`:
   the tribe-tint bit (banners, roof trim, tunics) and the walker limb swing sign (−1, 0, 1).
-  [`unpackEntityFlags`](../../src/render/propsKit.ts#L107) reverses it; the shader decodes the same way.
-- [`MAT`](../../src/render/propsKit.ts#L33): surface ids `PLASTER 0, WOOD 1, STONE 2, SHINGLE 3, THATCH 4, GLASS 5, CLOTH 6, METAL 7, PLAIN 8,
+  [`unpackEntityFlags`](../../src/render/propsKit.ts#L179) reverses it; the shader decodes the same way.
+- [`MAT`](../../src/render/propsKit.ts#L36): surface ids `PLASTER 0, WOOD 1, STONE 2, SHINGLE 3, THATCH 4, GLASS 5, CLOTH 6, METAL 7, PLAIN 8,
   EMBER 9, PLANK 10, TILE 11, COBBLE 12, WATTLE 13, WOOL 14, SOIL 15`. Each selects a procedural pattern (stone courses, shingles,
   thatch, planks...) with bump and roughness in the shader.
-- [`C`](../../src/render/propsKit.ts#L54): the sRGB colour palette.
-- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L782): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
-- [`makeEntityMaterial`](../../src/render/propsKit.ts#L630)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
+- [`C`](../../src/render/propsKit.ts#L57): the sRGB colour palette.
+- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L971): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
+- [`makeEntityMaterial`](../../src/render/propsKit.ts#L794)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
   `'batched'` (tint from `batchColor`; no longer used since #32 replaced the `BatchedMesh` props), `'walker'` (walk cycle; tint from `aWalk.z`). A `MeshStandardNodeMaterial`
   (a `WalkerNodeMaterial` subclass for walkers), so lighting, shadows, fog and IBL apply. All three modes use the procedural pattern bump.
 - Walker limb swing: `WalkerNodeMaterial` overrides `setupPosition` and rotates `positionLocal`, `normalLocal` and (when TRAA's
   velocity pass needs it) `positionPrevious` about the model's local X axis through `(0, pivot, 0)` by
   `sin(aWalk.x) × WALK_SWING × aWalk.y × swingSign`, **before** three applies the instance transform.
-  [`WALK_SWING`](../../src/render/propsKit.ts#L113) = 0.75 rad. Rigid parts have sign 0, so the rotation is an exact identity there.
-  [`walkerSwingLocal`](../../src/render/propsKit.ts#L120) is the CPU mirror used by tests.
-- [`instanceOrigin()`](../../src/render/propsKit.ts#L621): a TSL node for the drawn instance's translation, read from column 3 of the
+  [`WALK_SWING`](../../src/render/propsKit.ts#L185) = 0.75 rad. Rigid parts have sign 0, so the rotation is an exact identity there.
+  [`walkerSwingLocal`](../../src/render/propsKit.ts#L192) is the CPU mirror used by tests.
+- [`instanceOrigin()`](../../src/render/propsKit.ts#L785): a TSL node for the drawn instance's translation, read from column 3 of the
   object's `instanceMatrix` (same GPU buffer, one extra attribute location, no extra vertex buffer). `InstancedMesh` only.
   Vegetation uses it for per-plant sway phase.
+- Surface detail and weathering (#105): see [Building surfaces](#building-surfaces-photo-detail-and-weathering-105) below.
 - Shared builders: `gableRoof`, `windowAt`, `doorAt`, `barrel`, `woodpile`, `fence`, `crate`, `banner`, `flag`, `timberFrame`.
+
+## Building surfaces: photo detail and weathering (#105)
+
+Stone, thatch, plaster and timber (`MAT.STONE`, `THATCH`, `PLASTER`, `WOOD`, `PLANK`) sample photo-derived textures in
+`makeEntityMaterial`; everything else keeps its procedural pattern.
+
+- **Textures**: [`texturesBuildings.ts`](../../src/render/texturesBuildings.ts) holds two RGBA8 `DataArrayTexture`s with 4
+  layers each (stone 0, thatch 1, plaster 2, timber 3; 512²): `albedo` (sRGB, a = baked height) and `detail` (linear: rg =
+  tangent-space normal, b = roughness, a = cavity). 8 MB on the GPU (10.7 MB with mips), about 0.84 MB of WebP download.
+  [`getBuildingTextures`](../../src/render/texturesBuildings.ts) creates neutral layers at once and fills them when the
+  images arrive; a failed layer stays neutral (plain vertex colours) with a console warning. Nothing is fetched in Vitest.
+  Source images and the prep script: [`public/textures/buildings/README.md`](../../public/textures/buildings/README.md).
+- **Albedo** is normalised offline to mean sRGB 128, and the shader multiplies the vertex colour by `texel / mean`, so the
+  palette `C` and tribe tints still set the colour and the photo adds only structure (chroma kept at 0.85 for stone and
+  timber, 0.55 for plaster, 0 for thatch). Per-building UV offset and mirror come from a hash of `instanceOrigin()`, with
+  low-frequency macro tone noise on top, so neighbours never repeat the same stains.
+- **Normals**: `perturbTextureNormal` builds the tangent frame from screen-space derivatives of the pattern UV (Schüler's
+  cotangent frame), so there is no tangent attribute and no extra vertex buffer. It chains on top of the procedural bump.
+- **Weathering** (`weatherSurface`, static models only, tribe-tinted parts skipped):
+  - damp and dirt in a ragged band 0.1–0.18 units above the model base on walls, plinths, posts and planks;
+  - moss in the low (mortar) parts of stone near the ground and on up-facing stone (wall tops, merlons), a little on thatch;
+  - grime and soft occlusion in the 0.2-unit band under roof eaves. [`bakeEaveHeights`](../../src/render/propsKit.ts) runs
+    in `Kit.build` and stores, per wall part, the lowest roof surface above it in `color.a` (about 7 ms extra across all
+    house geometries at startup);
+  - soot on the top of chimney stacks (`Kit.add(..., { soot: true })` stores −top in `color.a`).
+- **Roofs keep today's colours.** Shingle and tile stay procedural with their tribe-tinted vertex colours; thatch takes
+  only luminance detail, micro-normal and roughness. The switch to natural roof albedo is `ROOF_TEXTURE_ALBEDO` at the top
+  of `propsKit.ts`; its comment lists the steps for shingle and slate.
 
 ## Houses and walkers: `models.ts`
 
@@ -102,8 +132,8 @@ Preview: `preview.html?view=fire&tier=1..5&stage=1|2|3` (`red=1` for the rival s
 
 ## WebGPU vertex-buffer budget
 
-WebGPU allows 8 vertex buffers per render pipeline ([`WEBGPU_MAX_VERTEX_BUFFERS`](../../src/render/propsKit.ts#L128)).
-[`countVertexBuffers`](../../src/render/propsKit.ts#L137)`(mesh, velocity = true)` gives an upper bound: every geometry attribute
+WebGPU allows 8 vertex buffers per render pipeline ([`WEBGPU_MAX_VERTEX_BUFFERS`](../../src/render/propsKit.ts#L200)).
+[`countVertexBuffers`](../../src/render/propsKit.ts#L209)`(mesh, velocity = true)` gives an upper bound: every geometry attribute
 (interleaved attributes sharing a buffer count once), plus `instanceMatrix`, `instanceColor` if present, and the previous
 `instanceMatrix` that the TRAA velocity pass adds.
 
@@ -145,6 +175,8 @@ sails (cap 128) are `ChunkedInstances` updated every frame, hidden beyond 120 un
 | Goal | Where |
 |---|---|
 | House look | Tier builders in models.ts (per tribe), palette `C` and patterns in propsKit.ts. |
+| Building texture strength, tiling, weathering | `BUILDING_TILE` / `BUILDING_PARAMS` in texturesBuildings.ts, `weatherSurface` and the `texOn` branch in propsKit.ts, prep settings in `scripts/textures/prepare-buildings.mjs`. |
+| Natural roof albedo | `ROOF_TEXTURE_ALBEDO` in propsKit.ts (see its comment). |
 | House size on its tile | `TIER_SCALE`. |
 | Tribe colours | `TRIBE_COLORS` (props and walkers). Banner cloth colours in worldView.ts are separate. |
 | Prop variety per tier | `SLOTS` and `CHORES` in props.ts. |

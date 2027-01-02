@@ -16,6 +16,7 @@ import { makeTerrainSurfaceMaterial } from './terrainLook';
 import { createTerrainRenderer, groundY, TERRAIN_SUB } from './terrainMesh';
 import { createTerrainTextures, TERRAIN_LAYERS } from './texturesTerrain';
 import { loadPhotoLayers, NO_PHOTO, PHOTO_LAYERS, type PhotoLayers } from './terrainPhoto';
+import { waitForBuildingTextures } from './texturesBuildings';
 import { createEntityLayer } from './models';
 import { createVegetationLayer } from './vegetation';
 import { createContactShadowMaterial } from './contactShadows';
@@ -196,7 +197,7 @@ export function createWorldView(container: HTMLElement): WorldView {
       photoProgress = onProgress;
       if (photoLayers) onProgress(1);
     }
-    return Promise.all([photoLoad, vegetation.ready()]).then(() => {});
+    return Promise.all([photoLoad, vegetation.ready(), waitForBuildingTextures()]).then(() => {});
   }
   scene.add(terrainMesh);
 
@@ -866,7 +867,7 @@ export function createWorldView(container: HTMLElement): WorldView {
   skirtMat.setStrength(settings.contactSkirts);
   applyOceanSettings(settings);
 
-  const ready = Promise.all([renderer.init(), photoLoad, vegetation.ready()]).then(() => {
+  const ready = Promise.all([renderer.init(), photoLoad, vegetation.ready(), waitForBuildingTextures()]).then(() => {
     if (disposed) return;
     rendererReady = true;
     resize();

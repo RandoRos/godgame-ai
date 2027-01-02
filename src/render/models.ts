@@ -210,8 +210,8 @@ function cottage(tribe: Tribe): THREE.BufferGeometry {
   }
   const fz = cz + D / 2;
   // Chimney through the roof at the right gable.
-  k.box(0.08, 0.5, 0.08, W / 2 - 0.08, plinth, cz - 0.08, C.stoneWarm, { mat: MAT.STONE }, 0, 0.008);
-  k.box(0.1, 0.025, 0.1, W / 2 - 0.08, plinth + 0.5, cz - 0.08, C.stoneDark, { mat: MAT.STONE }, 0, 0.006);
+  k.box(0.08, 0.5, 0.08, W / 2 - 0.08, plinth, cz - 0.08, C.stoneWarm, { mat: MAT.STONE, soot: true }, 0, 0.008);
+  k.box(0.1, 0.025, 0.1, W / 2 - 0.08, plinth + 0.5, cz - 0.08, C.stoneDark, { mat: MAT.STONE, soot: true }, 0, 0.006);
   k.cyl(0.014, 0.014, 0.03, 6, W / 2 - 0.09, plinth + 0.525, cz - 0.08, '#8a5a3a', { mat: MAT.PLAIN });
   doorAt(k, -0.08, fz + 0.005, 0, 0.1, 0.2, plinth);
   windowAt(k, 0.12, plinth + 0.14, fz + 0.005, 0, 0.075, 0.08, true);
@@ -281,8 +281,8 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
   gableRoof(k, wx, y1 + up, wz + 0.005, wW + 0.03, wD + 0.01, 0.24, { color: roofC, mat: MAT.TILE, overhang: 0.05, thick: 0.03, ry: Math.PI / 2, trimColor: trimC, fill: C.plasterWarm });
   // Chimneys.
   for (const [x, z, h] of [[ox - W / 2 + 0.08, cz - 0.08, 0.74], [ox + 0.02, cz - 0.1, 0.8]] as const) {
-    k.box(0.075, h, 0.075, x, 0.04, z, C.stone, { mat: MAT.STONE }, 0, 0.008);
-    k.box(0.095, 0.025, 0.095, x, 0.04 + h, z, C.stoneDark, { mat: MAT.STONE }, 0, 0.005);
+    k.box(0.075, h, 0.075, x, 0.04, z, C.stone, { mat: MAT.STONE, soot: true }, 0, 0.008);
+    k.box(0.095, 0.025, 0.095, x, 0.04 + h, z, C.stoneDark, { mat: MAT.STONE, soot: true }, 0, 0.005);
     k.cyl(0.012, 0.012, 0.03, 6, x - 0.015, 0.065 + h, z, '#8a5a3a', { mat: MAT.PLAIN });
   }
   // Openings.

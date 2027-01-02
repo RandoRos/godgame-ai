@@ -3,12 +3,16 @@ import { MeshStandardNodeMaterial, BufferAttributeNode } from 'three/webgpu';
 import type { Node, NodeBuilder } from 'three/webgpu';
 import {
   Fn, struct, attribute, vec2, vec3, float, int, floor, fract, dot, cross, mix, smoothstep, min, max,
-  abs, sign, sin, cos, length, normalize, dFdx, dFdy, fwidth, select, If,
-  positionLocal, positionPrevious, positionView, normalLocal, normalView, faceDirection,
+  abs, sign, sin, cos, length, normalize, dFdx, dFdy, fwidth, select, If, texture, inverseSqrt, clamp,
+  positionLocal, positionPrevious, positionView, normalLocal, normalView, normalWorld, faceDirection,
   instanceColor, batchColor,
 } from 'three/tsl';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import {
+  BUILDING_ALBEDO_MEAN, BUILDING_LAYERS, BUILDING_TILE, WOOD_TILE,
+  acquireBuildingTextures, releaseBuildingTextures,
+} from './texturesBuildings';
 
 /**
  * Shared kit for procedural entity models (houses, props, animals, villagers): the part merger,
@@ -16,7 +20,9 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
  *
  * Each model is ONE merged BufferGeometry with exactly four vertex attributes (= four vertex buffers):
  * - position, normal
- * - color   vec4: rgb = base albedo (sRGB values converted to linear), a = walker limb pivot height
+ * - color   vec4: rgb = base albedo (sRGB values converted to linear), a = walker limb pivot height (walkers) or,
+ *           on static models, the weathering height (#105): > 0 = roof eave above a wall part, < 0 = -top of a
+ *           chimney stack (soot), 0 = none. Both in model units (see `Kit.build`).
  * - aMat    vec4: x = surface id (MAT.*) that selects a procedural pattern in the entity shader
  *           (stone courses, shingles, thatch, planks, window panes...) with bump + roughness,
  *           y = packed flags (`packEntityFlags`: tribe tint + walker limb swing sign),
@@ -52,14 +58,15 @@ export type MatId = (typeof MAT)[keyof typeof MAT];
 
 // Palette (sRGB hex).
 export const C = {
-  plaster: '#e8dcc0',
-  plasterWarm: '#e2cfa6',
+  // Lime plaster slightly weathered and warm (#105): the clean cream read as painted plastic in close views.
+  plaster: '#e2d4b6',
+  plasterWarm: '#dcc8a0',
   daub: '#cdb48a',
   timber: '#5a3a24',
   timberLight: '#7a5434',
   door: '#6b4527',
-  stone: '#a8a093',
-  stoneWarm: '#b3a58e',
+  stone: '#aca291',
+  stoneWarm: '#b5a68c',
   stoneDark: '#7d766b',
   slate: '#5b5f66',
   shingle: '#6e5444',
@@ -96,6 +103,74 @@ interface PartOpts {
   /** 'auto': planar by dominant normal axis; 'cyl': around the Y axis. */
   pat?: 'auto' | 'cyl';
   swing?: [number, number];
+  /** Chimney stack: the shader blackens its top with soot (see `build`, color.a < 0). */
+  soot?: boolean;
+}
+
+/**
+ * ROOF ALBEDO SWITCH (#105). Roofs keep today's colours: thatch only takes luminance detail, micro-normal and
+ * roughness from its texture, and shingle/tile (MAT.SHINGLE, MAT.TILE) stay on the procedural branch with their
+ * tribe-tinted vertex colours. To move roofs to natural photo albedo later:
+ * 1. set this to true (thatch takes the texture's own chroma and sun-bleached greying);
+ * 2. for shingle/slate: add layers to BUILDING_LAYERS / BUILDING_TILE (texturesBuildings.ts) and MATERIALS
+ *    (scripts/textures/prepare-buildings.mjs), add MAT.SHINGLE / MAT.TILE to `texOn` in `makeEntityMaterial`,
+ *    and replace the roof colours in models.ts (every `C.roofRed` / `C.roofBlue` use: red cottage, red barn,
+ *    `roofC` in `manor`, `roof` in the small-house variant) with natural tints; tribe colour stays on banners/trim.
+ */
+const ROOF_TEXTURE_ALBEDO = false as boolean;
+
+/** Roof surfaces: the eave bake in `Kit.build` looks for these above wall vertices. */
+const ROOF_MATS: ReadonlySet<number> = new Set([MAT.THATCH, MAT.SHINGLE, MAT.TILE]);
+/** Wall-like surfaces that get eave grime when a roof hangs over them. */
+const EAVE_MATS: ReadonlySet<number> = new Set([MAT.PLASTER, MAT.STONE, MAT.WATTLE, MAT.WOOD, MAT.PLANK, MAT.GLASS]);
+
+/**
+ * Eave height per part (#105), in the parts' frame: for every wall-like part (EAVE_MATS, not soot), the lowest roof
+ * surface found straight above any of its vertices, or 0 when no roof covers it. The shader darkens the band just
+ * below it (grime and soft occlusion under the eaves). Exported for tests.
+ */
+export function bakeEaveHeights(parts: readonly THREE.BufferGeometry[]): number[] {
+  const roofs: { tri: Float32Array; minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  for (const g of parts) {
+    const mat = g.getAttribute('aMat');
+    if (!ROOF_MATS.has(mat.getX(0))) continue;
+    const pos = g.getAttribute('position');
+    const tri = new Float32Array(pos.count * 3);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      tri[i * 3] = x; tri[i * 3 + 1] = pos.getY(i); tri[i * 3 + 2] = z;
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    roofs.push({ tri, minX, maxX, minZ, maxZ });
+  }
+  return parts.map((g) => {
+    if (!roofs.length) return 0;
+    const mat = g.getAttribute('aMat');
+    const col = g.getAttribute('color');
+    if (!EAVE_MATS.has(mat.getX(0)) || col.getW(0) !== 0) return 0;
+    const pos = g.getAttribute('position');
+    let eave = Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i), py = pos.getY(i) - 1e-4, pz = pos.getZ(i);
+      for (const r of roofs) {
+        if (px < r.minX || px > r.maxX || pz < r.minZ || pz > r.maxZ) continue;
+        const t = r.tri;
+        for (let k = 0; k < t.length; k += 9) {
+          const ax = t[k]!, az = t[k + 2]!, bx = t[k + 3]!, bz = t[k + 5]!, cx = t[k + 6]!, cz = t[k + 8]!;
+          const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+          if (Math.abs(d) < 1e-12) continue;
+          const w0 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d;
+          const w1 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d;
+          const w2 = 1 - w0 - w1;
+          if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6) continue;
+          const y = w0 * t[k + 1]! + w1 * t[k + 4]! + w2 * t[k + 7]!;
+          if (y >= py && y < eave) eave = y;
+        }
+      }
+    }
+    return Number.isFinite(eave) ? eave : 0;
+  });
 }
 
 /** Packs the per-vertex tribe-tint flag and walker swing sign (-1, 0, 1) into one exact small integer. */
@@ -172,6 +247,14 @@ export class Kit {
     const nrm = g.getAttribute('normal');
     const count = pos.count;
     const pat = new Float32Array(count * 2);
+    // Beams and posts (MAT.WOOD): run the pattern's v axis (the timber grain) along the part's longest local axis.
+    let longAxis = -1;
+    if ((o.mat ?? MAT.PLAIN) === MAT.WOOD && o.pat !== 'cyl') {
+      if (!g.boundingBox) g.computeBoundingBox();
+      const b = g.boundingBox!;
+      const ex = b.max.x - b.min.x, ey = b.max.y - b.min.y, ez = b.max.z - b.min.z;
+      longAxis = ex >= ey && ex >= ez ? 0 : ey >= ez ? 1 : 2;
+    }
     for (let i = 0; i < count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
       if (o.pat === 'cyl') {
@@ -181,14 +264,14 @@ export class Kit {
       } else {
         const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i)), az = Math.abs(nrm.getZ(i));
         if (ay >= ax && ay >= az) {
-          pat[i * 2] = x;
-          pat[i * 2 + 1] = z;
+          pat[i * 2] = longAxis === 0 ? z : x;
+          pat[i * 2 + 1] = longAxis === 0 ? x : z;
         } else if (ax >= az) {
-          pat[i * 2] = z;
-          pat[i * 2 + 1] = y;
+          pat[i * 2] = longAxis === 2 ? y : z;
+          pat[i * 2 + 1] = longAxis === 2 ? z : y;
         } else {
-          pat[i * 2] = x;
-          pat[i * 2 + 1] = y;
+          pat[i * 2] = longAxis === 0 ? y : x;
+          pat[i * 2 + 1] = longAxis === 0 ? x : y;
         }
       }
     }
@@ -218,7 +301,12 @@ export class Kit {
     const mat = new Float32Array(count * 4);
     const matId = o.mat ?? MAT.PLAIN;
     const flags = packEntityFlags(!!o.tribe, o.swing ? o.swing[0] : 0);
-    const pivot = o.swing ? o.swing[1] : 0;
+    let pivot = o.swing ? o.swing[1] : 0;
+    if (o.soot) {
+      // Soot marker: color.a = -(top of the stack); `build` scales it with the model.
+      g.computeBoundingBox();
+      pivot = -Math.max(1e-3, g.boundingBox!.max.y);
+    }
     for (let i = 0; i < count; i++) {
       col[i * 4] = tmpColor.r;
       col[i * 4 + 1] = tmpColor.g;
@@ -292,6 +380,14 @@ export class Kit {
    * `scale` uniformly scales the finished model (pattern coordinates keep design units).
    */
   build(scale = 1, ao = 0.09): THREE.BufferGeometry {
+    // Eave grime (#105): color.a of wall-like parts = height of the roof above them (0 = none). Walker limbs keep
+    // their pivot there (bakeEaveHeights skips parts with a non-zero color.a); chimneys carry -top (soot).
+    const eaves = bakeEaveHeights(this.parts);
+    this.parts.forEach((p, i) => {
+      if (!eaves[i]) return;
+      const col = p.getAttribute('color');
+      for (let v = 0; v < col.count; v++) col.setW(v, eaves[i]!);
+    });
     const merged = mergeGeometries(this.parts, false);
     if (!merged) throw new Error('mergeGeometries failed');
     for (const p of this.parts) p.dispose();
@@ -306,7 +402,12 @@ export class Kit {
         col.setXYZ(i, col.getX(i) * f, col.getY(i) * f, col.getZ(i) * f);
       }
     }
-    if (scale !== 1) merged.scale(scale, scale, scale);
+    if (scale !== 1) {
+      merged.scale(scale, scale, scale);
+      // Eave / soot heights are model-space heights too. (Walker models are built at scale 1, so pivots are untouched.)
+      const col = merged.getAttribute('color');
+      for (let i = 0; i < col.count; i++) col.setW(i, col.getW(i) * scale);
+    }
     const g = mergeVertices(merged, 1e-4);
     merged.dispose();
     g.computeBoundingSphere();
@@ -533,7 +634,7 @@ export interface AnimUniforms {
 export type EntityMaterialMode = 'instanced' | 'batched' | 'walker';
 
 const EntitySurf = struct(
-  { color: 'vec3', height: 'float', roughness: 'float', metalness: 'float', emissive: 'vec3' },
+  { color: 'vec3', height: 'float', roughness: 'float', metalness: 'float', emissive: 'vec3', tuv: 'vec2', tn: 'vec3' },
   'EntitySurf',
 );
 
@@ -555,6 +656,72 @@ const perturbProceduralBump = Fn(([h, scale]: [Node<'float'>, Node<'float'>]) =>
   const vGrad = sign(fDet).mul(dHdx.mul(R1).add(dHdy.mul(R2)));
   return normalize(abs(fDet).mul(vN).sub(vGrad).add(vN.mul(1e-5)));
 });
+
+/**
+ * Applies a tangent-space normal `tn` (z up) around the base view-space normal `n`, with the tangent frame taken
+ * from screen-space derivatives of the pattern UV (Schüler's cotangent frame): no tangent attribute, so no extra
+ * vertex buffer, and mirrored / rotated UVs are handled for free. `tn = (0, 0, 1)` returns `n` unchanged.
+ */
+const perturbTextureNormal = Fn(([uv, tn, n]: [Node<'vec2'>, Node<'vec3'>, Node<'vec3'>]) => {
+  const p = positionView;
+  const dp1 = dFdx(p);
+  const dp2 = dFdy(p);
+  const duv1 = dFdx(uv);
+  const duv2 = dFdy(uv);
+  const dp2perp = cross(dp2, n);
+  const dp1perp = cross(n, dp1);
+  const t = dp2perp.mul(duv1.x).add(dp1perp.mul(duv2.x));
+  const b = dp2perp.mul(duv1.y).add(dp1perp.mul(duv2.y));
+  const invMax = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-24));
+  return normalize(t.mul(invMax.mul(tn.x)).add(b.mul(invMax.mul(tn.y))).add(n.mul(tn.z)));
+});
+
+/**
+ * Height-based weathering of static models (#105), in the entity shader's surface pass. `col`/`rough` are vars.
+ * - Damp and dirt creeping up the bottom of walls, plinths, posts and planks (model-space height above the base,
+ *   ragged top edge), with moss in the low parts (mortar) of stone, and on up-facing stone (wall tops, merlons).
+ * - Grime and soft occlusion in the band under roof eaves (color.a > 0, baked in `Kit.build`).
+ * - Soot on the top of chimney stacks (color.a < 0).
+ * Roofs keep their colour: only thatch gets a little moss near its lower courses; tribe-tinted parts are skipped so
+ * blue and red stay clean and readable.
+ */
+function weatherSurface(
+  col: Node<'vec3'>, rough: Node<'float'>, m: Node<'int'>, p: Node<'vec2'>, seed: Node<'vec2'>, hT: Node<'float'>,
+  tribe: Node<'float'>,
+): void {
+  const y = attribute('position', 'vec3').y; // model space: 0 = ground, world units
+  const wA = attribute('color', 'vec4').w;
+  const isStone = m.equal(MAT.STONE);
+  const wall = isStone.or(m.equal(MAT.PLASTER)).or(m.equal(MAT.WATTLE)).or(m.equal(MAT.WOOD)).or(m.equal(MAT.PLANK))
+    .and(tribe.lessThan(0.5));
+  const n1 = eNoise(vec2(p.x.mul(9.0), p.y.mul(2.5)).add(seed));
+  const n2 = eNoise(p.mul(23.0).add(seed.yx));
+  // Damp band: about 0.1–0.18 tall, ragged top.
+  const top = float(0.1).add(n1.mul(0.09));
+  const damp = float(1.0).sub(smoothstep(top.mul(0.35), top, y)).mul(select(wall, float(1.0), float(0.0))).toVar();
+  const strength = select(isStone, float(1.0), select(m.equal(MAT.PLASTER), float(0.85), float(0.7)));
+  const grime = vec3(0.6, 0.56, 0.5);
+  col.mulAssign(mix(vec3(1.0), grime, damp.mul(strength)));
+  // Moss: olive green in mortar and low stones near the ground, and on up-facing stone anywhere.
+  const mossCol = vec3(0.075, 0.095, 0.03);
+  const lowStone = damp.mul(smoothstep(0.35, 0.75, n2.add(float(0.5).sub(hT).mul(0.8))));
+  const up = smoothstep(0.55, 0.95, normalWorld.y).mul(smoothstep(0.45, 0.75, n2.add(n1.mul(0.3))));
+  const moss = select(isStone.and(tribe.lessThan(0.5)), lowStone.mul(0.75).add(up.mul(0.55)), float(0.0));
+  col.assign(mix(col, mossCol.mul(float(0.8).add(n2.mul(0.5))), clamp(moss, 0.0, 0.85)));
+  rough.assign(mix(rough, float(0.98), clamp(moss, 0.0, 1.0)));
+  rough.mulAssign(float(1.0).sub(damp.mul(0.12)));
+  // Eaves: the last ~0.18 below the roof line, stronger right under it, broken up a little.
+  const eave = select(wA.greaterThan(0.0).and(wall), smoothstep(wA.sub(0.2), wA.sub(0.005), y).mul(float(1.0).sub(smoothstep(wA, wA.add(0.01), y))), float(0.0));
+  col.mulAssign(float(1.0).sub(eave.mul(eave).mul(float(0.4).add(n1.mul(0.15)))));
+  // Chimney soot: top ~0.14 of the stack darkens to sooty charcoal.
+  const sootTop = wA.negate();
+  const soot = select(wA.lessThan(0.0), smoothstep(sootTop.sub(0.16), sootTop.sub(0.01), y).mul(float(0.55).add(n2.mul(0.25))), float(0.0));
+  col.assign(mix(col, vec3(0.03, 0.028, 0.026), soot));
+  // Thatch: a little moss creeping over the lowest courses and in the course gaps.
+  const nm = eNoise(p.mul(4.0).add(seed.yx.mul(0.7))).mul(0.7).add(n2.mul(0.3));
+  const thatchMoss = select(m.equal(MAT.THATCH), smoothstep(0.6, 0.84, nm.add(float(0.5).sub(hT).mul(0.35))).mul(0.45), float(0.0));
+  col.assign(mix(col, mossCol.mul(float(1.5).add(n2)), thatchMoss));
+}
 
 /**
  * Walker material: the limb swing runs in the model's local space BEFORE three applies the instance
@@ -644,6 +811,18 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
   const walkerTint = mix(vec3(TRIBE_COLORS[0].r, TRIBE_COLORS[0].g, TRIBE_COLORS[0].b), vec3(TRIBE_COLORS[1].r, TRIBE_COLORS[1].g, TRIBE_COLORS[1].b), attribute('aWalk', 'vec4').z);
   const instTint = resolved === 'batched' ? batchColor.rgb : resolved === 'walker' ? walkerTint : instanceColor;
 
+  const bTex = acquireBuildingTextures();
+  let released = false;
+  mat.addEventListener('dispose', () => {
+    if (released) return;
+    released = true;
+    releaseBuildingTextures();
+  });
+  // Instance translation for per-building texture offsets (InstancedMesh only; BatchedMesh gets none).
+  const instOrigin = resolved === 'batched' ? null : instanceOrigin();
+  // Walkers keep their limb pivot in color.a and are not buildings: no height weathering.
+  const weather = resolved !== 'walker';
+
   const surfaceEval = Fn(() => {
     const col = baseColor.mul(mix(vec3(1.0), instTint, aTribe)).toVar();
     const m = int(aMat.add(0.5));
@@ -656,9 +835,52 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
     const eMetal = float(0.0).toVar();
     const eEmit = vec3(0.0).toVar();
 
-    If(m.equal(2).or(m.equal(12)), () => {
-      const rh = select(m.equal(2), float(0.046), float(0.03));
-      const bw = select(m.equal(2), float(0.075), float(0.035));
+    // --- Photo-derived surface detail (#105): stone, thatch, plaster, timber (beams and planks). -----------------
+    // One albedo + one detail sample from the shared building arrays (texturesBuildings.ts), taken before any branch
+    // so the samples stay in uniform control flow (WGSL) and keep their derivatives.
+    const isStone = m.equal(MAT.STONE);
+    const isThatch = m.equal(MAT.THATCH);
+    const isPlaster = m.equal(MAT.PLASTER);
+    const isWood = m.equal(MAT.WOOD);
+    const isTimber = isWood.or(m.equal(MAT.PLANK));
+    const texOn = isStone.or(isThatch).or(isPlaster).or(isTimber);
+    const layer = select(isStone, int(BUILDING_LAYERS.stone), select(isThatch, int(BUILDING_LAYERS.thatch),
+      select(isPlaster, int(BUILDING_LAYERS.plaster), int(BUILDING_LAYERS.timber))));
+    const tileV = (t: readonly [number, number]) => vec2(t[0], t[1]);
+    const tile = select(isStone, tileV(BUILDING_TILE.stone), select(isThatch, tileV(BUILDING_TILE.thatch),
+      select(isPlaster, tileV(BUILDING_TILE.plaster), select(isWood, tileV(WOOD_TILE), tileV(BUILDING_TILE.timber)))));
+    // Per-building offset and mirror (hash of the instance origin) so neighbours never repeat the same stains.
+    // v = -p.y: image rows run down walls and down roof slopes (thatch course lips hang the right way).
+    const seed = instOrigin ? fract(instOrigin.xz.mul(vec2(0.1373, 0.2719))).mul(97.0) : vec2(0.0);
+    const mirror = select(eHash(seed.add(5.3)).greaterThan(0.5), float(-1.0), float(1.0));
+    const tuv = p.mul(vec2(mirror, -1.0)).div(tile).add(vec2(eHash(seed), eHash(seed.add(1.7)))).toVar();
+    const tA = texture(bTex.albedo, tuv).depth(layer).toVar();
+    const tD = texture(bTex.detail, tuv).depth(layer).toVar();
+    const tn = vec3(0.0, 0.0, 1.0).toVar();
+    const hT = tA.a.toVar(); // baked height: 0 = mortar, gaps, cracks
+    // Low-frequency tone drift across a wall (stains, sun bleaching) on top of the tile.
+    const macro = eNoise(p.mul(3.0).add(seed));
+
+    If(texOn, () => {
+      const ratio = min(tA.rgb.div(BUILDING_ALBEDO_MEAN), vec3(3.0));
+      // Roofs keep today's colouring: thatch takes luminance-only detail (hue and mean stay the vertex colour).
+      // ROOF ALBEDO SWITCH: see ROOF_TEXTURE_ALBEDO at the top of this file.
+      const chroma = select(isPlaster, float(0.55), select(isThatch, float(ROOF_TEXTURE_ALBEDO ? 0.45 : 0.0), float(0.85)));
+      const rl = dot(ratio, vec3(0.2126, 0.7152, 0.0722));
+      col.mulAssign(mix(vec3(rl), ratio, chroma).mul(tD.a));
+      col.mulAssign(float(0.9).add(macro.mul(0.2)));
+      // Sun-bleached thatch, slightly greyer where old and weathered.
+      if (ROOF_TEXTURE_ALBEDO) If(isThatch, () => {
+        const old = smoothstep(0.45, 0.85, eNoise(p.mul(3.1).add(seed.yx.mul(1.3))));
+        col.assign(mix(col, vec3(dot(col, vec3(0.33))).mul(vec3(0.95, 0.97, 0.88)), old.mul(0.45)));
+      });
+      eRough.assign(tD.b);
+      const nStrength = select(isStone, float(1.35), select(isThatch, float(1.25), select(isPlaster, float(0.65), float(1.0))));
+      const nFade = float(1.0).sub(smoothstep(0.012, 0.08, fw));
+      tn.assign(vec3(tD.rg.mul(2.0).sub(1.0).mul(nStrength.mul(nFade)), 1.0));
+    }).ElseIf(m.equal(MAT.COBBLE), () => {
+      const rh = float(0.03);
+      const bw = float(0.035);
       const row = floor(p.y.div(rh));
       const bx = p.x.div(bw.mul(float(0.8).add(eHash(vec2(row, 7.7)).mul(0.4)))).add(row.mul(0.5)).add(eHash(vec2(row, 3.1)).mul(0.4));
       const cell = floor(bx);
@@ -688,35 +910,7 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
       eH.assign(fy.mul(0.7).add(0.3).mul(edgeX).mul(ridge).mul(0.004));
       shade.assign(float(0.7).add(rnd.mul(0.45)).mul(mix(0.55, 1.0, smoothstep(0.0, 0.25, fy))).mul(mix(0.75, 1.0, edgeX)));
       eRough.assign(select(m.equal(3), float(0.75), float(0.65)));
-    }).ElseIf(m.equal(4), () => {
-      const clump = eNoise(vec2(p.x.mul(70.0), p.y.mul(5.0)));
-      const streak = eNoise(vec2(p.x.mul(260.0), p.y.mul(14.0)));
-      const course = fract(p.y.div(0.06).add(clump.mul(0.25)));
-      const lip = smoothstep(0.0, 0.18, course);
-      const weather = eNoise(p.mul(9.0));
-      eH.assign(clump.mul(0.45).add(streak.mul(0.35)).add(course.mul(0.5)).mul(0.005));
-      shade.assign(float(0.62).add(clump.mul(0.3)).add(streak.mul(0.25)).mul(mix(0.55, 1.0, lip)));
-      col.mulAssign(mix(vec3(1.0), vec3(0.78, 0.74, 0.7), smoothstep(0.45, 0.8, weather).mul(fade)));
-      eRough.assign(0.95);
-    }).ElseIf(m.equal(10), () => {
-      const px = p.x.div(0.028);
-      const cell = floor(px);
-      const fx = fract(px);
-      const seam = float(1.0).sub(smoothstep(0.0, 0.1, min(fx, float(1.0).sub(fx))));
-      const grain = eNoise(vec2(p.x.mul(300.0), p.y.mul(20.0).add(cell.mul(7.0))));
-      eH.assign(float(1.0).sub(seam).mul(0.0025).add(grain.mul(0.0006)));
-      shade.assign(float(0.8).add(eHash(vec2(cell, 1.7)).mul(0.3)).mul(mix(1.0, 0.5, seam)).mul(float(0.9).add(grain.mul(0.2))));
-      eRough.assign(0.8);
-    }).ElseIf(m.equal(1), () => {
-      const grain = eNoise(vec2(p.x.mul(25.0), p.y.mul(240.0))).mul(0.5).add(eNoise(vec2(p.x.mul(240.0), p.y.mul(25.0))).mul(0.5));
-      eH.assign(grain.mul(0.0008));
-      shade.assign(float(0.85).add(grain.mul(0.3)));
-      eRough.assign(0.75);
-    }).ElseIf(m.equal(0), () => {
-      const b = eNoise(p.mul(18.0)).mul(0.6).add(eNoise(p.mul(60.0)).mul(0.4));
-      eH.assign(eNoise(p.mul(220.0)).mul(0.0006).add(b.mul(0.0008)));
-      shade.assign(float(0.9).add(b.mul(0.16)));
-      eRough.assign(0.92);
+
     }).ElseIf(m.equal(5), () => {
       const q = fract(p.div(vec2(0.035, 0.042)).add(0.5));
       const bar = float(1.0).sub(smoothstep(0.06, 0.12, min(min(q.x, float(1.0).sub(q.x)), min(q.y, float(1.0).sub(q.y)))));
@@ -755,7 +949,8 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
     });
 
     col.mulAssign(mix(0.92, shade, fade));
-    return EntitySurf(col, eH.mul(fade), eRough, eMetal, eEmit);
+    if (weather) weatherSurface(col, eRough, m, p, seed, hT, aTribe);
+    return EntitySurf(col, eH.mul(fade), eRough, eMetal, eEmit, tuv, tn);
   }).once();
 
   const surf = surfaceEval();
@@ -774,7 +969,10 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
   mat.emissiveNode = surf.get('emissive') as Node<'vec3'>;
   // Walkers too: their swung normal now flows in through normalLocal (WalkerNodeMaterial), so the
   // normalNode slot is free for the pattern bump (which fades out with distance via `fade`).
-  mat.normalNode = perturbProceduralBump(surf.get('height') as Node<'float'>, float(4.0));
+  mat.normalNode = perturbTextureNormal(
+    surf.get('tuv') as Node<'vec2'>, surf.get('tn') as Node<'vec3'>,
+    perturbProceduralBump(surf.get('height') as Node<'float'>, float(4.0)),
+  );
   return mat;
 }
 
