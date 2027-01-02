@@ -86,9 +86,9 @@ export const C = {
   hay: '#d8b860',
   green: '#4f6b48',
   white: '#ffffff',
-  roofShingle: '#8b745a',
-  roofSlate: '#68737f',
-  roofSlateWarm: '#7a6c5e',
+  roofShingle: '#7c5638',
+  roofSlate: '#46505c',
+  roofSlateWarm: '#544a42',
   wattle: '#8a6a44',
   wool: '#efe8d8',
   soil: '#6b4a30',
@@ -441,10 +441,22 @@ export function gableRoof(
     const ny = Math.cos(pitch) * th / 2, nz = Math.sin(pitch) * th / 2;
     const lz = side * (dz + nz);
     const geo = new RoundedBoxGeometry(len + ov * 2, th, slopeLen, 1, th * 0.45);
-    // Local +z of the slab points down-slope (shader rows depend on it).
-    geo.rotateX(pitch);
-    if (side < 0) geo.rotateY(Math.PI);
-    k.add(geo, o.color, [wx(0, lz), y + rise + dy + ny, wz(0, lz)], [0, ry, 0], { mat: o.mat });
+    // Keep the slab flat when Kit.add computes pattern coords so every roof pitch (main hall and
+    // cross-gable) gets exact 1:1 un-foreshortened UVs down-slope (+z -> down-slope on both sides).
+    const added = k.add(geo, o.color, [wx(0, lz), y + rise + dy + ny, wz(0, lz)], [pitch, ry + (side < 0 ? Math.PI : 0), 0], { mat: o.mat });
+    // Subtle ridge-to-eave AO shading: darkens slightly right under the ridge cap and along the drip edge (#143).
+    const col = added.getAttribute('color');
+    const aMat = added.getAttribute('aMat');
+    const halfSlope = Math.max(1e-3, slopeLen * 0.5);
+    for (let i = 0; i < col.count; i++) {
+      const downZ = aMat.getW(i); // -halfSlope at ridge .. +halfSlope at eave
+      aMat.setW(i, -downZ); // match wall convention (+v = up-slope so shader -v runs down-slope)
+      const s01 = Math.min(1, Math.max(0, (downZ + halfSlope) / (2 * halfSlope))); // 0 = ridge, 1 = eave
+      const ridgeDip = 1 - 0.1 * Math.pow(1 - s01, 3);
+      const eaveDip = 1 - 0.14 * Math.pow(s01, 3);
+      const f = ridgeDip * eaveDip;
+      col.setXYZ(i, col.getX(i) * f, col.getY(i) * f, col.getZ(i) * f);
+    }
   }
   // Gable walls under the roof.
   k.prism(span, rise, len, x, y, z, ry + Math.PI / 2, o.fill ?? C.plaster, { mat: o.fillMat ?? MAT.PLASTER });
@@ -866,18 +878,18 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
       const ratio = min(tA.rgb.div(BUILDING_ALBEDO_MEAN), vec3(3.0));
       // Roofs keep today's colouring: thatch takes luminance-only detail (hue and mean stay the vertex colour).
       // ROOF ALBEDO SWITCH: see ROOF_TEXTURE_ALBEDO at the top of this file.
-      const chroma = select(isPlaster, float(0.55), select(isThatch, float(ROOF_TEXTURE_ALBEDO ? 0.5 : 0.0),
-        select(isShingle.or(isSlate), float(0.6), float(0.85))));
+      const chroma = select(isPlaster, float(0.55), select(isThatch, float(ROOF_TEXTURE_ALBEDO ? 0.45 : 0.0),
+        select(isShingle.or(isSlate), float(0.45), float(0.85))));
       const rl = dot(ratio, vec3(0.2126, 0.7152, 0.0722));
       col.mulAssign(mix(vec3(rl), ratio, chroma).mul(tD.a));
       col.mulAssign(float(0.9).add(macro.mul(0.2)));
-      // Sun-bleached thatch, slightly greyer where old and weathered.
+      // Sun-bleached thatch, subtly weathered grey-olive in patches without washing out.
       if (ROOF_TEXTURE_ALBEDO) If(isThatch, () => {
-        const old = smoothstep(0.45, 0.85, eNoise(p.mul(3.1).add(seed.yx.mul(1.3))));
-        col.assign(mix(col, vec3(dot(col, vec3(0.33))).mul(vec3(0.95, 0.97, 0.88)), old.mul(0.45)));
+        const old = smoothstep(0.48, 0.86, eNoise(p.mul(3.1).add(seed.yx.mul(1.3))));
+        col.assign(mix(col, vec3(dot(col, vec3(0.33))).mul(vec3(0.92, 0.94, 0.82)), old.mul(0.28)));
       });
       eRough.assign(tD.b);
-      const nStrength = select(isStone, float(1.35), select(isThatch, float(1.25), select(isPlaster, float(0.65),
+      const nStrength = select(isStone, float(1.35), select(isThatch, float(1.05), select(isPlaster, float(0.65),
         select(isShingle, float(1.15), select(isSlate, float(1.1), float(1.0))))));
       const nFade = float(1.0).sub(smoothstep(0.012, 0.08, fw));
       tn.assign(vec3(tD.rg.mul(2.0).sub(1.0).mul(nStrength.mul(nFade)), 1.0));
@@ -982,5 +994,5 @@ export function makeEntityMaterial(mode: EntityMaterialMode | boolean): MeshStan
 
 export const TRIBE_COLORS: Record<0 | 1, THREE.Color> = {
   0: new THREE.Color('#2f6fe8'),
-  1: new THREE.Color('#d8332c'),
+  1: new THREE.Color('#eb3b32'),
 };

@@ -20,8 +20,8 @@ by one shared TSL entity material.
   EMBER 9, PLANK 10, TILE 11, COBBLE 12, WATTLE 13, WOOL 14, SOIL 15`. Each selects a procedural pattern (stone courses, shingles,
   thatch, planks...) with bump and roughness in the shader.
 - [`C`](../../src/render/propsKit.ts#L60): the sRGB colour palette.
-- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L983): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
-- [`makeEntityMaterial`](../../src/render/propsKit.ts#L793)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
+- [`TRIBE_COLORS`](../../src/render/propsKit.ts#L995): blue `#2f6fe8` (tribe 0), red `#d8332c` (tribe 1).
+- [`makeEntityMaterial`](../../src/render/propsKit.ts#L805)`(mode)`: `'instanced'` (houses, instanced props; tint from `instanceColor`),
   `'batched'` (tint from `batchColor`; no longer used since #32 replaced the `BatchedMesh` props), `'walker'` (walk cycle; tint from `aWalk.z`). A `MeshStandardNodeMaterial`
   (a `WalkerNodeMaterial` subclass for walkers), so lighting, shadows, fog and IBL apply. All three modes use the procedural pattern bump.
 - Walker limb swing: `WalkerNodeMaterial` overrides `setupPosition` and rotates `positionLocal`, `normalLocal` and (when TRAA's
@@ -29,7 +29,7 @@ by one shared TSL entity material.
   `sin(aWalk.x) × WALK_SWING × aWalk.y × swingSign`, **before** three applies the instance transform.
   [`WALK_SWING`](../../src/render/propsKit.ts#L188) = 0.75 rad. Rigid parts have sign 0, so the rotation is an exact identity there.
   [`walkerSwingLocal`](../../src/render/propsKit.ts#L191) is the CPU mirror used by tests.
-- [`instanceOrigin()`](../../src/render/propsKit.ts#L784): a TSL node for the drawn instance's translation, read from column 3 of the
+- [`instanceOrigin()`](../../src/render/propsKit.ts#L796): a TSL node for the drawn instance's translation, read from column 3 of the
   object's `instanceMatrix` (same GPU buffer, one extra attribute location, no extra vertex buffer). `InstancedMesh` only.
   Vegetation uses it for per-plant sway phase.
 - Surface detail and weathering (#105): see [Building surfaces](#building-surfaces-photo-detail-and-weathering-105) below.
@@ -71,22 +71,22 @@ blue banners; the rival's is stone with terracotta roofs and red banners.
 | Symbol | Value | Meaning |
 |---|---|---|
 | [`TIER_SCALE`](../../src/render/models.ts#L28) | `[1.35, 1.5, 1.65, 1.55, 1.8]` | Design units to world tiles, per tier 1..5. |
-| [`makeHouseGeometries`](../../src/render/models.ts#L445) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
-| [`makeHouseLodGeometries`](../../src/render/models.ts#L454) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
-| [`makeWalkerGeometry`](../../src/render/models.ts#L519) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
-| [`houseYaw`](../../src/render/models.ts#L747) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
-| [`houseBaseY`](../../src/render/models.ts#L752) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
-| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L762) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
-| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L758) | 18 | Low-poly villager beyond this. |
-| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L760) | 160 | Walkers not drawn beyond this. |
+| [`makeHouseGeometries`](../../src/render/models.ts#L454) | `(tribe) => BufferGeometry[5]` | Full-detail tiers. |
+| [`makeHouseLodGeometries`](../../src/render/models.ts#L463) | `(tribe) => BufferGeometry[5]` | Simplified far silhouettes. |
+| [`makeWalkerGeometry`](../../src/render/models.ts#L528) | `(variant, lo)` | Villager variants 0 (tunic) and 1 (dress), and variant 2, the [castle soldier](../sim/veterans-and-soldiers.md#castle-soldiers) (kettle helmet, breastplate, tribe-tinted buckler, spear; its arms are not tribe-tinted). Each has a low-poly version. |
+| [`houseYaw`](../../src/render/models.ts#L756) | `((id × 7) % 4) × 90°` | House rotation; props use the same frame. |
+| [`houseBaseY`](../../src/render/models.ts#L761) | lowest rendered corner | So nothing floats on a tile that just stopped being flat. |
+| [`HOUSE_LOD_DISTANCE`](../../src/render/models.ts#L771) | 40 | Houses switch to the far silhouette beyond this (and in reflections). |
+| [`WALKER_LOD_DISTANCE`](../../src/render/models.ts#L767) | 18 | Low-poly villager beyond this. |
+| [`WALKER_MAX_DISTANCE`](../../src/render/models.ts#L769) | 160 | Walkers not drawn beyond this. |
 
-[`createEntityLayer`](../../src/render/models.ts#L773)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L717):
+[`createEntityLayer`](../../src/render/models.ts#L782)`(scene, maxHouses, maxWalkers)` returns an [`EntityLayer`](../../src/render/models.ts#L726):
 ten house layers (5 tiers × 2 tribes, 32-tile chunks), three walker layers, one per variant (16-tile chunks, no shadows, dynamic,
 `color: false`, per-instance `aWalk` vec4 = `[phase, amount, tribe, 0]`), plus the props layer. Houses refill only when houses or
 terrain change; walkers every frame. Sim walkers use variant 2 when `w.soldier` is set, else `id & 1`; chore villagers use
 `variant & 1`. Walker scale is `1 + min(0.24, strength × 0.025)`.
 
-Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L659), since #42): the sim moves walkers one tile per step, and
+Walker motion ([`stepWalkerVisual`](../../src/render/models.ts#L668), since #42): the sim moves walkers one tile per step, and
 the layer glides each one from its previous drawn position to the new tile at constant speed. It learns each walker's step
 interval (`stepDur`, start 1.35 s, blended 65/35 with each observed interval between 0.04 and 3 s, clamped to 0.06..2 s) and
 spends `0.96 × stepDur` on the segment, so walkers move continuously at any game speed and on roads. Jumps over 3.5 tiles snap.

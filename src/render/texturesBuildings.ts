@@ -33,8 +33,8 @@ export const BUILDING_TILE: Record<BuildingLayer, readonly [number, number]> = {
   thatch: [0.56, 0.56],
   plaster: [0.7, 0.7],
   timber: [0.36, 0.36],
-  shingle: [0.46, 0.46],
-  slate: [0.5, 0.5],
+  shingle: [0.36, 0.36],
+  slate: [0.34, 0.34],
 };
 /** Timber tile for beams and posts: wider planks so a plank seam rarely splits a beam, grain stretched 2×. */
 export const WOOD_TILE: readonly [number, number] = [0.6, 1.2];
@@ -45,8 +45,8 @@ export const BUILDING_PARAMS: Record<BuildingLayer, Pick<DeriveParams, 'roughLo'
   thatch: { roughLo: 0.98, roughHi: 0.8, cavLo: 0.7, cavHi: 1.0 },
   plaster: { roughLo: 0.95, roughHi: 0.84, cavLo: 0.86, cavHi: 1.0 },
   timber: { roughLo: 0.92, roughHi: 0.7, cavLo: 0.74, cavHi: 1.0 },
-  shingle: { roughLo: 0.94, roughHi: 0.72, cavLo: 0.68, cavHi: 1.0 },
-  slate: { roughLo: 0.86, roughHi: 0.62, cavLo: 0.66, cavHi: 1.0 },
+  shingle: { roughLo: 0.94, roughHi: 0.72, cavLo: 0.76, cavHi: 1.0 },
+  slate: { roughLo: 0.86, roughHi: 0.6, cavLo: 0.76, cavHi: 1.0 },
 };
 
 export function buildingAlbedoUrl(layer: BuildingLayer, base = '/'): string {

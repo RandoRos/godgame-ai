@@ -38,7 +38,7 @@ the kind's canopy radius × `PLANT_SKIRTS[kind][0]` × the instance scale. Recor
 `SkirtCells`; a chunk re-scatter refills its cell and rebuilds only the skirt chunks covering it. `stats()` adds `skirts`.
 
 Wind sway runs in `positionNode`, which in three r188 runs after the instance matrix is applied. The per-plant phase therefore
-reads the instance's own origin through [`instanceOrigin()`](../../src/render/propsKit.ts#L784) (column 3 of `instanceMatrix`, no extra
+reads the instance's own origin through [`instanceOrigin()`](../../src/render/propsKit.ts#L796) (column 3 of `instanceMatrix`, no extra
 vertex buffer); before this every plant in a chunk swayed in lockstep.
 
 ## Foliage materials (#104)

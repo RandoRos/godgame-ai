@@ -101,13 +101,18 @@ function tent(_tribe: Tribe): THREE.BufferGeometry {
     // Ridge runs along Z (rotated PI/2 around Y), so left/right roof slopes offset along X.
     k.add(geo, C.canvas, [-0.04 + side * half / 2, h / 2 - 0.004, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH });
   }
-  // Tribe-coloured stripe along the hem of both canvas sides.
+  // Tribe-coloured stripe along the hem and ridge of both canvas sides (#143: clear tribe cue at default zoom).
   for (const side of [1, -1]) {
-    const geo = new THREE.BoxGeometry(len + 0.004, 0.01, 0.03);
+    const geo = new THREE.BoxGeometry(len + 0.004, 0.011, 0.055);
     geo.rotateX(pitch);
     if (side < 0) geo.rotateY(Math.PI);
-    const t = 0.88;
+    const t = 0.84;
     k.add(geo, C.white, [-0.04 + side * (half * t + 0.004), h * (1 - t) + 0.003, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH, tribe: true });
+    const topBand = new THREE.BoxGeometry(len + 0.004, 0.011, 0.04);
+    topBand.rotateX(pitch);
+    if (side < 0) topBand.rotateY(Math.PI);
+    const tt = 0.14;
+    k.add(topBand, C.white, [-0.04 + side * (half * tt + 0.003), h * (1 - tt) + 0.003, -0.06], [0, Math.PI / 2, 0], { mat: MAT.CLOTH, tribe: true });
   }
   // Back wall and a dark open entrance at the front.
   k.prism(w - 0.01, h - 0.01, 0.006, -0.04, 0, -0.06 - len / 2 + 0.006, 0, C.canvasDark, { mat: MAT.CLOTH });
@@ -150,7 +155,7 @@ function tent(_tribe: Tribe): THREE.BufferGeometry {
   k.log(0.02, 0.13, fx + 0.02, 0.02, fz + 0.1, 0.3, '#7a5434');
   k.log(0.02, 0.12, fx + 0.1, 0.02, fz - 0.03, Math.PI / 2 + 0.2, '#6e4a2e');
   // Pennant and supplies.
-  flag(k, 0.2, 0, -0.18, 0.42, 0.11, 0.07);
+  flag(k, 0.2, 0, -0.18, 0.48, 0.14, 0.085);
   crate(k, -0.25, 0, 0.16, 0.06, 0.4);
   k.add(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 8).rotateZ(Math.PI / 2), '#8a6a48', [-0.26, 0.022, 0.25], [0, 0.3, 0], { mat: MAT.CLOTH });
   return k.build(TIER_SCALE[0]);
@@ -173,7 +178,7 @@ function hut(tribe: Tribe): THREE.BufferGeometry {
   doorAt(k, -0.06, D / 2 + 0.002, 0, 0.085, 0.15, foot);
   windowAt(k, 0.09, foot + 0.1, D / 2 + 0.003, 0, 0.045, 0.04);
   windowAt(k, W / 2 + 0.003, foot + 0.1, 0.03, Math.PI / 2, 0.04, 0.04);
-  flag(k, -W / 2 - 0.08, 0, 0.12, 0.38, 0.08, 0.05);
+  flag(k, -W / 2 - 0.08, 0, 0.12, 0.52, 0.135, 0.085);
   woodpile(k, W / 2 + 0.07, 0, -0.03, Math.PI / 2, 4, 3);
   choppingBlock(k, 0.16, 0.24);
   barrel(k, -0.2, 0, -0.2, 0.03, 0.07);
@@ -206,7 +211,7 @@ function cottage(tribe: Tribe): THREE.BufferGeometry {
     k.box(W, wallH, D, 0, plinth, cz, C.stoneWarm, { mat: MAT.STONE }, 0, 0.006);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) quoins(k, sx * (W / 2 - 0.012), cz + sz * (D / 2 - 0.012), plinth, wallH, 0, '#cbbfa6');
     k.box(W + 0.02, 0.02, D + 0.02, 0, plinth + wallH - 0.01, cz, C.timber, { mat: MAT.WOOD }, 0, 0.004);
-    gableRoof(k, 0, plinth + wallH, cz, D, W, 0.24, { color: C.roofShingle, mat: MAT.SHINGLE, overhang: 0.055, thick: 0.03, trimColor: '#574430', fill: C.stoneWarm, fillMat: MAT.STONE });
+    gableRoof(k, 0, plinth + wallH, cz, D, W, 0.24, { color: C.roofShingle, mat: MAT.SHINGLE, overhang: 0.055, thick: 0.03, trimColor: '#4a321e', fill: C.stoneWarm, fillMat: MAT.STONE });
   }
   const fz = cz + D / 2;
   // Chimney through the roof at the right gable.
@@ -228,7 +233,9 @@ function cottage(tribe: Tribe): THREE.BufferGeometry {
   barrel(k, W / 2 + 0.05, 0, fz - 0.04, 0.03, 0.07);
   woodpile(k, 0.0, 0, cz - D / 2 - 0.05, 0, 6, 3);
   kitchenGarden(k, -0.02, 0.27, 0.3, 0.1);
-  flag(k, -W / 2 - 0.05, 0, fz + 0.06, 0.55, 0.1, 0.065);
+  // Clear tribe identity on cottage: tall yard flagpole plus a front wall heraldic banner (#143).
+  flag(k, -W / 2 - 0.05, 0, fz + 0.06, 0.68, 0.155, 0.095);
+  banner(k, 0.02, plinth + wallH - 0.015, fz + 0.012, 0, 0.058, 0.135);
   return k.build(TIER_SCALE[2]);
 }
 
@@ -242,7 +249,7 @@ function barn(k: Kit, x: number, z: number, w: number, d: number, h: number, tri
   k.box(0.012, h * 0.45, d, x + w / 2 - 0.006, 0.02, z, '#86643f', { mat: MAT.PLANK });
   k.box(w + 0.02, 0.018, 0.018, x, 0.02 + h - 0.009, z + d / 2, C.timber, { mat: MAT.WOOD });
   if (tribe === 0) thatchRoof(k, x, 0.02 + h, z, w, d, 0.15, Math.PI / 2, '#7a5a3a', MAT.PLANK);
-  else gableRoof(k, x, 0.02 + h, z, w, d, 0.15, { color: C.roofShingle, mat: MAT.SHINGLE, overhang: 0.04, thick: 0.025, ry: Math.PI / 2, trimColor: '#574430', fill: '#7a5a3a', fillMat: MAT.PLANK });
+  else gableRoof(k, x, 0.02 + h, z, w, d, 0.15, { color: C.roofShingle, mat: MAT.SHINGLE, overhang: 0.04, thick: 0.025, ry: Math.PI / 2, trimColor: '#4a321e', fill: '#7a5a3a', fillMat: MAT.PLANK });
   k.box(w * 0.7, 0.09, d * 0.6, x - 0.02, 0.02, z - 0.03, C.hay, { mat: MAT.THATCH }, 0.1, 0.035);
   k.box(0.07, 0.05, 0.05, x + 0.03, 0.02, z + d / 2 - 0.05, '#cfa850', { mat: MAT.THATCH }, 0.4, 0.015);
 }
@@ -257,7 +264,7 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
   const W = 0.62, D = 0.4, cz = -0.08;
   const g = 0.24, up = 0.22, jet = 0.025;
   const roofC = tribe ? C.roofSlateWarm : C.roofSlate;
-  const trimC = tribe ? '#4d4137' : '#3d4652';
+  const trimC = tribe ? '#38302a' : '#2e353e';
   k.box(W + 0.04, 0.04, D + 0.04, ox, 0, cz, C.stoneDark, { mat: MAT.STONE }, 0, 0.01);
   k.box(W, g, D, ox, 0.04, cz, C.stoneWarm, { mat: MAT.STONE }, 0, 0.008);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) quoins(k, ox + sx * (W / 2 - 0.012), cz + sz * (D / 2 - 0.012), 0.04, g, 0, '#cbbfa6');
@@ -301,8 +308,10 @@ function manor(tribe: Tribe): THREE.BufferGeometry {
     windowAt(k, ox + x, 0.15, cz - D / 2 - 0.002, Math.PI, 0.06, 0.08, true);
   }
   windowAt(k, ox + W / 2 + 0.002, 0.15, cz - 0.08, Math.PI / 2, 0.06, 0.08, true);
-  // Tribe banners hanging from the jetty beam.
-  banner(k, ox - 0.22, 0.04 + g + 0.01, fz + 0.014, 0, 0.06, 0.15);
+  // Tribe banners hanging from the jetty beam and front cross-wing gable, plus a roof-ridge flagpole (#143).
+  banner(k, ox - 0.22, 0.04 + g + 0.01, fz + 0.014, 0, 0.072, 0.175);
+  banner(k, wx, y1 + up - 0.01, wz + wD / 2 + 0.016, 0, 0.076, 0.185);
+  flag(k, ox + 0.14, y1 + up + 0.28, cz, 0.26, 0.17, 0.105);
   banner(k, ox - 0.02, 0.04 + g + 0.01, fz + 0.014, 0, 0.06, 0.15);
   // Side barn/stable on the left.
   barn(k, -0.43, -0.05, 0.24, 0.36, 0.2, tribe);
