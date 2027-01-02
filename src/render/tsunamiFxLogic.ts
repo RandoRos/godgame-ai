@@ -204,8 +204,8 @@ export function valueNoise(x: number, z: number, seed: number): number {
   return (h(0, 0) * (1 - sx) + h(1, 0) * sx) * (1 - sz) + (h(0, 1) * (1 - sx) + h(1, 1) * sx) * sz;
 }
 
-/** Lattice frequency of {@link fallNoise}: one lattice cell is ~2.2 tiles, so an 8-tile terrace lip gets 2-4 falls. */
-export const FALL_FREQ = 0.45;
+/** Falls per tile along a cascade lip in {@link fallNoise}: one fall and one gap every ~2.8 tiles (about 3 per 8-tile step). */
+export const FALL_FREQ = 0.36;
 
 /** Lattice hash for {@link fallNoise}: small-integer arithmetic only, so float32 on the GPU gives the same value. */
 export function fallHash(i: number, j: number): number {
@@ -214,21 +214,32 @@ export function fallHash(i: number, j: number): number {
 }
 
 /**
- * Smooth 2D value noise in [0, 1] that picks the separate falls along a cascade lip (world x, z in tiles). The sheet
- * shader evaluates the same formula (tsunamiFx `fallNoiseNode`), so the white falls and their mist line up.
+ * The lip axis {@link fallNoise} runs along for a wave heading (dx, dz): across the flow, with a fixed sign (the sheet
+ * flips its flow vector while it drains), so the falls stay put for the whole wave. Writes into `out` and returns it.
  */
-export function fallNoise(x: number, z: number): number {
-  const fx = x * FALL_FREQ, fz = z * FALL_FREQ;
-  const x0 = Math.floor(fx), z0 = Math.floor(fz);
-  const ax = fx - x0, az = fz - z0;
-  const sx = ax * ax * (3 - 2 * ax), sz = az * az * (3 - 2 * az);
-  const a = fallHash(x0, z0), b = fallHash(x0 + 1, z0), c = fallHash(x0, z0 + 1), d = fallHash(x0 + 1, z0 + 1);
-  return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz;
+export function fallAxis(dx: number, dz: number, out: { x: number; z: number }): { x: number; z: number } {
+  let ax = -dz, az = dx;
+  if (ax * 0.3827 + az * 0.9239 < 0) { ax = -ax; az = -az; }
+  out.x = ax; out.z = az;
+  return out;
+}
+
+/**
+ * Noise in [0, 1] that picks the separate falls along a cascade lip (world x, z in tiles; (ax, az) = {@link fallAxis}).
+ * A value-noise 2D field let whole 8-tile lips fall white; this is a wave along the lip with a warped phase, so every
+ * step gets 2-3 falls with clear gaps of varying width. The sheet shader evaluates the same formula (tsunamiFx
+ * `fallNoiseNode`), so the white falls and their mist line up.
+ */
+export function fallNoise(x: number, z: number, ax = 1, az = 0): number {
+  const s = x * ax + z * az;
+  const f = s * 0.35, i0 = Math.floor(f), a = f - i0, sm = a * a * (3 - 2 * a);
+  const w = fallHash(i0, 3) * (1 - sm) + fallHash(i0 + 1, 3) * sm;
+  return 0.5 + 0.5 * Math.sin(6.2832 * FALL_FREQ * s + 4.0 * w);
 }
 
 /** How strongly a cascade falls at a point along the lip: 0 in the gaps between falls, 1 in a fall. */
 export function fallStrength(n: number): number {
-  return smooth(0.32, 0.6, n);
+  return smooth(0.4, 0.62, n);
 }
 
 export function createWaveField(): WaveField {

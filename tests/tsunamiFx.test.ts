@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {
   ARRIVAL_LEAD, COLLAPSE_TICKS, CREST_HALF_W, CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NV,
   CREST_BOW, LINGER_TICKS, MAX_FALLS, OUTLINE_SHRINK, OUTLINE_SPILL, SAMPLE_N, buildWaveField, createWaveField,
-  crestHeightAt, crestLag, crestTaper, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, WRECK_STRAND, wreckPieces, COLLAPSE_HOLD, type WaveClock, type WaveField,
+  crestHeightAt, crestLag, crestTaper, fallAxis, fallHash, fallNoise, fallStrength, fxPhase, outlineEdge, sampleWater, valueNoise, waveClock, type TsunamiFxSource, WRECK_STRAND, wreckPieces, COLLAPSE_HOLD, type WaveClock, type WaveField,
 } from '../src/render/tsunamiFxLogic';
 import { createTsunamiLayer } from '../src/render/tsunamiFx';
 import { groundY } from '../src/render/terrainMesh';
@@ -364,7 +364,7 @@ describe('tsunami render layer', () => {
 });
 
 describe('cascade fall noise', () => {
-  it('stays in [0, 1], is deterministic and matches the lattice hash at lattice points', () => {
+  it('stays in [0, 1] and is deterministic', () => {
     for (let i = 0; i < 400; i++) {
       const x = (i * 0.37) % 96, z = (i * 1.13) % 96;
       const n = fallNoise(x, z);
@@ -374,8 +374,17 @@ describe('cascade fall noise', () => {
       expect(fallStrength(n)).toBeGreaterThanOrEqual(0);
       expect(fallStrength(n)).toBeLessThanOrEqual(1);
     }
-    expect(fallNoise(0, 0)).toBeCloseTo(fallHash(0, 0), 10);
     expect(fallHash(-3, 5)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('runs along the lip with a fixed sign, so the falls stay put when the flow reverses', () => {
+    const a = fallAxis(0.6, 0.8, { x: 0, z: 0 });
+    const b = fallAxis(-0.6, -0.8, { x: 0, z: 0 });
+    expect(a.x).toBeCloseTo(b.x, 12);
+    expect(a.z).toBeCloseTo(b.z, 12);
+    expect(a.x * 0.6 + a.z * 0.8).toBeCloseTo(0, 12); // across the flow
+    // Constant along the flow: moving down the face does not change which fall you are in.
+    expect(fallNoise(3 + 0.6 * 5, 7 + 0.8 * 5, a.x, a.z)).toBeCloseTo(fallNoise(3, 7, a.x, a.z), 10);
   });
 
   it('breaks a straight terrace lip into a few separate falls with gaps between', () => {
@@ -391,7 +400,7 @@ describe('cascade fall noise', () => {
           inFall = on;
         }
         total++;
-        if (runs >= 1 && runs <= 4 && gaps > 0) ok++;
+        if (runs >= 2 && runs <= 4 && gaps > 0) ok++;
       }
     }
     expect(ok / total).toBeGreaterThan(0.6);

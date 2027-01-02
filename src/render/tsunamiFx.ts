@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, clamp, dot, float, floor, fract, fwidth, length, max, min, mix, mod, normalWorldGeometry, normalize, positionWorld,
-  pow, reference, reflect, smoothstep, sqrt, step, texture, uniform, uv, vec2, vec3, vec4,
+  pow, reference, reflect, sin, smoothstep, sqrt, step, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { overlayMRT } from './sceneNormals';
 import { makeFoamTexture, makeWaterNormalTexture } from './oceanTextures';
@@ -26,7 +26,7 @@ import type { RenderSettings } from './settings';
 import type { Terrain } from '../sim/types';
 import {
   CREST_HEIGHT, FRONT_JITTER, GRID_BACK, GRID_DU, GRID_DV, GRID_HALF_W, GRID_NU_MAX, GRID_NV, LINGER_TICKS, SEA_Y,
-  buildWaveField, createWaveField, fallNoise, fallStrength,
+  buildWaveField, createWaveField, fallAxis, fallNoise, fallStrength,
   FALL_FREQ, SAMPLE_N, crestHeightAt, crestLag, crestTaper, crestU, firstTileAt, fxPhase, gridX, gridZ, hash2, sampleWater, waterBase,
   waveClock,
   type TsunamiFxSource, type WaveClock, type WaveField,
@@ -133,15 +133,16 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   // xy flow dir (signed: inland or draining; length 2 at sea, 1 on land), z crest translucency,
   // w face height (>= 0: 0 at the foot of the swell's front face, 1 at the crest) or -low ground (puddles)
   const aFlow = attribute('aFlow', 'vec4');
-  // GPU twin of tsunamiFxLogic fallNoise (same small-integer lattice hash, so falls and their mist sprites line up).
-  const fallHashNode = (i: Node<'float'>, j: Node<'float'>) =>
-    mod(mod(i.mul(37.0).add(j.mul(101.0)).add(i.mul(j).mul(7.0)), 61.0).add(61.0), 61.0).div(61.0);
-  const fallNoiseNode = (p: Node<'vec2'>) => {
-    const f = p.mul(FALL_FREQ), i0 = floor(f), a = f.sub(i0);
-    const sm = a.mul(a).mul(vec2(3.0).sub(a.mul(2.0)));
-    const h00 = fallHashNode(i0.x, i0.y), h10 = fallHashNode(i0.x.add(1.0), i0.y);
-    const h01 = fallHashNode(i0.x, i0.y.add(1.0)), h11 = fallHashNode(i0.x.add(1.0), i0.y.add(1.0));
-    return mix(mix(h00, h10, sm.x), mix(h01, h11, sm.x), sm.y);
+  // GPU twin of tsunamiFxLogic fallNoise / fallAxis (same small-integer hash, so falls and their mist sprites line up).
+  const fallHashNode = (i: Node<'float'>, j: number) =>
+    mod(mod(i.mul(37.0).add(j * 101.0).add(i.mul(j * 7.0)), 61.0).add(61.0), 61.0).div(61.0);
+  const fallNoiseNode = (p: Node<'vec2'>, dir: Node<'vec2'>) => {
+    const ax0 = vec2(dir.y.negate(), dir.x);
+    const ax = ax0.mul(step(0.0, ax0.x.mul(0.3827).add(ax0.y.mul(0.9239))).mul(2.0).sub(1.0));
+    const s = dot(p, ax);
+    const f = s.mul(0.35), i0 = floor(f), a = f.sub(i0), sm = a.mul(a).mul(float(3.0).sub(a.mul(2.0)));
+    const w = mix(fallHashNode(i0, 3), fallHashNode(i0.add(1.0), 3), sm);
+    return sin(s.mul(6.2832 * FALL_FREQ).add(w.mul(4.0))).mul(0.5).add(0.5);
   };
   const sheetShade = Fn(() => {
     const P = positionWorld;
@@ -160,12 +161,21 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Cascade: land water on a steep slope (a terrace step or a sea cliff the flood pours over), not the rising face.
     // Only where the water runs down it: surging up a slope inland is a churned run-up, not a curtain of falls.
     const downhill = smoothstep(0.0, 0.35, dot(Ng.xz, dir).div(max(length(Ng.xz), 1e-3)));
-    const steep = land.mul(smoothstep(0.8, 0.4, Ng.y)).mul(float(1.0).sub(smoothstep(0.05, 0.3, crest)));
+    // Not gated by the running front (crest): the front itself is what pours over a step while it passes, and the
+    // old crest gate zeroed the whole cascade mask exactly when it shows, leaving the front foam as one white sheet.
+    const steep = land.mul(smoothstep(0.8, 0.4, Ng.y));
     const fall0 = steep.mul(downhill);
     // Separate falls along the lip (2-4 per terrace step) with clear, darker water pouring between them: every white
     // term on a steep face (falls, land foam, streaks, rim) is gated by the same fall noise, with no floor.
-    const fallK = smoothstep(0.32, 0.6, fallNoiseNode(P.xz));
+    // The fall's sides wander down the face (a noise along the lip and the height), so no fall is a ruled column.
+    const fallWob = foamNode.sample(vec2(dot(P.xz, across).mul(0.55).add(0.13), P.y.mul(0.45).add(0.29))).g.sub(0.5);
+    const fallK = smoothstep(0.38, 0.64, fallNoiseNode(P.xz, dir).add(fallWob.mul(0.45)));
     const fall = fall0.mul(fallK);
+    // Ragged foot: height within the terrace step (one level = one unit), eroded by a noise along the lip, so the white
+    // ends in broken tongues above the plunge pool instead of a ruled line along the ground.
+    const yStep = fract(P.y.sub(0.04));
+    const footN = foamNode.sample(vec2(dot(P.xz, across).mul(0.8).add(0.5), 0.23)).g;
+    const footK = mix(float(1.0), smoothstep(0.0, 0.2, yStep.sub(footN.mul(0.45)).add(0.08)), fall0);
     const gap = fall0.mul(float(1.0).sub(fallK));
     const gapK = float(1.0).sub(gap);
     // Flow-map advection along the wave (two cross-faded phases), fast and churning.
@@ -195,7 +205,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const N = normalize(Ng.add(vec3(pw.x, 0.0, pw.y)));
     const NdV = clamp(dot(N, V), 0.04, 1.0);
     // Turbulent land water scatters more than it mirrors: a weaker sky reflection than the smooth sea face.
-    const F = float(0.02).add(pow(float(1.0).sub(NdV), 5.0).mul(0.98)).mul(mix(float(1.0), float(0.45), land))
+    // The clear gaps between falls are smooth glassy water: full Fresnel, calm normals.
+    const F = float(0.02).add(pow(float(1.0).sub(NdV), 5.0).mul(0.98)).mul(mix(float(1.0), float(0.45), land.mul(float(1.0).sub(gap))))
       .mul(float(1.0).sub(lipSh.mul(0.75)));
     const Ld = normalize(uSunDir);
     const sunUp = smoothstep(-0.02, 0.1, Ld.y);
@@ -235,7 +246,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const landDeep = smoothstep(0.03, 0.35, h);
     const landSh = lin(vec3(0.2, 0.68, 0.66)), landDp = lin(vec3(0.1, 0.4, 0.46));
     const landBody = mix(mix(landSh, silt, crest.mul(0.9).add(0.04)), landDp, landDeep.mul(0.85))
-      .mul(float(1.0).sub(gap.mul(0.35)));
+      .mul(float(1.0).sub(gap.mul(0.7)));
     const body = mix(landBody, seaBody, sea);
     // At sea the sheet only shows where it stands clear of the ocean surface; on land even a film shows.
     // Ragged edges: break the tile-aligned outline of the flooded band with two scales of noise, and froth it.
@@ -257,7 +268,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     // Sun through the thin upper face: a bright green-cyan band below the lip, strongest against the light.
     const glow = smoothstep(0.38, 0.8, face).mul(crest).mul(float(1.0).sub(lipSh.mul(0.85)));
     const opac = mix(
-      mix(float(0.6), float(0.88), landDeep).add(fall.mul(0.3)).sub(gap.mul(0.2)),
+      mix(float(0.6), float(0.88), landDeep).add(fall.mul(0.3)).add(gap.mul(0.1)),
       mix(float(0.9), float(0.97), smoothstep(0.1, 1.2, h)).sub(glow.mul(0.2)),
       sea,
     );
@@ -287,7 +298,8 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const sectK = mix(float(1.0), smoothstep(0.25, 0.7, sect).mul(1.25).add(0.15), sea.mul(crest));
     // Land white water is strong only near the running front and the band's edges; a faint churn in the core so it reads as clear water.
     const nearEdge = max(max(float(1.0).sub(smoothstep(0.55, 1.0, edge)), smoothstep(0.02, 0.2, crest)), smoothstep(0.4, 0.75, foamA));
-    const landCov = mix(foamA.mul(0.7), min(foamA.mul(1.8), float(0.86)), nearEdge);
+    // On a cascade face the falls carry their own streaky white (fallFoam); the front's foam only thinly on top of it.
+    const landCov = mix(foamA.mul(0.7), min(foamA.mul(1.8), float(0.86)), nearEdge).mul(float(1.0).sub(fall0.mul(0.4)));
     const cov = clamp(max(max(mix(landCov, foamA.mul(sectK), sea), rim.mul(smoothstep(0.005, 0.05, h))), fall.mul(0.7)).mul(gapK).mul(uFoamAmt), 0.0, 1.0);
     const foam = max(smoothstep(float(1.0).sub(cov), float(1.0).sub(cov).add(0.14), pat), smoothstep(0.93, 1.0, cov)).mul(smoothstep(0.0, 0.08, cov))
       .mul(max(waterVis, wet.mul(0.9)));
@@ -295,7 +307,6 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const tanF = normalize(vec2(Ng.z.negate(), Ng.x).add(vec2(1e-4, 0.0)));
     // Warped across coordinate (varied widths, no bead curtain), dragged down the face from the lip, two scales,
     // fading toward the foot and absent in the lip's shadow.
-    const acF = dot(P.xz, across);
     const warp = foamNode.sample(vec2(acF.mul(0.11), P.y.mul(0.07).add(0.3))).g.sub(0.5).mul(2.6);
     const stA = foamNode.sample(vec2(acF.mul(0.9).add(warp), P.y.mul(0.32).add(t.mul(0.28)))).g;
     const stB = foamNode.sample(vec2(acF.mul(2.3).add(warp.mul(1.7)).add(0.4), P.y.mul(0.6).add(t.mul(0.45)))).r;
@@ -303,11 +314,11 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
     const faceFoam = smoothstep(0.72, 0.95, streak).mul(smoothstep(0.25, 0.7, face)).mul(float(1.0).sub(smoothstep(0.88, 1.0, face)))
       .mul(float(1.0).sub(lipSh)).mul(0.5).mul(sea.add(land.mul(crest).mul(gapK))).mul(waterVis);
     const fallPat = foamNode.sample(vec2(dot(P.xz, tanF).mul(2.4), P.y.mul(0.42).add(t.mul(1.1)))).r;
-    const fallFoam = fall.mul(smoothstep(0.15, 0.55, fallPat.add(0.25))).mul(waterVis).mul(uFoamAmt);
+    const fallFoam = fall.mul(smoothstep(0.15, 0.55, fallPat.add(0.25))).mul(footK).mul(waterVis).mul(uFoamAmt);
     // Churned streaks always present in the land body, drawn out along the flow, thinning in shallow water.
     const landStreak = land.mul(smoothstep(0.6, 0.82, str.mul(0.75).add(strN.mul(0.45)))).mul(smoothstep(0.02, 0.25, h))
       .mul(mix(float(0.12), float(0.75), nearEdge)).mul(gapK).mul(waterVis).mul(uFoamAmt);
-    const foamAll = clamp(max(max(max(foam, faceFoam), fallFoam), landStreak), 0.0, 1.0);
+    const foamAll = clamp(max(max(max(foam.mul(footK), faceFoam), fallFoam), landStreak), 0.0, 1.0);
     // Foam shading: sunlit white, a cool blue-grey in its own thick folds (pattern lows) so it keeps texture.
     const fShade = mix(float(0.86), float(1.0), smoothstep(0.2, 0.8, pat));
     const foamCol = vec3(0.93, 0.97, 1.0).mul(sunIrr.mul(float(0.72).add(NdL.mul(0.4))).add(ambient)).mul(fShade);
@@ -532,6 +543,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
   let sprayScale = 1;
   let nSpray = 0;
   let activeWaves = 0;
+  const fAx = { x: 1, z: 0 };
   const camR = new THREE.Vector3(), camU = new THREE.Vector3(), camB = new THREE.Vector3();
 
   function assign(w: TsunamiFxSource, terrain: Terrain, ground: (x: number, z: number) => number, tick: number): Slot {
@@ -911,6 +923,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
         }
       }
     }
+    fallAxis(fr.dx, fr.dz, fAx);
     // D. Cascades: white water and mist where the flood pours over a terrace edge or a sea cliff, while water is there.
     for (let p = 0; p < f.nFalls; p++) {
       const o = p * 4, k = f.falls[o + 3]!;
@@ -919,7 +932,7 @@ export function createTsunamiLayer(scene: THREE.Scene, light?: FreshwaterLightUn
       const fx = f.falls[o]!, fz = f.falls[o + 1]!, drop = f.falls[o + 2]!;
       const top = f.ground[k]!;
       // Only where the lip noise puts a fall (the sheet shader whitens the same spots); none in the gaps.
-      const st = fallStrength(fallNoise(fx, fz));
+      const st = fallStrength(fallNoise(fx, fz, fAx.x, fAx.z));
       if (st < 0.15) continue;
       const pres = Math.min(1, (hw - 0.04) / 0.1) * st;
       const rate = 1.4 * S, life = 6, b0 = w.landfallTick;
