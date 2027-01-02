@@ -167,12 +167,14 @@ export function createFreshwater(
     const sampleFallRibbons = () => {
       const fAcross = mix(dot(P.xz, acrossDir), fx, isVeil);
       const fAlong = mix(P.y.negate().mul(1.6), fy, isVeil);
-      // Fine streak octaves drop to coarser mips at the game camera (no sparkling sub-pixel speckle).
-      const lodF = farK.mul(2.5);
-      const colStream = foamNode.sample(vec2(fAcross.mul(1.35), fAlong.mul(0.11).sub(t.mul(0.62)))).level(farK).g;
-      const r1 = foamNode.sample(vec2(fAcross.mul(2.4).add(0.23), fAlong.mul(0.22).sub(t.mul(0.95)))).level(lodF).r;
-      const r2 = foamNode.sample(vec2(fAcross.mul(4.8).add(0.61), fAlong.mul(0.45).sub(t.mul(1.38)))).level(lodF.add(0.5)).g;
+      const colStream = foamNode.sample(vec2(fAcross.mul(1.35), fAlong.mul(0.11).sub(t.mul(0.62)))).level(z0).g;
+      const r1s = foamNode.sample(vec2(fAcross.mul(2.4).add(0.23), fAlong.mul(0.22).sub(t.mul(0.95)))).level(z0).r;
+      const r2s = foamNode.sample(vec2(fAcross.mul(4.8).add(0.61), fAlong.mul(0.45).sub(t.mul(1.38)))).level(z0).g;
       const br = foamNode.sample(vec2(fAcross.mul(0.9).add(0.13), fAlong.mul(0.14).sub(t.mul(0.55)))).level(z0).g;
+      // Fine streak octaves settle towards their mean at the game camera (no sparkling sub-pixel speckle).
+      // ALU blend, not a variable-LOD fetch: per-pixel .level() cost ~0.8 ms GPU on the wide view.
+      const r1 = mix(r1s, float(0.5), farK.mul(0.6));
+      const r2 = mix(r2s, float(0.5), farK.mul(0.7));
       // Distinct frothy columns separated by translucent turquoise/dark-rock channels (#132).
       const streamEnv = smoothstep(0.28, 0.82, colStream);
       const patNear = clamp(
